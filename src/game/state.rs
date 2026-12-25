@@ -46,6 +46,8 @@ pub struct Progress {
     pub builders: BuilderChoice,
     /// Кто бежит в бонусе «Бегун».
     pub runner: RunnerChoice,
+    /// Какие вопросы ракеты уже были в этой игре (не повторять).
+    pub quiz_seen: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -113,6 +115,8 @@ pub struct Game {
     pub child: usize,
     /// Подсказка в примерах ракеты (пункт меню HINT).
     pub hint: bool,
+    /// Вопросы ракеты, которые уже были в этой игре.
+    pub quiz_seen: Vec<String>,
     /// Кто строит в бонусе «Стройка» (выбор в меню).
     pub builders: BuilderChoice,
     /// Кто бежит в бонусе «Бегун» (выбор в меню).
@@ -159,6 +163,7 @@ impl Game {
             helper,
             child,
             hint,
+            quiz_seen: Vec::new(),
             builders,
             runner,
         };
@@ -173,7 +178,7 @@ impl Game {
         levels: Rc<LevelSet>,
         progress: Progress,
     ) -> Self {
-        let Progress { level, lives, ranks, scores, hiscore, difficulty, helper, child, builders, runner, hint } = progress;
+        let Progress { level, lives, ranks, scores, hiscore, difficulty, helper, child, builders, runner, hint, quiz_seen } = progress;
         let layout = levels.layout_for(level);
         let from_file = layout.is_some();
         let mut map = GameMap::with_layout(cfg.grid_width, cfg.grid_height, layout);
@@ -281,6 +286,7 @@ impl Game {
             helper,
             child,
             hint,
+            quiz_seen,
             builders,
             runner,
             show: None,
@@ -1231,6 +1237,7 @@ impl Game {
             builders: self.builders,
             runner: self.runner,
             hint: self.hint,
+            quiz_seen: self.quiz_seen.clone(),
         };
         let keys: Vec<KeyBindings> = self.players.iter().map(|p| p.keys.clone()).collect();
         let levels = self.levels.clone();

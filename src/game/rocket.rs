@@ -9,7 +9,8 @@
 //! 2. Полёт в космосе и задача (см. quiz.rs): пример (`a + b = ?`, все
 //!    числа не больше 10, с точками для счёта) или английский (цвета,
 //!    животные, глаголы: картинка → слово или слово → картинка) и 4
-//!    ответа-пузыря;
+//!    ответа-пузыря; ещё чтение (засчитывает родитель выстрелом),
+//!    «хищник или травоядное», «фрукт или овощ»;
 //!    звёзды летят навстречу. Ребёнок заезжает танком в ответ и стреляет
 //!    (просто наехать мало — вдруг случайно). Время не ограничено; неверный
 //!    ответ лопается, верный становится чёрной дырой и затягивает ракету.
@@ -18,7 +19,8 @@
 //!    (звёзд за всё время — `planet_stars`, остальные — обычные бонусы;
 //!    граната, лопата и часы — не больше одной за полёт).
 //!    Взял бонус — в случайном месте появляется следующий. На каменистых
-//!    планетах мешают кратеры, на газовых — ураганы (сдувают танк).
+//!    планетах кратеры, на газовых — ураганы (только для красоты: движению
+//!    не мешают — ребёнок торопится и не должен упираться).
 //!    Бонусы действуют как обычно (звезда — +1 звезда ребёнку).
 //!    Через `planet_time` секунд — домой.
 //! 4. Посадка: ракета прилетает на то же место, затемнение уходит.
@@ -266,6 +268,11 @@ impl Game {
             Some(p) => (p.dir_input.update(&p.keys), p.keys.fire_pressed()),
             None => (None, false),
         };
+        // Выстрел родителя (второй игрок) — «прочитано» в задании на чтение.
+        let parent_fire = match self.players.get(1 - child.min(1)) {
+            Some(p) if self.players.len() > 1 => p.keys.fire_pressed(),
+            _ => false,
+        };
         let mut next: Option<Phase> = None;
         let mut to_planet = false;
         match &mut trip.phase {
@@ -310,12 +317,19 @@ impl Game {
                         }
                         task.over = None;
                     }
+                    // Чтение: засчитывает родитель своим выстрелом.
+                    if matches!(task.question, Question::Read(_)) && parent_fire {
+                        task.solved = Some(0.0);
+                        task.hole = field / 2.0;
+                        task.from = tc;
+                        self.sfx.push(Sfx::LifeUp);
+                    }
                 }
             }
             Phase::Planet(pl) => {
                 pl.left -= dt;
                 trip.tank.update(dt, desired, &trip.map, &[], ts);
-                // Ураганы дрейфуют и сдувают танк.
+                // Ураганы дрейфуют (просто для красоты — танку не мешают).
                 for s in pl.storms.iter_mut() {
                     s.pos += s.vel * dt;
                     let off = s.pos - pl.c;
@@ -323,15 +337,6 @@ impl Game {
                         let n = off.normalize_or_zero();
                         s.vel -= 2.0 * s.vel.dot(n) * n;
                         s.pos = pl.c + n * (pl.r - s.r * 0.6);
-                    }
-                    let tc = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
-                    let away = tc - s.pos;
-                    if away.length() < s.r + trip.tank.size * 0.35 {
-                        let push = away.normalize_or(vec2(1.0, 0.0)) * ts * 5.0 * dt;
-                        let to = trip.tank.pos + push;
-                        if !trip.map.rect_blocked(to, vec2(trip.tank.size, trip.tank.size), ts, false) {
-                            trip.tank.pos = to;
-                        }
                     }
                 }
                 // Бонусы: взял — действует, на его место (в другом месте) — следующий.
@@ -378,8 +383,10 @@ impl Game {
     }
 
     /// Новое задание (математика или английский) и 4 ответа по углам.
-    fn new_task(&self, field: Vec2) -> Task {
-        let (question, options) = quiz::new_quiz(self.tuning.math_max);
+    fn new_task(&mut self, field: Vec2) -> Task {
+        // Вопросы за одну игру не повторяются.
+        let (question, options) = quiz::new_quiz(self.tuning.math_max, &self.quiz_seen);
+        self.quiz_seen.push(quiz::key(&question));
         let ts = self.tile_size;
         let spots = [vec2(4.5, 11.0), vec2(field.x / ts - 4.5, 11.0), vec2(4.5, 21.0), vec2(field.x / ts - 4.5, 21.0)];
         let answers = options
@@ -432,8 +439,9 @@ impl Game {
             for x in 0..w {
                 let p = (vec2(x as f32, y as f32) + vec2(0.5, 0.5)) * ts;
                 let outside = (p - c).length() > r - ts * 0.3;
-                let in_crater = craters.iter().any(|(q, qr)| (p - *q).length() < qr * 0.8);
-                if outside || in_crater {
+                // Кратеры — только рисунок: ребёнок торопится, и упираться
+                // в них обидно. Не проехать только за край планеты.
+                if outside {
                     map.set_tile(x, y, Tile::Water);
                 }
             }

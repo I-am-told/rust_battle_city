@@ -428,9 +428,13 @@ impl Tank {
         let before = self.pos;
         let dist = self.speed * dt;
         self.move_along(self.direction, dist, map, others, tile_size);
-        let moved = (self.pos - before).length_squared() > 0.01;
+        // «Упёрся» — если проехал заметно меньше, чем должен был. Раньше
+        // порог был 0.1 пикселя за кадр: когда игра идёт медленно
+        // (разморозка после ракеты), враг за кадр проезжает меньше — и
+        // считал, что упёрся, и каждый кадр поворачивал: танки дёргались.
+        let moved = (self.pos - before).length() >= (dist * 0.3).min(0.1);
 
-        if !moved {
+        if dist > 1e-4 && !moved {
             self.choose_new_direction(map, others, tile_size, goal);
             self.ai_dir_timer = Self::dir_time(goal);
         }

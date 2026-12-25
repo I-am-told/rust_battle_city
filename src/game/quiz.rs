@@ -1,7 +1,9 @@
 //! Задания в ракете: математика и английский (цвета, животные, глаголы).
 //!
 //! Каждый полёт — случайно: пример `a + b = ?`, английское слово,
-//! «Сколько лапок у паука?» или «Выбери летний месяц» (см. quiz_more.rs).
+//! «Сколько лапок у паука?», «Выбери летний месяц» (см. quiz_more.rs),
+//! чтение, «Выбери хищника / травоядное», «Выбери фрукт / овощ» (см.
+//! quiz_learn.rs).
 //! В примерах вместо точек — предметы для счёта (яблоки, какашки, котята,
 //! груши…), каждый раз другие; по желанию (пункт меню HINT) — подсказка:
 //! «+» исчезает и предметы съезжаются в одну кучку (10 секунд — посчитать),
@@ -23,6 +25,7 @@ use macroquad::prelude::*;
 // Все надписи заданий — шрифтом с русскими буквами (Nunito).
 use crate::ui_text::{draw_text_nice as draw_text, measure_text_nice as measure_text};
 use super::quiz_more::{draw_count, draw_season, season_of, COUNT, FLOWER, MONTHS, SEASON_ADJ};
+use super::quiz_learn::{draw_pic, pick_one_of, Pic, ANIMALS, FOODS, READ};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Topic {
@@ -109,6 +112,13 @@ pub enum Question {
     Count { which: usize, n: u32 },
     /// «Выбери летний месяц» — время года (0 зима … 3 осень).
     Season(usize),
+    /// Чтение: предложение из `READ`; «прочитано» — выстрел родителя.
+    Read(usize),
+    /// «Выбери хищника» (true) / «травоядное» (false); `right` — верное
+    /// животное (номер в `ANIMALS`).
+    Diet { predator: bool, right: usize },
+    /// «Выбери фрукт» (true) / «овощ» (false); `right` — номер в `FOODS`.
+    Food { fruit: bool, right: usize },
 }
 
 /// Что нарисовано в пузыре-ответе.
@@ -119,17 +129,48 @@ pub enum View {
     Month(usize),
     Word(Item),
     Picture(Item),
+    /// Картинка из заданий «выбери».
+    Pic(Pic),
+}
+
+/// Чем вопрос отличается от других (для «не повторять за игру»).
+pub fn key(q: &Question) -> String {
+    match q {
+        Question::Math { a, b, .. } => format!("m{a}+{b}"),
+        Question::Picture(it) | Question::Word(it) => format!("e{:?}{}", it.topic, it.i),
+        Question::Count { which, .. } => format!("c{which}"),
+        Question::Season(s) => format!("s{s}"),
+        Question::Read(i) => format!("r{i}"),
+        Question::Diet { right, .. } => format!("d{right}"),
+        Question::Food { right, .. } => format!("f{right}"),
+    }
+}
+
+/// Новое задание, которого ещё не было в `seen` (если все варианты уже
+/// были — какое выпадет).
+pub fn new_quiz(math_max: u32, seen: &[String]) -> (Question, Vec<(View, bool)>) {
+    let mut last = one_quiz(math_max);
+    for _ in 0..80 {
+        if !seen.contains(&key(&last.0)) {
+            break;
+        }
+        last = one_quiz(math_max);
+    }
+    last
 }
 
 /// Новое задание и 4 ответа (вид, верный ли) в случайном порядке.
-pub fn new_quiz(math_max: u32) -> (Question, Vec<(View, bool)>) {
+fn one_quiz(math_max: u32) -> (Question, Vec<(View, bool)>) {
     // Примерно поровну математика и английский, чуть реже «Сколько?» и
     // месяцы.
-    let (q, mut answers) = match rand::gen_range(0, 10) {
-        0..=2 => math(math_max),
-        3..=5 => english(),
-        6..=7 => count(),
-        _ => season(),
+    let (q, mut answers) = match rand::gen_range(0, 12) {
+        0..=1 => math(math_max),
+        2..=3 => english(),
+        4..=5 => count(),
+        6 => season(),
+        7..=8 => (Question::Read(rand::gen_range(0, READ.len())), Vec::new()),
+        9..=10 => choose(true),
+        _ => choose(false),
     };
     shuffle(&mut answers);
     (q, answers)
@@ -176,6 +217,16 @@ fn count() -> (Question, Vec<(View, bool)>) {
     let values = with_near(n, 0, 8);
     let answers = values.into_iter().map(|v| (View::Number(v, Counter::Dot), v == n)).collect();
     (Question::Count { which, n }, answers)
+}
+
+/// «Выбери хищника / травоядное» (`animals`) или «фрукт / овощ».
+fn choose(animals: bool) -> (Question, Vec<(View, bool)>) {
+    let want = rand::gen_range(0, 2) == 0;
+    let list: &[(Pic, &str, bool)] = if animals { &ANIMALS } else { &FOODS };
+    let picks = pick_one_of(list, want);
+    let answers = picks.iter().enumerate().map(|(k, &i)| (View::Pic(list[i].0), k == 0)).collect();
+    let q = if animals { Question::Diet { predator: want, right: picks[0] } } else { Question::Food { fruit: want, right: picks[0] } };
+    (q, answers)
 }
 
 /// Месяцы: один из нужного времени года, три — из трёх других.
@@ -429,7 +480,52 @@ pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f3
                 text_fit(&months.join(", "), vec2(field.x / 2.0, ts * 7.4), field.x * 0.9, 48.0, GREEN);
             }
         }
+        Question::Read(i) => {
+            // Предложение крупно, по строкам; снизу — подсказка для взрослого.
+            title("Прочитай", field, ts);
+            let lines = wrap(READ[i], 16);
+            let fs = 84.0;
+            let y0 = field.y * 0.3 - (lines.len() as f32 - 1.0) * fs * 0.6;
+            for (k, l) in lines.iter().enumerate() {
+                let col = if solved { GREEN } else { WHITE };
+                text_fit(l, vec2(field.x / 2.0, y0 + k as f32 * fs * 1.2), field.x * 0.94, fs, col);
+            }
+            if !solved {
+                text_fit("Прочитал? Родитель — выстрел", vec2(field.x / 2.0, field.y * 0.86), field.x * 0.9, 34.0, Color::new(0.7, 0.75, 0.95, 1.0));
+            }
+        }
+        Question::Diet { predator, right } => {
+            title(if predator { "Выбери хищника" } else { "Выбери травоядное" }, field, ts);
+            if solved {
+                let (_, name, pred) = ANIMALS[right];
+                let line = format!("{name} — {}", if pred { "хищник" } else { "травоядное" });
+                text_fit(&line, vec2(field.x / 2.0, ts * 4.5), field.x * 0.9, 64.0, GREEN);
+            }
+        }
+        Question::Food { fruit, right } => {
+            title(if fruit { "Выбери фрукт" } else { "Выбери овощ" }, field, ts);
+            if solved {
+                let (_, name, f) = FOODS[right];
+                let line = format!("{name} — {}", if f { "фрукт" } else { "овощ" });
+                text_fit(&line, vec2(field.x / 2.0, ts * 4.5), field.x * 0.9, 64.0, GREEN);
+            }
+        }
     }
+}
+
+/// Разбить текст на строки не длиннее `max` букв (по словам).
+fn wrap(text: &str, max: usize) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for w in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(l) if l.chars().count() + 1 + w.chars().count() <= max => {
+                l.push(' ');
+                l.push_str(w);
+            }
+            _ => lines.push(w.to_string()),
+        }
+    }
+    lines
 }
 
 /// Вопрос сверху (по-русски).
@@ -468,7 +564,7 @@ fn join_phase(t: f32) -> f32 {
 /// Пузырь с картинкой — тёмный (на синем не видно синий цвет), остальные — синие.
 pub fn bubble_color(v: &View) -> Color {
     match v {
-        View::Picture(_) => Color::new(0.08, 0.1, 0.22, 1.0),
+        View::Picture(_) | View::Pic(_) => Color::new(0.08, 0.1, 0.22, 1.0),
         _ => Color::new(0.2, 0.3, 0.75, 1.0),
     }
 }
@@ -485,6 +581,11 @@ pub fn draw_view(v: &View, c: Vec2, r: f32, alpha: f32, ts: f32, t: f32) {
         }
         View::Word(it) => text_fit(it.word(), c, r * 1.7, 64.0, Color::new(1.0, 1.0, 1.0, alpha)),
         View::Month(m) => text_fit(MONTHS[m], c, r * 1.75, 56.0, Color::new(1.0, 1.0, 1.0, alpha)),
+        View::Pic(p) => {
+            if alpha >= 0.99 {
+                draw_pic(p, c, r * 1.35, t);
+            }
+        }
         View::Picture(it) => {
             if alpha >= 0.99 {
                 draw_item(it, c, r * 1.35, t);
