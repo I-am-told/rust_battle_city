@@ -15,14 +15,15 @@ pub enum MenuAction {
 }
 
 /// Пункты меню (в порядке отображения).
-const ITEMS: [&str; 9] = ["1 PLAYER", "2 PLAYERS", "MODE", "STAGE", "HELPER", "BUILDERS", "RUNNER", "CHILD", "CONTROLS"];
+const ITEMS: [&str; 10] = ["1 PLAYER", "2 PLAYERS", "MODE", "STAGE", "HELPER", "BUILDERS", "RUNNER", "CHILD", "HINT", "CONTROLS"];
 const ITEM_MODE: usize = 2;
 const ITEM_STAGE: usize = 3;
 const ITEM_HELPER: usize = 4;
 const ITEM_BUILDERS: usize = 5;
 const ITEM_RUNNER: usize = 6;
 const ITEM_CHILD: usize = 7;
-const ITEM_CONTROLS: usize = 8;
+const ITEM_HINT: usize = 8;
+const ITEM_CONTROLS: usize = 9;
 
 /// Титульный экран: выбор числа игроков, как в оригинале,
 /// и переход к настройке клавиш.
@@ -46,12 +47,14 @@ pub struct Menu {
     pub runner: RunnerChoice,
     /// Каким игроком играет ребёнок (пункт CHILD): 0 — P1, 1 — P2.
     pub child: usize,
+    /// Подсказка в примерах ракеты (пункт HINT).
+    pub hint: bool,
 }
 
 impl Menu {
     pub fn new(selected: usize, keys_path: &Path, hiscore: u32, stage: u32, maps: u32, settings: PlaySettings) -> Self {
-        let PlaySettings { difficulty, helper, builders, runner, child } = settings;
-        let mut m = Self { selected, controls: None, keys_path: keys_path.to_path_buf(), hiscore, difficulty, stage, maps, helper, builders, runner, child };
+        let PlaySettings { difficulty, helper, builders, runner, child, hint } = settings;
+        let mut m = Self { selected, controls: None, keys_path: keys_path.to_path_buf(), hiscore, difficulty, stage, maps, helper, builders, runner, child, hint };
         m.stage = stage.clamp(1, m.max_stage());
         m
     }
@@ -128,6 +131,10 @@ impl Menu {
         if self.selected == ITEM_CHILD && (left || right) {
             self.child = 1 - self.child;
         }
+        // HINT: подсказка в примерах ракеты — вкл/выкл.
+        if self.selected == ITEM_HINT && (left || right) {
+            self.hint = !self.hint;
+        }
         if any_pressed(&sys.start) || players.iter().any(|k| k.fire_pressed()) {
             if self.selected == ITEM_MODE {
                 self.difficulty = self.difficulty.toggled();
@@ -151,6 +158,10 @@ impl Menu {
             }
             if self.selected == ITEM_CHILD {
                 self.child = 1 - self.child;
+                return None;
+            }
+            if self.selected == ITEM_HINT {
+                self.hint = !self.hint;
                 return None;
             }
             if self.selected == ITEM_CONTROLS {
@@ -232,6 +243,9 @@ impl Menu {
                 // Цветом игрока: P1 жёлтый, P2 зелёный.
                 let color = crate::game::state::player_color(self.child);
                 center_text(&format!("CHILD: P{}", self.child + 1), y, item_size, color);
+            } else if i == ITEM_HINT {
+                let (text, color) = if self.hint { ("HINT: ON", GREEN) } else { ("HINT: OFF", GRAY) };
+                center_text(text, y, item_size, color);
             } else {
                 center_text(item, y, item_size, WHITE);
             }

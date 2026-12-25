@@ -214,7 +214,7 @@ impl Default for Gameplay {
             run_head_hits_min: 3,
             run_head_hits_max: 5,
             rocket_rank: 8,
-            math_max: 10,
+            math_max: 5,
             planet_time: 10.0,
             planet_bonuses: 5,
             planet_stars: 5,
@@ -649,6 +649,24 @@ pub struct PlaySettings {
     /// режиме на двоих помогаем ему: бонусы рядом, помощник вокруг него,
     /// в спину не убить.
     pub child: usize,
+    /// Подсказка в примерах ракеты: предметы перелетают в пузырь с ответом.
+    pub hint: bool,
+}
+
+pub fn hint_path(dir: &Path) -> PathBuf {
+    let p = dir.join("hint.txt");
+    p.strip_prefix(".").map(|x| x.to_path_buf()).unwrap_or(p)
+}
+
+/// Подсказка из hint.txt («on»/«off»); нет файла — включена.
+pub fn load_hint(path: &Path) -> bool {
+    !matches!(fs::read_to_string(path).map(|t| t.trim().to_lowercase()).as_deref(), Ok("off"))
+}
+
+pub fn save_hint(path: &Path, on: bool) {
+    if let Err(e) = fs::write(path, if on { "on\n" } else { "off\n" }) {
+        eprintln!("Не удалось сохранить подсказку в {}: {e}", path.display());
+    }
 }
 
 pub fn child_path(dir: &Path) -> PathBuf {

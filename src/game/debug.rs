@@ -111,7 +111,7 @@ impl Game {
         let _ = writeln!(s, "Battle City debug dump");
         let _ = writeln!(
             s,
-            "level={} difficulty={:?} players={} lives={} paused={} freeze={:.2} state={:?} frame={}",
+            "level={} difficulty={:?} players={} lives={} paused={} freeze={:.2} state={:?} frame={} rocket={} thaw={:.2}",
             self.current_level,
             self.difficulty,
             self.players.len(),
@@ -120,6 +120,8 @@ impl Game {
             self.freeze_timer,
             self.state,
             self.blackbox.frame,
+            self.trip_phase(),
+            self.thaw,
         );
         let _ = writeln!(s, "\n[players]");
         for (i, p) in self.players.iter().enumerate() {

@@ -17,7 +17,7 @@ use input::{any_down, any_pressed, warn_conflicts, KeyBindings, SystemBindings};
 use config::{
     config_dir, difficulty_path, hiscore_path, keys_file_path, load_difficulty, load_hiscore,
     load_keys_file, load_stage, save_difficulty, save_hiscore, save_stage, stage_path, PlayerKeys,
-    helper_path, load_helper, save_helper, builders_path, load_builders, save_builders, runner_path, load_runner, save_runner, child_path, load_child, save_child, PlaySettings,
+    helper_path, load_helper, save_helper, builders_path, load_builders, save_builders, runner_path, load_runner, save_runner, child_path, load_child, save_child, hint_path, load_hint, save_hint, PlaySettings,
 };
 use menu::{Menu, MenuAction};
 use std::rc::Rc;
@@ -98,9 +98,12 @@ async fn main() {
     // Кто бежит в бонусе «Бегун» (по умолчанию случайно) — в runner.txt.
     let runner_file = runner_path(&config_dir());
     let mut runner = load_runner(&runner_file);
-    let settings = |difficulty, helper, builders, runner, child| PlaySettings { difficulty, helper, builders, runner, child };
+    // Подсказка в примерах ракеты (по умолчанию включена) — в hint.txt.
+    let hint_file = hint_path(&config_dir());
+    let mut hint = load_hint(&hint_file);
+    let settings = |difficulty, helper, builders, runner, child, hint| PlaySettings { difficulty, helper, builders, runner, child, hint };
 
-    let mut screen = Screen::Menu(Menu::new(0, &keys_path, hiscore, stage, map_count(), settings(difficulty, helper, builders, runner, child)));
+    let mut screen = Screen::Menu(Menu::new(0, &keys_path, hiscore, stage, map_count(), settings(difficulty, helper, builders, runner, child, hint)));
     // Последний выбор в меню (после GAME OVER курсор стоит на нём).
     let mut last_menu_choice: usize = 0;
     // Сколько секунд удерживается клавиша выхода.
@@ -109,7 +112,12 @@ async fn main() {
     loop {
         // Не больше 50 мс за кадр: если окно тащили или система «подвисла»,
         // танки не проскочат сквозь стены одним прыжком.
-        let dt = get_frame_time().min(0.05);
+        let raw_dt = get_frame_time();
+        let dt = raw_dt.min(0.05);
+        // Кадр шёл больше секунды — записать, что было (поиск зависаний).
+        if raw_dt > 1.0 {
+            log_slow_frame(raw_dt, &screen);
+        }
 
         // Выход защищён от случайного нажатия (ребёнок!):
         // короткое нажатие — пауза, удержание quit_hold_seconds — выход.
@@ -147,6 +155,10 @@ async fn main() {
                     runner = menu.runner;
                     save_runner(&runner_file, runner);
                 }
+                if menu.hint != hint {
+                    hint = menu.hint;
+                    save_hint(&hint_file, hint);
+                }
                 if menu.child != child {
                     child = menu.child;
                     save_child(&child_file, child);
@@ -167,7 +179,7 @@ async fn main() {
                         cfg.grid_width,
                         cfg.grid_height,
                     );
-                    next = Some(Screen::Game(Box::new(Game::new_at(&cfg, keys, Rc::new(lv), hiscore, settings(difficulty, helper, builders, runner, child), stage))));
+                    next = Some(Screen::Game(Box::new(Game::new_at(&cfg, keys, Rc::new(lv), hiscore, settings(difficulty, helper, builders, runner, child, hint), stage))));
                 }
                 audio.set_engine(false);
                 menu.draw(&all_keys);
@@ -188,12 +200,13 @@ async fn main() {
                     match game.state {
                         GameState::Victory => game.advance_level(&cfg),
                         GameState::Defeat => {
-                            next = Some(Screen::Menu(Menu::new(last_menu_choice, &keys_path, hiscore, stage, map_count(), settings(difficulty, helper, builders, runner, child))));
+                            next = Some(Screen::Menu(Menu::new(last_menu_choice, &keys_path, hiscore, stage, map_count(), settings(difficulty, helper, builders, runner, child, hint))));
                         }
                         // Пауза после последнего врага — Enter её пропускает
                         // (сразу экран победы); иначе Enter — пауза.
+                        // В ракете Enter паузу не ставит (пауза — только Esc).
                         GameState::Playing => {
-                            if !game.skip_victory_wait() {
+                            if !game.skip_victory_wait() && !game.rocket_busy() {
                                 game.toggle_pause();
                             }
                         }
@@ -237,6 +250,31 @@ async fn main() {
 }
 
 /// Подсказка на паузе и полоска удержания клавиши выхода.
+/// Записать долгий кадр в slow_frames.txt (рядом с игрой): сколько длился
+/// и что было на экране. Чтобы найти, где игра «зависает».
+fn log_slow_frame(secs: f32, screen: &Screen) {
+    use std::io::Write;
+    let what = match screen {
+        Screen::Menu(_) => "menu".to_string(),
+        Screen::Game(g) => format!(
+            "game level={} state={:?} paused={} rocket={} thaw={:.2}",
+            g.current_level,
+            g.state,
+            g.paused,
+            g.trip_phase(),
+            g.thaw
+        ),
+    };
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let path = config_dir().join("slow_frames.txt");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(f, "{now} frame {secs:.2}s {what}");
+    }
+}
+
 fn draw_quit_hint(paused: bool, sys: &SystemBindings, quit_held: f32) {
     if sys.quit_hold_seconds <= 0.0 {
         return;

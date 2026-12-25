@@ -168,6 +168,24 @@ struct Storm {
 }
 
 impl Game {
+    /// Что сейчас с ракетой (для отладки): none, launch, task, planet, land.
+    pub fn trip_phase(&self) -> &'static str {
+        match self.trip.as_ref().map(|t| &t.phase) {
+            None => "none",
+            Some(Phase::Launch) => "launch",
+            Some(Phase::Task(_)) => "task",
+            Some(Phase::Planet(_)) => "planet",
+            Some(Phase::Land) => "land",
+        }
+    }
+
+    /// Ракета летит или игра ещё разгоняется после неё: Enter не ставит
+    /// паузу (ребёнок жмёт всё подряд, а пауза в космосе выглядит как
+    /// зависание).
+    pub fn rocket_busy(&self) -> bool {
+        self.trip.is_some() || self.thaw > 0.0
+    }
+
     /// Танк игрока `i` сейчас в ракете (на карте его не рисуем).
     pub(crate) fn hidden_in_rocket(&self, i: usize) -> bool {
         self.trip.is_some() && i == self.child
@@ -470,7 +488,7 @@ impl Game {
                     draw_line(tail.x, tail.y, p.x, p.y, sz * 0.8, Color::new(0.8, 0.88, 1.0, 0.5 * b));
                     draw_circle(p.x, p.y, sz * 0.6, Color::new(1.0, 1.0, 1.0, b));
                 }
-                draw_task(task, trip.t, field, ts);
+                draw_task(task, trip.t, field, ts, self.hint);
                 match task.solved {
                     None => trip.tank.draw(),
                     Some(s) => draw_black_hole(task, &trip.tank, s, field, ts),
@@ -824,7 +842,7 @@ fn draw_storm(s: &Storm, t: f32) {
 }
 
 /// Задание сверху и пузыри-ответы.
-fn draw_task(task: &Task, t: f32, field: Vec2, ts: f32) {
+fn draw_task(task: &Task, t: f32, field: Vec2, ts: f32, hint: bool) {
     quiz::draw_question(&task.question, task.solved.is_some(), field, ts, t);
     let r = ts * BUBBLE;
     for ans in &task.answers {
@@ -852,6 +870,12 @@ fn draw_task(task: &Task, t: f32, field: Vec2, ts: f32) {
         draw_circle(ans.pos.x, ans.pos.y, rr, Color::new(col.r, col.g, col.b, 0.9 * alpha));
         draw_circle(ans.pos.x - rr * 0.55, ans.pos.y - rr * 0.5, rr * 0.16, Color::new(1.0, 1.0, 1.0, 0.25 * alpha));
         quiz::draw_view(&ans.view, ans.pos, rr, alpha, ts, t);
+    }
+    // Подсказка: предметы по кругу перелетают в пузырь с ответом.
+    if hint && task.solved.is_none() {
+        if let Some(right) = task.answers.iter().find(|a| a.correct) {
+            quiz::draw_sum_hint(&task.question, right.pos, field, ts, t);
+        }
     }
 }
 

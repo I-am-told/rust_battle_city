@@ -1,6 +1,9 @@
 //! Задания в ракете: математика и английский (цвета, животные, глаголы).
 //!
 //! Каждый полёт — случайно: пример `a + b = ?` или английское слово.
+//! В примерах вместо точек — предметы для счёта (яблоки, какашки, котята,
+//! груши…), каждый раз другие; по желанию (пункт меню HINT) — подсказка:
+//! предметы по кругу перелетают в пузырь с ответом.
 //! Английский бывает двух видов, тоже случайно:
 //! - сверху картинка — в пузырях 4 английских слова, найти, как она
 //!   называется;
@@ -47,10 +50,36 @@ impl Item {
     }
 }
 
+/// Чем считать в примерах (вместо точек) — каждый раз случайно.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Counter {
+    Apple,
+    Poop,
+    Kitten,
+    Pear,
+    Strawberry,
+    Flower,
+    Ball,
+    Duckling,
+}
+
+impl Counter {
+    pub const ALL: [Counter; 8] = [
+        Counter::Apple,
+        Counter::Poop,
+        Counter::Kitten,
+        Counter::Pear,
+        Counter::Strawberry,
+        Counter::Flower,
+        Counter::Ball,
+        Counter::Duckling,
+    ];
+}
+
 /// Что спрашиваем (сверху экрана).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Question {
-    Math { a: u32, b: u32 },
+    Math { a: u32, b: u32, obj: Counter },
     /// Картинка — найти слово.
     Picture(Item),
     /// Слово — найти картинку.
@@ -60,7 +89,7 @@ pub enum Question {
 /// Что нарисовано в пузыре-ответе.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum View {
-    Number(u32),
+    Number(u32, Counter),
     Word(Item),
     Picture(Item),
 }
@@ -86,8 +115,9 @@ fn math(max: u32) -> (Question, Vec<(View, bool)>) {
             values.push(v);
         }
     }
-    let answers = values.into_iter().map(|v| (View::Number(v), v == sum)).collect();
-    (Question::Math { a, b: sum - a }, answers)
+    let obj = Counter::ALL[rand::gen_range(0, Counter::ALL.len())];
+    let answers = values.into_iter().map(|v| (View::Number(v, obj), v == sum)).collect();
+    (Question::Math { a, b: sum - a, obj }, answers)
 }
 
 /// Английский: тема, слово и три других слова из той же темы.
@@ -122,13 +152,168 @@ fn text_fit(text: &str, c: Vec2, max_w: f32, fs: f32, col: Color) {
     draw_text(text, c.x - d.width / 2.0, c.y + d.height / 2.0, fs, col);
 }
 
-/// Точки по 5 в ряд под точкой `top` (центр первого ряда).
-fn dots(n: u32, top: Vec2, step: f32, r: f32, col: Color) {
-    for k in 0..n {
-        let (row, colm) = ((k / 5) as f32, (k % 5) as f32);
-        let in_row = (n - (k / 5) * 5).min(5) as f32;
-        let px = top.x + (colm - (in_row - 1.0) / 2.0) * step;
-        draw_circle(px, top.y + row * step, r, col);
+/// Где стоят `n` штук по 5 в ряд под точкой `top` (центр первого ряда).
+fn grid(n: u32, top: Vec2, step: f32) -> Vec<Vec2> {
+    (0..n)
+        .map(|k| {
+            let (row, colm) = ((k / 5) as f32, (k % 5) as f32);
+            let in_row = (n - (k / 5) * 5).min(5) as f32;
+            vec2(top.x + (colm - (in_row - 1.0) / 2.0) * step, top.y + row * step)
+        })
+        .collect()
+}
+
+/// Пример: где стоят числа и предметы.
+struct MathLayout {
+    /// Части текста (a, +, b, =, ?) и их левый край.
+    xs: [f32; 5],
+    y: f32,
+    /// Предметы строкой под примером: сначала a штук, «+», потом b штук.
+    a_items: Vec<Vec2>,
+    b_items: Vec<Vec2>,
+    plus: Vec2,
+    /// Размер предмета.
+    item: f32,
+}
+
+const MATH_FS: f32 = 110.0;
+
+fn math_layout(a: u32, b: u32, answer: &str, field: Vec2, ts: f32) -> MathLayout {
+    let parts = [format!("{a}"), "+".to_string(), format!("{b}"), "=".to_string(), answer.to_string()];
+    let gap = ts * 0.8;
+    let widths: Vec<f32> = parts.iter().map(|p| measure_text(p, None, MATH_FS as u16, 1.0).width).collect();
+    let total: f32 = widths.iter().sum::<f32>() + gap * 4.0;
+    let mut xs = [0.0; 5];
+    let mut x = field.x / 2.0 - total / 2.0;
+    for (i, w) in widths.iter().enumerate() {
+        xs[i] = x;
+        x += w + gap;
+    }
+    let y = ts * 4.6;
+    // Строка предметов: шаг 1.5 тайла, при больших числах — плотнее.
+    let step = (ts * 1.5).min(field.x * 0.85 / (a + b) as f32 + 2.0);
+    let width = step * (a + b + 1) as f32;
+    let x0 = field.x / 2.0 - width / 2.0 + step / 2.0;
+    let row = y + ts * 1.8;
+    let a_items = (0..a).map(|k| vec2(x0 + k as f32 * step, row)).collect();
+    let plus = vec2(x0 + a as f32 * step, row);
+    let b_items = (0..b).map(|k| vec2(x0 + (a + 1 + k) as f32 * step, row)).collect();
+    MathLayout { xs, y, a_items, b_items, plus, item: step * 0.9 }
+}
+
+/// Шаг и размер предметов в пузыре-ответе.
+const BUBBLE_STEP: f32 = 1.0;
+const BUBBLE_ITEM: f32 = 0.95;
+
+/// Где стоят предметы в пузыре-ответе с числом `n` (центр пузыря `c`).
+fn bubble_items(n: u32, c: Vec2, ts: f32) -> Vec<Vec2> {
+    grid(n, c + vec2(0.0, ts * 0.6), ts * BUBBLE_STEP)
+}
+
+/// Предмет для счёта: центр `c`, размер `s`.
+pub fn draw_counter(obj: Counter, c: Vec2, s: f32, alpha: f32) {
+    let a = |col: Color| Color::new(col.r, col.g, col.b, col.a * alpha);
+    let p = |x: f32, y: f32| c + vec2(x, y) * s;
+    match obj {
+        Counter::Apple => {
+            draw_circle(c.x - s * 0.12, c.y + s * 0.05, s * 0.3, a(Color::new(0.9, 0.15, 0.15, 1.0)));
+            draw_circle(c.x + s * 0.12, c.y + s * 0.05, s * 0.3, a(Color::new(0.9, 0.15, 0.15, 1.0)));
+            draw_line(c.x, c.y - s * 0.2, c.x + s * 0.05, c.y - s * 0.42, s * 0.06, a(Color::new(0.4, 0.25, 0.1, 1.0)));
+            draw_ellipse(c.x + s * 0.16, c.y - s * 0.34, s * 0.13, s * 0.06, -30.0, a(Color::new(0.2, 0.7, 0.2, 1.0)));
+            draw_circle(c.x - s * 0.18, c.y - s * 0.05, s * 0.07, a(Color::new(1.0, 1.0, 1.0, 0.5)));
+        }
+        Counter::Poop => {
+            let brown = a(Color::new(0.5, 0.3, 0.12, 1.0));
+            draw_ellipse(c.x, c.y + s * 0.25, s * 0.42, s * 0.16, 0.0, brown);
+            draw_ellipse(c.x, c.y + s * 0.05, s * 0.32, s * 0.14, 0.0, brown);
+            draw_ellipse(c.x, c.y - s * 0.13, s * 0.22, s * 0.12, 0.0, brown);
+            draw_triangle(p(-0.1, -0.2), p(0.1, -0.2), p(0.04, -0.42), brown);
+            draw_circle(c.x - s * 0.12, c.y + s * 0.05, s * 0.07, a(WHITE));
+            draw_circle(c.x + s * 0.12, c.y + s * 0.05, s * 0.07, a(WHITE));
+            draw_circle(c.x - s * 0.11, c.y + s * 0.06, s * 0.035, a(BLACK));
+            draw_circle(c.x + s * 0.13, c.y + s * 0.06, s * 0.035, a(BLACK));
+            draw_line(c.x - s * 0.12, c.y + s * 0.22, c.x + s * 0.12, c.y + s * 0.22, s * 0.04, a(Color::new(0.25, 0.12, 0.05, 1.0)));
+        }
+        Counter::Kitten => {
+            let fur = a(Color::new(0.95, 0.95, 0.95, 1.0));
+            draw_triangle(p(-0.36, -0.05), p(-0.12, -0.28), p(-0.34, -0.45), fur);
+            draw_triangle(p(0.36, -0.05), p(0.12, -0.28), p(0.34, -0.45), fur);
+            draw_circle(c.x, c.y + s * 0.03, s * 0.36, fur);
+            draw_circle(c.x - s * 0.13, c.y - s * 0.02, s * 0.06, a(BLACK));
+            draw_circle(c.x + s * 0.13, c.y - s * 0.02, s * 0.06, a(BLACK));
+            draw_triangle(p(-0.05, 0.1), p(0.05, 0.1), p(0.0, 0.16), a(PINK));
+        }
+        Counter::Pear => {
+            let g = a(Color::new(0.75, 0.85, 0.25, 1.0));
+            draw_circle(c.x, c.y + s * 0.16, s * 0.3, g);
+            draw_circle(c.x, c.y - s * 0.12, s * 0.18, g);
+            draw_line(c.x, c.y - s * 0.28, c.x + s * 0.04, c.y - s * 0.45, s * 0.06, a(Color::new(0.4, 0.25, 0.1, 1.0)));
+            draw_ellipse(c.x + s * 0.15, c.y - s * 0.38, s * 0.11, s * 0.05, -30.0, a(Color::new(0.2, 0.6, 0.2, 1.0)));
+        }
+        Counter::Strawberry => {
+            let red = a(Color::new(0.95, 0.2, 0.3, 1.0));
+            draw_triangle(p(-0.36, -0.12), p(0.36, -0.12), p(0.0, 0.45), red);
+            draw_circle(c.x - s * 0.18, c.y - s * 0.08, s * 0.19, red);
+            draw_circle(c.x + s * 0.18, c.y - s * 0.08, s * 0.19, red);
+            for (x, y) in [(-0.15, 0.0), (0.12, -0.02), (0.0, 0.15), (-0.06, 0.28), (0.1, 0.2)] {
+                draw_circle(c.x + x * s, c.y + y * s, s * 0.03, a(Color::new(1.0, 0.9, 0.4, 1.0)));
+            }
+            draw_triangle(p(-0.25, -0.25), p(0.25, -0.25), p(0.0, -0.1), a(Color::new(0.2, 0.7, 0.2, 1.0)));
+        }
+        Counter::Flower => {
+            for k in 0..5 {
+                let ang = k as f32 / 5.0 * std::f32::consts::TAU;
+                draw_circle(c.x + ang.cos() * s * 0.24, c.y + ang.sin() * s * 0.24, s * 0.18, a(Color::new(1.0, 0.5, 0.8, 1.0)));
+            }
+            draw_circle(c.x, c.y, s * 0.16, a(Color::new(1.0, 0.85, 0.2, 1.0)));
+        }
+        Counter::Ball => {
+            draw_circle(c.x, c.y, s * 0.4, a(Color::new(0.2, 0.5, 1.0, 1.0)));
+            draw_rectangle(c.x - s * 0.4, c.y - s * 0.06, s * 0.8, s * 0.12, a(Color::new(1.0, 0.9, 0.2, 1.0)));
+            draw_circle(c.x - s * 0.15, c.y - s * 0.2, s * 0.08, a(Color::new(1.0, 1.0, 1.0, 0.5)));
+        }
+        Counter::Duckling => {
+            let y = a(Color::new(1.0, 0.88, 0.15, 1.0));
+            draw_ellipse(c.x + s * 0.06, c.y + s * 0.15, s * 0.34, s * 0.22, 0.0, y);
+            draw_circle(c.x - s * 0.14, c.y - s * 0.15, s * 0.2, y);
+            draw_triangle(p(-0.3, -0.16), p(-0.3, -0.08), p(-0.46, -0.12), a(ORANGE));
+            draw_circle(c.x - s * 0.17, c.y - s * 0.2, s * 0.04, a(BLACK));
+        }
+    }
+}
+
+/// Предметы по точкам.
+fn draw_counters(obj: Counter, at: &[Vec2], s: f32, alpha: f32) {
+    for p in at {
+        draw_counter(obj, *p, s, alpha);
+    }
+}
+
+/// Подсказка «как складывать»: предметы из-под обоих слагаемых по кругу
+/// перелетают в пузырь с ответом (`target` — его центр) и собираются там.
+pub fn draw_sum_hint(q: &Question, target: Vec2, field: Vec2, ts: f32, t: f32) {
+    let Question::Math { a, b, obj } = *q else { return };
+    let l = math_layout(a, b, "?", field, ts);
+    let to = bubble_items(a + b, target, ts);
+    // Цикл 3.4 с: 0.6 стоим, 1.4 летим, 1.4 лежат в пузыре.
+    let k = t % 3.4;
+    let u = ((k - 0.6) / 1.4).clamp(0.0, 1.0);
+    let u = u * u * (3.0 - 2.0 * u);
+    let alpha = if k > 3.0 { (3.4 - k) / 0.4 } else { 1.0 };
+    if k < 0.6 {
+        return;
+    }
+    let from: Vec<Vec2> = l.a_items.iter().chain(l.b_items.iter()).copied().collect();
+    for (i, (f, d)) in from.iter().zip(to.iter()).enumerate() {
+        // Летят друг за другом и по дуге, по пути уменьшаясь до размера в пузыре.
+        let ui = ((u * 1.3) - i as f32 * 0.06).clamp(0.0, 1.0);
+        let p = f.lerp(*d, ui) - vec2(0.0, (ui * (1.0 - ui)) * ts * 3.0);
+        let size = l.item + (ts * BUBBLE_ITEM - l.item) * ui;
+        draw_counter(obj, p, size, alpha);
+    }
+    if u >= 1.0 {
+        let pulse = 0.5 + 0.5 * (t * 8.0).sin();
+        draw_circle_lines(target.x, target.y, ts * 2.9, ts * 0.12, Color::new(1.0, 1.0, 0.5, 0.5 * pulse * alpha));
     }
 }
 
@@ -136,25 +321,21 @@ fn dots(n: u32, top: Vec2, step: f32, r: f32, col: Color) {
 /// числом или словом, или картинкой).
 pub fn draw_question(q: &Question, solved: bool, field: Vec2, ts: f32, t: f32) {
     match *q {
-        Question::Math { a, b } => {
-            let fs = 110.0;
-            let parts = [format!("{a}"), "+".to_string(), format!("{b}"), "=".to_string(), if solved { format!("{}", a + b) } else { "?".to_string() }];
-            let gap = ts * 0.8;
-            let widths: Vec<f32> = parts.iter().map(|p| measure_text(p, None, fs as u16, 1.0).width).collect();
-            let total: f32 = widths.iter().sum::<f32>() + gap * (parts.len() - 1) as f32;
-            let mut x = field.x / 2.0 - total / 2.0;
-            let y = ts * 4.6;
+        Question::Math { a, b, obj } => {
+            let answer = if solved { format!("{}", a + b) } else { "?".to_string() };
+            let l = math_layout(a, b, &answer, field, ts);
+            let parts = [format!("{a}"), "+".to_string(), format!("{b}"), "=".to_string(), answer];
             for (i, p) in parts.iter().enumerate() {
                 let col = if i == 4 && solved { GREEN } else { WHITE };
-                draw_text(p, x, y, fs, col);
-                // Точки под слагаемыми — посчитать.
-                if i == 0 || i == 2 {
-                    let n = if i == 0 { a } else { b };
-                    let col = if i == 0 { Color::new(1.0, 0.8, 0.2, 1.0) } else { Color::new(0.4, 0.85, 1.0, 1.0) };
-                    dots(n, vec2(x + widths[i] / 2.0, y + ts * 1.1), ts * 0.75, ts * 0.3, col);
-                }
-                x += widths[i] + gap;
+                draw_text(p, l.xs[i], l.y, MATH_FS, col);
             }
+            // Под примером — предметы строкой: a штук «+» b штук.
+            draw_counters(obj, &l.a_items, l.item, 1.0);
+            draw_counters(obj, &l.b_items, l.item, 1.0);
+            let w = ts * 0.12;
+            let (px, py, h) = (l.plus.x, l.plus.y, l.item * 0.32);
+            draw_line(px - h, py, px + h, py, w, WHITE);
+            draw_line(px, py - h, px, py + h, w, WHITE);
         }
         Question::Picture(it) => {
             // Картинка, справа «?» (после ответа — слово).
@@ -192,12 +373,12 @@ pub fn bubble_color(v: &View) -> Color {
 /// Содержимое пузыря-ответа (центр `c`, радиус пузыря `r`).
 pub fn draw_view(v: &View, c: Vec2, r: f32, alpha: f32, ts: f32, t: f32) {
     match *v {
-        View::Number(n) => {
-            // Число сверху, под ним точки — столько же, чтобы посчитать.
+        View::Number(n, obj) => {
+            // Число сверху, под ним предметы — столько же, чтобы посчитать.
             let text = format!("{n}");
             let d = measure_text(&text, None, 64, 1.0);
             draw_text(&text, c.x - d.width / 2.0, c.y - ts * 0.55, 64.0, Color::new(1.0, 1.0, 1.0, alpha));
-            dots(n, c + vec2(0.0, ts * 0.45), ts * 0.72, ts * 0.28, Color::new(1.0, 0.85, 0.3, alpha));
+            draw_counters(obj, &bubble_items(n, c, ts), ts * BUBBLE_ITEM, alpha);
         }
         View::Word(it) => text_fit(it.word(), c, r * 1.7, 64.0, Color::new(1.0, 1.0, 1.0, alpha)),
         View::Picture(it) => {

@@ -40,6 +40,8 @@ pub struct Progress {
     pub helper: HelperChoice,
     /// Каким игроком играет ребёнок (0 — P1, 1 — P2).
     pub child: usize,
+    /// Подсказка в примерах ракеты.
+    pub hint: bool,
     /// Кто строит в бонусе «Стройка».
     pub builders: BuilderChoice,
     /// Кто бежит в бонусе «Бегун».
@@ -109,6 +111,8 @@ pub struct Game {
     pub helper: HelperChoice,
     /// Каким игроком играет ребёнок (0 — P1, 1 — P2): ему помогает лёгкий режим.
     pub child: usize,
+    /// Подсказка в примерах ракеты (пункт меню HINT).
+    pub hint: bool,
     /// Кто строит в бонусе «Стройка» (выбор в меню).
     pub builders: BuilderChoice,
     /// Кто бежит в бонусе «Бегун» (выбор в меню).
@@ -144,7 +148,7 @@ impl Game {
         settings: PlaySettings,
         level: u32,
     ) -> Self {
-        let PlaySettings { difficulty, helper, builders, runner, child } = settings;
+        let PlaySettings { difficulty, helper, builders, runner, child, hint } = settings;
         let n = keys.len();
         let progress = Progress {
             level: level.max(1),
@@ -156,6 +160,7 @@ impl Game {
             difficulty,
             helper,
             child,
+            hint,
             builders,
             runner,
         };
@@ -170,7 +175,7 @@ impl Game {
         levels: Rc<LevelSet>,
         progress: Progress,
     ) -> Self {
-        let Progress { level, lives, ranks, scores, hiscore, difficulty, helper, child, builders, runner } = progress;
+        let Progress { level, lives, ranks, scores, hiscore, difficulty, helper, child, builders, runner, hint } = progress;
         let layout = levels.layout_for(level);
         let from_file = layout.is_some();
         let mut map = GameMap::with_layout(cfg.grid_width, cfg.grid_height, layout);
@@ -277,6 +282,7 @@ impl Game {
             difficulty,
             helper,
             child,
+            hint,
             builders,
             runner,
             show: None,
@@ -1225,6 +1231,7 @@ impl Game {
             child: self.child,
             builders: self.builders,
             runner: self.runner,
+            hint: self.hint,
         };
         let keys: Vec<KeyBindings> = self.players.iter().map(|p| p.keys.clone()).collect();
         let levels = self.levels.clone();
@@ -1289,6 +1296,13 @@ impl Game {
         hud::draw_frame(self.tile_size, self.map.width, self.map.height);
         // Ребёнок в космосе или на планете — вместо карты.
         if self.draw_trip_scene() {
+            if self.paused {
+                let pw = self.map.width as f32 * self.tile_size;
+                let ph = self.map.height as f32 * self.tile_size;
+                draw_rectangle(0.0, 0.0, pw, ph, Color::new(0.0, 0.0, 0.0, 0.5));
+                let d = measure_text("PAUSE", None, 64, 1.0);
+                draw_text("PAUSE", pw / 2.0 - d.width / 2.0, ph / 2.0, 64.0, RED);
+            }
             set_default_camera();
             return;
         }
