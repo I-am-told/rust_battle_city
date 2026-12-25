@@ -172,6 +172,18 @@ pub struct Gameplay {
     /// Сколько раз за забег бегун разбивает головой кирпич (случайно от и до).
     pub run_head_hits_min: u32,
     pub run_head_hits_max: u32,
+    /// Бонус «Ракета» (только для ребёнка): выпадает первым после гибели
+    /// ребёнка, если у него было больше `rocket_rank` звёзд (и случайно,
+    /// как другие бонусы).
+    pub rocket_rank: u8,
+    /// Пример в ракете: все числа не больше этого.
+    pub math_max: u32,
+    /// На планете: секунд, бонусов на поле сразу, звёзд за всё время.
+    pub planet_time: f32,
+    pub planet_bonuses: u32,
+    pub planet_stars: u32,
+    /// После возвращения игра разгоняется от остановки за столько секунд.
+    pub rocket_thaw_time: f32,
 }
 
 impl Default for Gameplay {
@@ -201,6 +213,12 @@ impl Default for Gameplay {
             show_min_stars: 5,
             run_head_hits_min: 3,
             run_head_hits_max: 5,
+            rocket_rank: 8,
+            math_max: 10,
+            planet_time: 10.0,
+            planet_bonuses: 5,
+            planet_stars: 5,
+            rocket_thaw_time: 4.0,
             mama_time: 10.0,
             monkey_fire_interval: 0.6,
             cloud_speed: 7.0,

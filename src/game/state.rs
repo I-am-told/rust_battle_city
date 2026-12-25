@@ -117,6 +117,12 @@ pub struct Game {
     pub show: Option<super::show::Show>,
     /// Поле подготовлено «Стройкой» для бегуна: следующий бонус — «Бегун».
     pub run_plan: Option<super::show::RunPlan>,
+    /// Ребёнок в ракете / на планете (основная игра стоит).
+    pub trip: Option<super::rocket::Trip>,
+    /// Осталось секунд разморозки после возвращения с планеты.
+    pub thaw: f32,
+    /// Ребёнок погиб с большим рангом: следующий бонус — «Ракета».
+    pub rocket_owed: bool,
     /// «Чёрный ящик»: последние кадры для дампа по Ctrl+I (см. debug.rs).
     pub blackbox: super::debug::BlackBox,
     /// Идущий телепорт с порталами (игра в это время замедлена; см. portal.rs).
@@ -275,6 +281,9 @@ impl Game {
             runner,
             show: None,
             run_plan: None,
+            trip: None,
+            thaw: 0.0,
+            rocket_owed: false,
             blackbox: Default::default(),
             portal: Vec::new(),
             armor_star_timer: 0.0,
@@ -285,6 +294,13 @@ impl Game {
         if self.paused {
             return;
         }
+        // Ребёнок в ракете — вся игра стоит.
+        if self.trip.is_some() {
+            self.trip_update(dt);
+            return;
+        }
+        // Вернулся — игра разгоняется от полной остановки.
+        let dt = dt * self.thaw_tick(dt);
         // Во время телепорта всё, кроме самой анимации порталов, замедлено.
         // Во время «представления» (Стройка, Бегун) — тоже, и враги молчат.
         let dt = dt * self.portal_tick(dt).min(self.show_tick(dt));
@@ -586,6 +602,8 @@ impl Game {
         let mut pending_bonuses: u32 = 0;
         let son_rules = self.son_rules();
         let child = self.child;
+        let rocket_rank = self.tuning.rocket_rank;
+        let mut owe_rocket = false;
         for (id, owner, bullet_dir, heavy) in hit_ids {
             if let Some(p) = self.players.iter_mut().find(|p| p.tank.id == id) {
                 // Лёгкий режим: ребёнка не убить в спину — пуля летит
@@ -595,8 +613,13 @@ impl Game {
                 }
                 // Player::hit сам проверяет alive/invulnerable: вторая пуля
                 // в том же кадре ничего не делает.
+                let rank_before = p.tank.rank;
                 match p.hit() {
                     HitResult::Died => {
+                        // Ребёнок с большим рангом погиб — дальше ракета.
+                        if son_rules && p.tank.player_slot as usize == child && rank_before > rocket_rank {
+                            owe_rocket = true;
+                        }
                         let c = p.tank.pos + vec2(p.tank.size, p.tank.size) / 2.0;
                         self.effects.push(Effect::new(c, EffectKind::Big, self.tank_size));
                         self.sfx.push(Sfx::PlayerBoom);
@@ -635,6 +658,9 @@ impl Game {
                 }
             }
         }
+        if owe_rocket {
+            self.rocket_owed = true;
+        }
 
         if pending_bonuses > 0 {
             let mut forbidden: Vec<IVec2> = self.spawner.spawn_points().to_vec();
@@ -668,6 +694,9 @@ impl Game {
                     let mut bonus = Bonus::new(pos, self.tank_size, self.tuning.bonus_lifetime);
                     if son_rules {
                         bonus.kind = self.easy_bonus_kind();
+                        if bonus.kind == BonusKind::Rocket {
+                            self.rocket_owed = false;
+                        }
                     }
                     self.bonuses.push(bonus);
                     self.sfx.push(Sfx::BonusAppear);
@@ -699,6 +728,10 @@ impl Game {
         let mut picked: Vec<(usize, BonusKind, Vec2)> = Vec::new();
         for b in self.bonuses.iter_mut() {
             for (pi, p) in self.players.iter().enumerate() {
+                // Ракету берёт только ребёнок.
+                if b.kind == BonusKind::Rocket && pi != self.child {
+                    continue;
+                }
                 if p.tank.alive && b.try_pickup(p.tank.pos, p.tank.size) {
                     picked.push((pi, b.kind, b.pos + vec2(b.size, b.size) / 2.0));
                 }
@@ -771,11 +804,15 @@ impl Game {
     ///   Порядок важности при всём сразу: штаб, потом жизни, потом звёзды.
     fn easy_bonus_kind(&self) -> BonusKind {
         let wall = self.map.base_wall_integrity();
-        if wall < 0.3 {
-            return BonusKind::Shovel;
-        }
         if self.lives <= 1 {
             return BonusKind::Life;
+        }
+        // Ребёнок погиб с большим рангом — ракета (важнее лопаты).
+        if self.rocket_owed && self.trip.is_none() {
+            return BonusKind::Rocket;
+        }
+        if wall < 0.3 {
+            return BonusKind::Shovel;
         }
         // После «Стройки» следующий бонус — всегда «Бегун».
         if self.run_plan.is_some() && self.show.is_none() {
@@ -792,6 +829,8 @@ impl Game {
             (BonusKind::Timer, 1),
             (BonusKind::Shovel, if wall <= 0.5 { 1 + 8 } else if wall <= 0.7 { 1 + 2 } else { 1 }),
             (BonusKind::Helmet, 1),
+            // «Ракета» — как обычный бонус.
+            (BonusKind::Rocket, if self.trip.is_none() { 1 } else { 0 }),
             // «Стройка» (за ней — «Бегун», см. выше).
             (BonusKind::Build, if build_ok { 2 } else { 0 }),
             // «Мама»: вместо звезды на максимальном ранге; чаще, когда
@@ -1248,12 +1287,17 @@ impl Game {
         let cam = hud::game_camera(self.tile_size, self.map.width, self.map.height);
         set_camera(&cam);
         hud::draw_frame(self.tile_size, self.map.width, self.map.height);
+        // Ребёнок в космосе или на планете — вместо карты.
+        if self.draw_trip_scene() {
+            set_default_camera();
+            return;
+        }
 
         self.map.draw(self.tile_size);
         for b in self.bullets.iter() { b.draw(); }
         for e in self.enemies.iter() { e.draw(); }
         for (i, p) in self.players.iter().enumerate() {
-            if !self.in_portal(i) {
+            if !self.in_portal(i) && !self.hidden_in_rocket(i) {
                 p.tank.draw();
             }
         }
@@ -1261,7 +1305,7 @@ impl Game {
         self.map.draw_forest(self.tile_size);
         // Танки игроков видны и в лесу (враги — прячутся, как в оригинале).
         for (i, p) in self.players.iter().enumerate() {
-            if !self.in_portal(i) {
+            if !self.in_portal(i) && !self.hidden_in_rocket(i) {
                 p.tank.draw();
             }
         }
@@ -1281,6 +1325,7 @@ impl Game {
         for fx in self.effects.iter() { fx.draw(); }
         self.draw_portal_jump();
         self.draw_show();
+        self.draw_trip_overlay();
 
         match self.state {
             GameState::Victory => self.draw_tally(playfield_w, playfield_h),

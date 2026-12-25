@@ -74,6 +74,7 @@ impl Game {
                     self.start_build_show();
                 }
             }
+            BonusKind::Rocket => self.start_trip(pi),
             BonusKind::Run => {
                 // Бегун — только по подготовленному полю; если стройки не
                 // было — сначала стройка.
