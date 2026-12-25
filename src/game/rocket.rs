@@ -843,7 +843,7 @@ fn draw_storm(s: &Storm, t: f32) {
 
 /// Задание сверху и пузыри-ответы.
 fn draw_task(task: &Task, t: f32, field: Vec2, ts: f32, hint: bool) {
-    quiz::draw_question(&task.question, task.solved.is_some(), field, ts, t);
+    quiz::draw_question(&task.question, task.solved.is_some(), hint, field, ts, t);
     let r = ts * BUBBLE;
     for ans in &task.answers {
         let (scale, alpha, col) = match (ans.popped, task.solved) {
@@ -870,12 +870,6 @@ fn draw_task(task: &Task, t: f32, field: Vec2, ts: f32, hint: bool) {
         draw_circle(ans.pos.x, ans.pos.y, rr, Color::new(col.r, col.g, col.b, 0.9 * alpha));
         draw_circle(ans.pos.x - rr * 0.55, ans.pos.y - rr * 0.5, rr * 0.16, Color::new(1.0, 1.0, 1.0, 0.25 * alpha));
         quiz::draw_view(&ans.view, ans.pos, rr, alpha, ts, t);
-    }
-    // Подсказка: предметы по кругу перелетают в пузырь с ответом.
-    if hint && task.solved.is_none() {
-        if let Some(right) = task.answers.iter().find(|a| a.correct) {
-            quiz::draw_sum_hint(&task.question, right.pos, field, ts, t);
-        }
     }
 }
 

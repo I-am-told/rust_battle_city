@@ -163,10 +163,12 @@ pub struct Gameplay {
     pub rush_min_stars: u8,
     pub rush_spawn_speed: f32,
     pub rush_extra_on_field: u32,
-    /// «Представления» (бонус «Стройка», сразу за ним «Бегун»): сколько
-    /// секунд длится каждое и во сколько раз замедляется остальная игра.
+    /// «Представления»: сколько секунд длится бегун и во сколько раз
+    /// замедляется остальная игра.
     pub show_time: f32,
     pub show_time_scale: f32,
+    /// Стройка длится столько секунд.
+    pub build_time: f32,
     /// «Стройка» начинает выпадать, когда хоть у одного игрока столько звёзд.
     pub show_min_stars: u8,
     /// Сколько раз за забег бегун разбивает головой кирпич (случайно от и до).
@@ -210,6 +212,7 @@ impl Default for Gameplay {
             rush_extra_on_field: 1,
             show_time: 7.0,
             show_time_scale: 0.3,
+            build_time: 5.0,
             show_min_stars: 5,
             run_head_hits_min: 3,
             run_head_hits_max: 5,

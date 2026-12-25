@@ -1,19 +1,16 @@
 //! «Представления» — бонусы, во время которых остальная игра затихает:
 //! всё замедляется (кроме самого представления), враги не стреляют, а уже
 //! летящие вражеские пули гаснут и никому не вредят. Игрок стрелять может.
-//! Длится `show_time` секунд реального времени (по умолчанию 7).
+//! Стройка длится `build_time` секунд (по умолчанию 5), бегун —
+//! `show_time` (7).
 //!
-//! Представления идут парой, всегда по порядку:
-//! 1. «Стройка»: строители готовят поле для бегуна — ставят кирпичики-
-//!    ступеньки (по ним он прыгает) и кирпичи повыше, между некоторыми
-//!    ступеньками (их он разобьёт головой в прыжке). План стройки
-//!    сохраняется в `run_plan`.
-//! 2. «Бегун»: следующий бонус после стройки. Герой бежит слева направо,
-//!    прыгая с кирпичика на кирпичик, и 3–5 раз в прыжке разбивает головой
-//!    кирпич над собой. Без подготовленного поля бегун не появляется.
-//!
-//! Пока идёт стройка, места будущих кирпичей заняты (`GameMap::reserved`):
-//! танки туда не заезжают, поэтому кирпич всегда встаёт на своё место.
+//! Представления:
+//! 1. «Стройка»: строители перестраивают карту — ставят фигуры из кирпича
+//!    и бетона (от половинки тайла до фигур на несколько тайлов) и ломают
+//!    куски кирпичных стен. Пока идёт стройка, места будущих фигур заняты
+//!    (`GameMap::reserved`): танки туда не заезжают.
+//! 2. «Бегун» (старый, по ступенькам из `run_plan`): сейчас не выпадает —
+//!    будет переделан в мишень для ребёнка.
 
 use macroquad::prelude::*;
 use crate::entities::builders::{draw_builder, BuilderKind, Pose};
@@ -45,7 +42,8 @@ pub struct RunPlan {
     pub ground: i32,
 }
 
-/// «Стройка».
+/// «Стройка»: строители перестраивают карту — ставят фигуры из кирпича
+/// и бетона и ломают часть стен.
 pub struct BuildShow {
     pub kind: BuilderKind,
     /// Прошло реальных секунд.
@@ -53,14 +51,29 @@ pub struct BuildShow {
     pub jobs: Vec<Job>,
 }
 
-/// Один строитель и его кирпичный блок 2x2 (левый верхний тайл).
+/// Один строитель и его работа.
 pub struct Job {
-    pub tile: IVec2,
+    /// Строит (true) или ломает.
+    pub build: bool,
+    pub cells: Vec<Cell>,
+    /// Середина фигуры, пиксели.
+    pub center: Vec2,
+    /// Полуширина фигуры, пиксели (строитель встаёт сбоку).
+    pub half_w: f32,
     /// Откуда приходит (центр, в пикселях) — край поля.
     pub from: Vec2,
     /// Когда выходит, секунд от начала.
     pub start: f32,
-    pub placed: bool,
+    pub done: bool,
+}
+
+/// Тайл работы: что станет (кирпич/бетон/пусто) и какие четвертинки
+/// кирпича (не всегда целый тайл).
+#[derive(Clone, Copy, Debug)]
+pub struct Cell {
+    pub tile: IVec2,
+    pub what: Tile,
+    pub mask: u8,
 }
 
 /// Прыжок бегуна с точки на точку (ступни), высота дуги и кирпич, который
@@ -87,8 +100,30 @@ pub struct RunShow {
 }
 
 // Расписание одного строителя (секунды от его выхода).
-const WALK: f32 = 1.6;
+const WALK: f32 = 1.3;
 const HAMMER: f32 = 0.6;
+/// Сколько фигур строят и сколько раз ломают за одну стройку.
+const BUILD_JOBS: usize = 5;
+const BREAK_JOBS: usize = 3;
+
+/// Фигуры для стройки (тайлы от угла). Поворачиваются и отражаются.
+const SHAPES: &[&[(i32, i32)]] = &[
+    &[(0, 0)],
+    &[(0, 0), (1, 0)],
+    &[(0, 0), (1, 0), (0, 1), (1, 1)],
+    &[(0, 0), (1, 0), (2, 0)],
+    &[(0, 0), (1, 0), (2, 0), (3, 0)],
+    &[(0, 0), (0, 1), (0, 2), (1, 2), (2, 2)],
+    &[(0, 0), (1, 0), (2, 0), (1, 1), (1, 2)],
+    &[(1, 0), (0, 1), (1, 1), (2, 1), (1, 2)],
+    &[(0, 0), (0, 1), (0, 2), (1, 2), (2, 2), (2, 1), (2, 0)],
+    &[(0, 0), (1, 0), (1, 1), (2, 1), (2, 2)],
+    &[(0, 0), (2, 0), (1, 1), (0, 2), (2, 2)],
+    &[(0, 0), (1, 0), (2, 0), (3, 0), (0, 1), (3, 1)],
+];
+
+/// Половинки и три четверти кирпичного тайла (биты четвертинок).
+const PART_MASKS: [u8; 8] = [0b0011, 0b1100, 0b0101, 0b1010, 0b0111, 0b1011, 0b1101, 0b1110];
 /// Размер бегуна в тайлах (рисунок).
 const RUNNER_SIZE: f32 = 2.6;
 /// Насколько голова бегуна выше ступней, в долях размера рисунка.
@@ -100,6 +135,15 @@ impl Show {
             Show::Build(b) => b.t,
             Show::Run(r) => r.t,
         }
+    }
+}
+
+impl Job {
+    /// Где строитель работает (сбоку от фигуры, со стороны, откуда пришёл).
+    fn work_pos(&self, ts: f32, field_w: f32) -> (Vec2, f32) {
+        let side = if self.from.x < self.center.x { -1.0 } else { 1.0 };
+        let w = self.center + vec2(side * (self.half_w + ts * 1.0), 0.0);
+        (vec2(w.x.clamp(ts * 0.6, field_w - ts * 0.6), w.y), side)
     }
 }
 
@@ -141,6 +185,12 @@ impl Game {
         if near_hard {
             return false;
         }
+        // Не у штаба.
+        if let Some(b) = self.map.base_origin {
+            if (t.x - b.x).abs() <= 4 && t.y >= b.y - 4 {
+                return false;
+            }
+        }
         let mut keep_clear: Vec<IVec2> = self.spawner.spawn_points().to_vec();
         keep_clear.extend(self.players.iter().map(|p| p.spawn_tile));
         if keep_clear.iter().any(|s| t.x >= s.x - 1 && t.x <= s.x + 2 && t.y >= s.y - 1 && t.y <= s.y + 2) {
@@ -154,124 +204,149 @@ impl Game {
         !tanks.iter().any(|(p, s)| p.x < p1.x && p.x + s > p0.x && p.y < p1.y && p.y + s > p0.y)
     }
 
-    /// Годится ли тайл для плана бегуна: можно построить или там уже целый
-    /// кирпич (тогда строить не нужно).
-    fn usable(&self, t: IVec2) -> bool {
-        let whole_brick = self.map.in_bounds(t.x, t.y)
-            && self.map.get_tile(t.x, t.y) == Tile::Brick
-            && self.map.brick_mask[(t.x + t.y * self.map.width) as usize] == crate::map::BRICK_FULL;
-        whole_brick || self.buildable(t)
-    }
-
-    /// Годится ли блок 2x2 (левый верхний тайл `t`).
-    fn block_usable(&self, t: IVec2) -> bool {
-        block_tiles(t).iter().all(|c| self.usable(*c))
-    }
-
-    /// Придумать стройку для бегуна: ряд ступенек слева направо (на разной
-    /// высоте) и 3–5 кирпичей над серединами прыжков — для ударов головой
-    /// (на 5 рядов выше верхней из двух ступенек).
-    /// Перебирает дорожки и берёт ту, где поместилось больше всего.
-    fn plan_run(&self) -> RunPlan {
-        let w = self.map.width;
-        let lo = self.tuning.run_head_hits_min.max(1) as usize;
-        let hi = (self.tuning.run_head_hits_max as usize).max(lo);
-        let want = rand::gen_range(lo, hi + 1);
-        let mut best: Option<(usize, RunPlan)> = None;
-        // Верх ступенек — в рядах 6..=19: над ними место для блока под
-        // удар головой (6 рядов), а внизу — штаб и старты игроков.
-        for _ in 0..160 {
-            let ground = rand::gen_range(9, 19);
-            let mut stones = Vec::new();
-            let mut x = rand::gen_range(1, 3);
-            let mut h: i32 = rand::gen_range(0, 4);
-            while x <= w - 4 {
-                let row = ground - h;
-                // Если точно здесь нельзя — на тайл левее или правее.
-                let spot = [0, 1, -1].iter().map(|dx| ivec2(x + dx, row)).find(|t| self.block_usable(*t));
-                if let Some(t) = spot {
-                    stones.push(t);
-                    x = t.x;
-                }
-                // Блок шириной 2 и просвет 2–3 тайла до следующего.
-                x += rand::gen_range(4, 6);
-                h = (h + rand::gen_range(-2, 3)).clamp(0, 3);
-            }
-            // Удары головой — над случайными прыжками (и с краёв поля тоже).
-            let n = stones.len();
-            if n == 0 {
+    /// Фигура для стройки: случайная форма (с поворотом), кирпич и иногда
+    /// бетон, иногда неполные кирпичи. None — не нашлось места.
+    fn plan_build(&self, taken: &[IVec2]) -> Option<Vec<Cell>> {
+        let (w, h) = (self.map.width, self.map.height);
+        for _ in 0..60 {
+            let shape = SHAPES[rand::gen_range(0, SHAPES.len())];
+            let rot = rand::gen_range(0, 4);
+            let flip = rand::gen_range(0, 2) == 1;
+            let cells: Vec<IVec2> = shape
+                .iter()
+                .map(|&(x, y)| {
+                    let (x, y) = if flip { (-x, y) } else { (x, y) };
+                    match rot {
+                        0 => ivec2(x, y),
+                        1 => ivec2(-y, x),
+                        2 => ivec2(-x, -y),
+                        _ => ivec2(y, -x),
+                    }
+                })
+                .collect();
+            let at = ivec2(rand::gen_range(1, w - 1), rand::gen_range(1, h - 1));
+            let tiles: Vec<IVec2> = cells.iter().map(|c| at + *c).collect();
+            // Чужие фигуры не задеваем (и вплотную к ним не ставим).
+            let near_taken = tiles.iter().any(|t| taken.iter().any(|q| (q.x - t.x).abs() <= 1 && (q.y - t.y).abs() <= 1));
+            if near_taken || !tiles.iter().all(|t| self.buildable(*t)) {
                 continue;
             }
-            let point = |k: usize| match k {
-                0 => ivec2(-1, stones[0].y),
-                k if k > n => ivec2(w - 1, stones[n - 1].y),
-                k => stones[k - 1],
+            // Бетон: маленькая фигура — часто целиком, большая — 1–2 тайла.
+            let n = tiles.len();
+            let steel: Vec<bool> = if n <= 2 {
+                vec![rand::gen_range(0, 10) < 4; n]
+            } else {
+                let mut v = vec![false; n];
+                if rand::gen_range(0, 4) == 0 {
+                    for _ in 0..rand::gen_range(1, 3) {
+                        v[rand::gen_range(0, n)] = true;
+                    }
+                }
+                v
             };
-            let mut order: Vec<usize> = (0..=n).collect();
-            for i in (1..order.len()).rev() {
-                order.swap(i, rand::gen_range(0, i + 1));
-            }
-            let mut heads: Vec<(usize, IVec2)> = order
-                .into_iter()
-                .filter_map(|i| {
-                    // Над серединой прыжка: низ блока на 4–6 рядов выше
-                    // верхней ступеньки; если нельзя — на тайл-два в сторону.
-                    let (a, b) = (point(i), point(i + 1));
-                    let (mx, top) = ((a.x + b.x + 1) / 2, a.y.min(b.y));
-                    (6..=8)
-                        .flat_map(|up| [0, -1, 1, -2, 2].map(|dx| ivec2(mx + dx, top - up)))
-                        .find(|t| t.y >= 0 && t.x > a.x && t.x < b.x + 1 && self.block_usable(*t))
-                        .map(|t| (i, t))
-                })
-                .take(want)
-                .collect();
-            heads.sort_by_key(|(i, _)| *i);
-            // Главное — набрать нужное число ударов головой, потом — ступеньки.
-            let score = heads.len() * 100 + stones.len().min(8);
-            if best.as_ref().is_none_or(|(s, _)| score > *s) {
-                best = Some((score, RunPlan { stones, heads, ground }));
-            }
+            return Some(
+                tiles
+                    .into_iter()
+                    .zip(steel)
+                    .map(|(tile, st)| {
+                        if st {
+                            Cell { tile, what: Tile::Steel, mask: 0 }
+                        } else {
+                            // Иногда — половинка или три четверти кирпича.
+                            let mask = if rand::gen_range(0, 100) < 20 { PART_MASKS[rand::gen_range(0, PART_MASKS.len())] } else { crate::map::BRICK_FULL };
+                            Cell { tile, what: Tile::Brick, mask }
+                        }
+                    })
+                    .collect(),
+            );
         }
-        best.map(|(_, p)| p).unwrap_or_default()
+        None
     }
 
-    /// Бонус «Стройка»: придумать стройку для бегуна, занять её места и
-    /// вызвать строителей.
+    /// Что сломать: кусок существующей кирпичной стены (2–6 соседних
+    /// тайлов), иногда не целиком — по половинке тайла. Стены штаба, бетон
+    /// (в т.ч. домики) и стены у точек появления не трогаем.
+    fn plan_break(&self, taken: &[IVec2]) -> Option<Vec<Cell>> {
+        let (w, h) = (self.map.width, self.map.height);
+        let base_walls = self.map.base_wall_tiles();
+        let ok = |t: IVec2| {
+            self.map.get_tile(t.x, t.y) == Tile::Brick
+                && !base_walls.contains(&t)
+                && !taken.iter().any(|q| (q.x - t.x).abs() <= 1 && (q.y - t.y).abs() <= 1)
+                && self.map.base_origin.is_none_or(|b| !((t.x - b.x).abs() <= 3 && t.y >= b.y - 2))
+        };
+        for _ in 0..80 {
+            let start = ivec2(rand::gen_range(0, w), rand::gen_range(0, h));
+            if !ok(start) {
+                continue;
+            }
+            let want = rand::gen_range(2, 7);
+            let mut got = vec![start];
+            let mut i = 0;
+            while got.len() < want && i < got.len() {
+                let c = got[i];
+                for d in [ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)] {
+                    let n = c + d;
+                    if got.len() < want && !got.contains(&n) && ok(n) {
+                        got.push(n);
+                    }
+                }
+                i += 1;
+            }
+            return Some(
+                got.into_iter()
+                    .map(|tile| {
+                        let mask = if rand::gen_range(0, 100) < 30 { PART_MASKS[rand::gen_range(0, 4)] } else { 0 };
+                        Cell { tile, what: if mask == 0 { Tile::Empty } else { Tile::Brick }, mask }
+                    })
+                    .collect(),
+            );
+        }
+        None
+    }
+
+    /// Бонус «Стройка»: строители ставят фигуры из кирпича и бетона и ломают
+    /// часть стен — карта заметно меняется. Места будущих фигур сразу
+    /// заняты для танков.
     pub(crate) fn start_build_show(&mut self) {
         let kind = self.builders.pick();
-        let plan = self.plan_run();
         let ts = self.tile_size;
         let field_w = self.map.width as f32 * ts;
-        let show_time = self.tuning.show_time;
-        let mut tiles: Vec<IVec2> = plan.stones.clone();
-        tiles.extend(plan.heads.iter().map(|(_, t)| *t));
-        // Где блок уже целиком стоит — строить не нужно.
-        tiles.retain(|t| block_tiles(*t).iter().any(|c| open_ground(self.map.get_tile(c.x, c.y))));
-        tiles.sort_by_key(|t| t.x);
-        let n = tiles.len();
-        // Выходят вразнобой, но так, чтобы успеть построить и уйти.
-        let latest = (show_time - WALK - HAMMER - 0.8).max(0.0);
+        let mut taken: Vec<IVec2> = Vec::new();
+        let mut plans: Vec<(bool, Vec<Cell>)> = Vec::new();
+        for i in 0..(BUILD_JOBS + BREAK_JOBS) {
+            let build = i < BUILD_JOBS;
+            let plan = if build { self.plan_build(&taken) } else { self.plan_break(&taken) };
+            if let Some(cells) = plan {
+                taken.extend(cells.iter().map(|c| c.tile));
+                plans.push((build, cells));
+            }
+        }
+        let n = plans.len();
+        // Выходят вразнобой, но так, чтобы успеть сделать и уйти.
+        let latest = (self.tuning.build_time - WALK - HAMMER - 0.9).max(0.0);
         let mut order: Vec<usize> = (0..n).collect();
         for i in (1..n).rev() {
             order.swap(i, rand::gen_range(0, i + 1));
         }
-        let jobs = tiles
-            .iter()
-            .zip(order)
-            .map(|(&tile, k)| {
-                let cy = (tile.y as f32 + 1.0) * ts;
-                // С ближайшего бокового края (сразу внутри поля).
-                let from_x = if (tile.x as f32 + 1.0) * ts < field_w / 2.0 { ts * 0.6 } else { field_w - ts * 0.6 };
-                Job { tile, from: vec2(from_x, cy), start: latest * k as f32 / n.max(1) as f32, placed: false }
-            })
-            .collect();
-        for c in tiles.iter().flat_map(|t| block_tiles(*t)) {
-            if open_ground(self.map.get_tile(c.x, c.y)) {
-                self.map.set_reserved(c.x, c.y, true);
+        let mut jobs = Vec::new();
+        for ((build, cells), k) in plans.into_iter().zip(order) {
+            let (mut lo, mut hi) = (cells[0].tile, cells[0].tile);
+            for c in &cells {
+                lo = lo.min(c.tile);
+                hi = hi.max(c.tile);
             }
+            let center = (lo.as_vec2() + hi.as_vec2() + vec2(1.0, 1.0)) * ts / 2.0;
+            let half_w = (hi.x - lo.x + 1) as f32 * ts / 2.0;
+            let from_x = if center.x < field_w / 2.0 { ts * 0.6 } else { field_w - ts * 0.6 };
+            if build {
+                for c in &cells {
+                    self.map.set_reserved(c.tile.x, c.tile.y, true);
+                }
+            }
+            jobs.push(Job { build, cells, center, half_w, from: vec2(from_x, center.y), start: latest * k as f32 / n.max(1) as f32, done: false });
         }
         self.quiet_enemy_bullets();
-        self.run_plan = Some(plan);
         self.show = Some(Show::Build(BuildShow { kind, t: 0.0, jobs }));
     }
 
@@ -351,10 +426,13 @@ impl Game {
     /// Продвинуть представление на `real_dt`; вернуть множитель скорости
     /// остальной игры.
     pub(crate) fn show_tick(&mut self, real_dt: f32) -> f32 {
-        let show_time = self.tuning.show_time;
         let slow = self.tuning.show_time_scale.clamp(0.05, 1.0);
         let Some(show) = &mut self.show else { return 1.0 };
-        let mut place: Vec<IVec2> = Vec::new();
+        let show_time = match show {
+            Show::Build(_) => self.tuning.build_time,
+            Show::Run(_) => self.tuning.show_time,
+        };
+        let mut place: Vec<(bool, Vec<Cell>)> = Vec::new();
         let mut smash: Vec<IVec2> = Vec::new();
         match show {
             Show::Run(r) => {
@@ -373,16 +451,16 @@ impl Game {
             Show::Build(b) => {
                 b.t += real_dt;
                 for j in b.jobs.iter_mut() {
-                    if !j.placed && b.t >= j.start + WALK + HAMMER {
-                        j.placed = true;
-                        place.push(j.tile);
+                    if !j.done && b.t >= j.start + WALK + HAMMER {
+                        j.done = true;
+                        place.push((j.build, j.cells.clone()));
                     }
                 }
             }
         }
         let t = show.t();
-        for tile in place {
-            self.place_brick(tile);
+        for (build, cells) in place {
+            self.do_job(build, &cells);
         }
         for tile in smash {
             self.smash_tile(tile);
@@ -390,8 +468,8 @@ impl Game {
         if t >= show_time {
             // Всё, что не успели построить, — освободить.
             if let Some(Show::Build(b)) = &self.show {
-                for c in b.jobs.iter().flat_map(|j| block_tiles(j.tile)) {
-                    self.map.set_reserved(c.x, c.y, false);
+                for c in b.jobs.iter().flat_map(|j| j.cells.iter()) {
+                    self.map.set_reserved(c.tile.x, c.tile.y, false);
                 }
             }
             self.show = None;
@@ -402,18 +480,36 @@ impl Game {
         slow + (1.0 - slow) * (1.0 - k)
     }
 
-    /// Поставить кирпичный блок 2x2. Места заняты с начала стройки,
-    /// поэтому танка там нет; тайлы, где уже что-то стоит, не трогаем.
-    fn place_brick(&mut self, block: IVec2) {
-        for c in block_tiles(block) {
-            self.map.set_reserved(c.x, c.y, false);
-            if open_ground(self.map.get_tile(c.x, c.y)) {
-                self.map.set_tile(c.x, c.y, Tile::Brick);
+    /// Работа строителя готова: поставить фигуру (места заняты с начала
+    /// стройки, танка там нет; где уже что-то стоит — не трогаем) или
+    /// сломать кусок стены.
+    fn do_job(&mut self, build: bool, cells: &[Cell]) {
+        let ts = self.tile_size;
+        for c in cells {
+            let (x, y) = (c.tile.x, c.tile.y);
+            if build {
+                self.map.set_reserved(x, y, false);
+                if !open_ground(self.map.get_tile(x, y)) {
+                    continue;
+                }
+            } else if self.map.get_tile(x, y) != Tile::Brick {
+                continue;
+            }
+            self.map.set_tile(x, y, c.what);
+            if c.what == Tile::Brick {
+                let idx = (x + y * self.map.width) as usize;
+                self.map.brick_mask[idx] = c.mask;
+            }
+            if !build {
+                let p = (c.tile.as_vec2() + vec2(0.5, 0.5)) * ts;
+                self.effects.push(Effect::new(p, EffectKind::Small, self.tank_size * 0.6));
             }
         }
-        let c = (block.as_vec2() + vec2(1.0, 1.0)) * self.tile_size;
-        self.effects.push(Effect::new(c, EffectKind::Small, self.tank_size));
-        self.sfx.push(Sfx::HitBrick);
+        if let Some(c) = cells.first() {
+            let p = (c.tile.as_vec2() + vec2(0.5, 0.5)) * ts;
+            self.effects.push(Effect::new(p, EffectKind::Small, self.tank_size * 0.5));
+        }
+        self.sfx.push(if build { Sfx::HitBrick } else { Sfx::HitSteel });
     }
 
     /// Разбить кирпичный блок 2x2 головой.
@@ -448,40 +544,46 @@ impl Game {
                 let s = ts * 1.8;
                 let field_w = self.map.width as f32 * ts;
                 for j in &b.jobs {
-                    let p = j.tile.as_vec2() * ts;
                     let lt = b.t - j.start;
-                    let bs = ts * 2.0;
-                    // Разметка будущего блока — жёлтая рамка.
-                    if !j.placed && lt < WALK {
+                    // Разметка: где строят — жёлтая рамка, где сломают — красная.
+                    if !j.done && lt < WALK + HAMMER {
                         let a = 0.5 + 0.3 * (b.t * 8.0).sin();
-                        draw_rectangle_lines(p.x + 1.0, p.y + 1.0, bs - 2.0, bs - 2.0, 2.0, Color::new(1.0, 0.85, 0.1, a));
+                        let col = if j.build { Color::new(1.0, 0.85, 0.1, a) } else { Color::new(1.0, 0.3, 0.2, a) };
+                        for c in &j.cells {
+                            let p = c.tile.as_vec2() * ts;
+                            draw_rectangle_lines(p.x + 1.0, p.y + 1.0, ts - 2.0, ts - 2.0, 2.0, col);
+                        }
                     }
                     if lt < 0.0 {
                         continue;
                     }
-                    let target = p + vec2(ts, ts);
-                    // Стоит сбоку от блока, со стороны, откуда пришёл.
-                    let side = if j.from.x < target.x { -1.0 } else { 1.0 };
-                    let work = target + vec2(side * ts * 1.6, 0.0);
-                    let work = vec2(work.x.clamp(ts * 0.6, field_w - ts * 0.6), work.y);
+                    let (work, side) = j.work_pos(ts, field_w);
+                    let carry = if j.build { Pose::Carry } else { Pose::Walk };
                     let (pos, pose, left) = if lt < WALK {
-                        (j.from + (work - j.from) * (lt / WALK), Pose::Carry, side > 0.0)
+                        (j.from + (work - j.from) * (lt / WALK), carry, side > 0.0)
                     } else if lt < WALK + HAMMER {
                         (work, Pose::Hammer, side > 0.0)
                     } else {
                         let k = ((lt - WALK - HAMMER) / WALK).min(1.0);
                         (work + (j.from - work) * k, Pose::Walk, side < 0.0)
                     };
-                    // Пока стучит — блок «растёт» снизу вверх, со швами кладки.
                     if (WALK..WALK + HAMMER).contains(&lt) {
                         let k = (lt - WALK) / HAMMER;
-                        let top = p.y + bs * (1.0 - k);
-                        draw_rectangle(p.x, top, bs, bs * k, Color::new(0.8, 0.38, 0.12, 0.85));
-                        let mortar = Color::new(0.95, 0.8, 0.6, 0.85);
-                        let mut y = p.y + bs - ts * 0.5;
-                        while y > top {
-                            draw_line(p.x, y, p.x + bs, y, 1.5, mortar);
-                            y -= ts * 0.5;
+                        for c in &j.cells {
+                            let p = c.tile.as_vec2() * ts;
+                            if j.build {
+                                // Растёт снизу вверх: кирпич — рыжий, бетон — серый.
+                                let col = if c.what == Tile::Steel { Color::new(0.75, 0.75, 0.8, 0.85) } else { Color::new(0.8, 0.38, 0.12, 0.85) };
+                                draw_rectangle(p.x, p.y + ts * (1.0 - k), ts, ts * k, col);
+                            } else {
+                                // Трещины по ломаемым кирпичам.
+                                let cr = Color::new(0.1, 0.05, 0.0, 0.8);
+                                let m = p + vec2(ts, ts) * 0.5;
+                                for (dx, dy) in [(-0.4, -0.3), (0.35, -0.4), (0.4, 0.3), (-0.3, 0.4)] {
+                                    let e = m + vec2(dx, dy) * ts * k;
+                                    draw_line(m.x, m.y, e.x, e.y, 2.0, cr);
+                                }
+                            }
                         }
                     }
                     draw_builder(b.kind, pos, s, b.t + j.start * 3.0, pose, left);

@@ -3,7 +3,8 @@
 //! Каждый полёт — случайно: пример `a + b = ?` или английское слово.
 //! В примерах вместо точек — предметы для счёта (яблоки, какашки, котята,
 //! груши…), каждый раз другие; по желанию (пункт меню HINT) — подсказка:
-//! предметы по кругу перелетают в пузырь с ответом.
+//! «+» исчезает и предметы съезжаются в одну кучку (10 секунд — посчитать),
+//! потом расходятся, и всё по кругу.
 //! Английский бывает двух видов, тоже случайно:
 //! - сверху картинка — в пузырях 4 английских слова, найти, как она
 //!   называется;
@@ -289,37 +290,9 @@ fn draw_counters(obj: Counter, at: &[Vec2], s: f32, alpha: f32) {
     }
 }
 
-/// Подсказка «как складывать»: предметы из-под обоих слагаемых по кругу
-/// перелетают в пузырь с ответом (`target` — его центр) и собираются там.
-pub fn draw_sum_hint(q: &Question, target: Vec2, field: Vec2, ts: f32, t: f32) {
-    let Question::Math { a, b, obj } = *q else { return };
-    let l = math_layout(a, b, "?", field, ts);
-    let to = bubble_items(a + b, target, ts);
-    // Цикл 3.4 с: 0.6 стоим, 1.4 летим, 1.4 лежат в пузыре.
-    let k = t % 3.4;
-    let u = ((k - 0.6) / 1.4).clamp(0.0, 1.0);
-    let u = u * u * (3.0 - 2.0 * u);
-    let alpha = if k > 3.0 { (3.4 - k) / 0.4 } else { 1.0 };
-    if k < 0.6 {
-        return;
-    }
-    let from: Vec<Vec2> = l.a_items.iter().chain(l.b_items.iter()).copied().collect();
-    for (i, (f, d)) in from.iter().zip(to.iter()).enumerate() {
-        // Летят друг за другом и по дуге, по пути уменьшаясь до размера в пузыре.
-        let ui = ((u * 1.3) - i as f32 * 0.06).clamp(0.0, 1.0);
-        let p = f.lerp(*d, ui) - vec2(0.0, (ui * (1.0 - ui)) * ts * 3.0);
-        let size = l.item + (ts * BUBBLE_ITEM - l.item) * ui;
-        draw_counter(obj, p, size, alpha);
-    }
-    if u >= 1.0 {
-        let pulse = 0.5 + 0.5 * (t * 8.0).sin();
-        draw_circle_lines(target.x, target.y, ts * 2.9, ts * 0.12, Color::new(1.0, 1.0, 0.5, 0.5 * pulse * alpha));
-    }
-}
-
 /// Задание сверху экрана. После верного ответа вместо «?» — ответ (зелёным
 /// числом или словом, или картинкой).
-pub fn draw_question(q: &Question, solved: bool, field: Vec2, ts: f32, t: f32) {
+pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f32, t: f32) {
     match *q {
         Question::Math { a, b, obj } => {
             let answer = if solved { format!("{}", a + b) } else { "?".to_string() };
@@ -330,12 +303,20 @@ pub fn draw_question(q: &Question, solved: bool, field: Vec2, ts: f32, t: f32) {
                 draw_text(p, l.xs[i], l.y, MATH_FS, col);
             }
             // Под примером — предметы строкой: a штук «+» b штук.
-            draw_counters(obj, &l.a_items, l.item, 1.0);
-            draw_counters(obj, &l.b_items, l.item, 1.0);
+            // Подсказка: «+» тает, предметы съезжаются в одну кучку.
+            let k = if hint && !solved { join_phase(t) } else { 0.0 };
+            let n = a + b;
+            let step = l.item / 0.9;
+            let x0 = field.x / 2.0 - step * (n as f32 - 1.0) / 2.0;
+            let items: Vec<Vec2> = l.a_items.iter().chain(l.b_items.iter()).enumerate().map(|(i, p)| p.lerp(vec2(x0 + i as f32 * step, p.y), k)).collect();
+            draw_counters(obj, &items, l.item, 1.0);
             let w = ts * 0.12;
-            let (px, py, h) = (l.plus.x, l.plus.y, l.item * 0.32);
-            draw_line(px - h, py, px + h, py, w, WHITE);
-            draw_line(px, py - h, px, py + h, w, WHITE);
+            let (px, py, h) = (l.plus.x, l.plus.y, l.item * 0.32 * (1.0 - k));
+            if k < 1.0 {
+                let col = Color::new(1.0, 1.0, 1.0, 1.0 - k);
+                draw_line(px - h, py, px + h, py, w, col);
+                draw_line(px, py - h, px, py + h, w, col);
+            }
         }
         Question::Picture(it) => {
             // Картинка, справа «?» (после ответа — слово).
@@ -360,6 +341,22 @@ pub fn draw_question(q: &Question, solved: bool, field: Vec2, ts: f32, t: f32) {
             }
         }
     }
+}
+
+/// Подсказка: 0 — врозь с «+», 1 — вместе. Цикл: 1.5 с врозь, 1 с
+/// съезжаются, 10 с вместе (посчитать), 1 с расходятся.
+fn join_phase(t: f32) -> f32 {
+    let k = t % 13.5;
+    let u = if k < 1.5 {
+        0.0
+    } else if k < 2.5 {
+        k - 1.5
+    } else if k < 12.5 {
+        1.0
+    } else {
+        13.5 - k
+    };
+    u * u * (3.0 - 2.0 * u)
 }
 
 /// Пузырь с картинкой — тёмный (на синем не видно синий цвет), остальные — синие.
