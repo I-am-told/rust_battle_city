@@ -7,7 +7,8 @@
 //! 1. Взлёт: карта темнеет, ракета с ребёнком улетает за край поля по
 //!    случайной дуге. Вся игра стоит.
 //! 2. Полёт в космосе и задача: на экране пример (`a + b = ?`, все числа
-//!    не больше 10, под слагаемыми — точки для счёта) и 4 ответа-пузыря;
+//!    не больше 10, под слагаемыми — точки для счёта) и 4 ответа-пузыря
+//!    (тоже с точками);
 //!    звёзды летят навстречу. Ребёнок заезжает танком в ответ и стреляет
 //!    (просто наехать мало — вдруг случайно). Время не ограничено; неверный
 //!    ответ лопается, верный становится чёрной дырой и затягивает ракету.
@@ -40,6 +41,8 @@ const LAND: f32 = 1.6;
 const SOLVED_PAUSE: f32 = 2.2;
 /// За сколько секунд танк затягивает в дыру.
 const SUCK: f32 = 1.6;
+/// Радиус пузыря-ответа, тайлов.
+const BUBBLE: f32 = 2.7;
 /// Насколько темнеет основная карта при взлёте.
 const DARK: f32 = 0.85;
 
@@ -266,7 +269,7 @@ impl Game {
                 } else {
                     trip.tank.update(dt, desired, &trip.map, &[], ts);
                     let tc = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
-                    let bubble = ts * 2.2;
+                    let bubble = ts * BUBBLE;
                     task.over = task
                         .answers
                         .iter()
@@ -859,7 +862,7 @@ fn draw_task(task: &Task, t: f32, field: Vec2, ts: f32) {
         }
         x += widths[i] + gap;
     }
-    let r = ts * 2.2;
+    let r = ts * BUBBLE;
     for ans in &task.answers {
         let (scale, alpha, col) = match (ans.popped, task.solved) {
             (Some(p), _) => {
@@ -883,10 +886,19 @@ fn draw_task(task: &Task, t: f32, field: Vec2, ts: f32) {
         }
         draw_circle(ans.pos.x, ans.pos.y, rr + ts * 0.15, Color::new(0.6, 0.8, 1.0, 0.35 * alpha));
         draw_circle(ans.pos.x, ans.pos.y, rr, Color::new(col.r, col.g, col.b, 0.9 * alpha));
-        draw_circle(ans.pos.x - rr * 0.35, ans.pos.y - rr * 0.35, rr * 0.25, Color::new(1.0, 1.0, 1.0, 0.25 * alpha));
+        draw_circle(ans.pos.x - rr * 0.55, ans.pos.y - rr * 0.5, rr * 0.16, Color::new(1.0, 1.0, 1.0, 0.25 * alpha));
+        // Число сверху, под ним точки — столько же, чтобы можно было посчитать.
         let text = format!("{}", ans.value);
-        let d = measure_text(&text, None, 72, 1.0);
-        draw_text(&text, ans.pos.x - d.width / 2.0, ans.pos.y + d.height / 2.0, 72.0, Color::new(1.0, 1.0, 1.0, alpha));
+        let d = measure_text(&text, None, 64, 1.0);
+        draw_text(&text, ans.pos.x - d.width / 2.0, ans.pos.y - ts * 0.55, 64.0, Color::new(1.0, 1.0, 1.0, alpha));
+        // Точки — такие же, как под примером (по 5 в ряд).
+        let dot = Color::new(1.0, 0.85, 0.3, alpha);
+        for k in 0..ans.value {
+            let (row, colm) = ((k / 5) as f32, (k % 5) as f32);
+            let in_row = (ans.value - (k / 5) * 5).min(5) as f32;
+            let px = ans.pos.x + (colm - (in_row - 1.0) / 2.0) * ts * 0.72;
+            draw_circle(px, ans.pos.y + ts * 0.45 + row * ts * 0.72, ts * 0.28, dot);
+        }
     }
 }
 
