@@ -163,15 +163,15 @@ pub struct Gameplay {
     pub rush_min_stars: u8,
     pub rush_spawn_speed: f32,
     pub rush_extra_on_field: u32,
-    /// «Представления» (бонус «Стройка», потом бегущий герой): сколько
-    /// секунд длится, во сколько раз замедляется остальная игра и сколько
-    /// кирпичных блоков ставят строители.
+    /// «Представления» (бонус «Стройка», сразу за ним «Бегун»): сколько
+    /// секунд длится каждое и во сколько раз замедляется остальная игра.
     pub show_time: f32,
     pub show_time_scale: f32,
-    pub build_blocks: u32,
-    /// Бонус «Бегун»: доля кирпичных столбцов на дорожке, которые герой
-    /// разбивает (0.6 — примерно шесть из десяти).
-    pub run_break_chance: f32,
+    /// «Стройка» начинает выпадать, когда хоть у одного игрока столько звёзд.
+    pub show_min_stars: u8,
+    /// Сколько раз за забег бегун разбивает головой кирпич (случайно от и до).
+    pub run_head_hits_min: u32,
+    pub run_head_hits_max: u32,
 }
 
 impl Default for Gameplay {
@@ -198,8 +198,9 @@ impl Default for Gameplay {
             rush_extra_on_field: 1,
             show_time: 5.0,
             show_time_scale: 0.3,
-            build_blocks: 10,
-            run_break_chance: 0.6,
+            show_min_stars: 5,
+            run_head_hits_min: 3,
+            run_head_hits_max: 5,
             mama_time: 10.0,
             monkey_fire_interval: 0.6,
             cloud_speed: 7.0,

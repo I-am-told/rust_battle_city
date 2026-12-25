@@ -75,8 +75,14 @@ impl Game {
                 }
             }
             BonusKind::Run => {
+                // Бегун — только по подготовленному полю; если стройки не
+                // было — сначала стройка.
                 if self.show.is_none() {
-                    self.start_run_show();
+                    if self.run_plan.is_some() {
+                        self.start_run_show();
+                    } else {
+                        self.start_build_show();
+                    }
                 }
             }
             BonusKind::Shovel => {

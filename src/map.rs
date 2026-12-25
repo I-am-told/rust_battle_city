@@ -39,6 +39,9 @@ pub struct GameMap {
     pub height: i32,
     pub base_origin: Option<IVec2>,
     pub base_destroyed: bool,
+    /// Места будущих кирпичей бонуса «Стройка»: танки сюда не заезжают
+    /// (пули пролетают), чтобы кирпич встал на пустое место.
+    pub reserved: Vec<bool>,
 }
 
 impl GameMap {
@@ -110,10 +113,11 @@ impl GameMap {
             height,
             base_origin: Some(ivec2(base_x, base_y)),
             base_destroyed: false,
+            reserved: vec![false; (width * height) as usize],
         }
     }
 
-    fn in_bounds(&self, x: i32, y: i32) -> bool {
+    pub fn in_bounds(&self, x: i32, y: i32) -> bool {
         x >= 0 && x < self.width && y >= 0 && y < self.height
     }
 
@@ -142,6 +146,13 @@ impl GameMap {
         self.brick_mask[idx] = if tile == Tile::Brick { BRICK_FULL } else { 0 };
     }
 
+    /// Занять / освободить место под будущий кирпич (см. `reserved`).
+    pub fn set_reserved(&mut self, x: i32, y: i32, on: bool) {
+        if self.in_bounds(x, y) {
+            self.reserved[(x + y * self.width) as usize] = on;
+        }
+    }
+
     pub fn get_tile(&self, x: i32, y: i32) -> Tile {
         if x < 0 || x >= self.width || y < 0 || y >= self.height {
             return Tile::Empty;
@@ -157,6 +168,9 @@ impl GameMap {
             return false;
         }
         let idx = (tx + ty * self.width) as usize;
+        if !for_bullet && self.reserved[idx] {
+            return true;
+        }
         match self.tiles[idx] {
             Tile::Empty | Tile::Forest | Tile::Ice | Tile::Sand => false,
             Tile::Brick => {

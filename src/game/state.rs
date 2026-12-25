@@ -115,6 +115,8 @@ pub struct Game {
     pub runner: RunnerChoice,
     /// Идущее «представление» (Стройка): игра затихает (см. show.rs).
     pub show: Option<super::show::Show>,
+    /// Поле подготовлено «Стройкой» для бегуна: следующий бонус — «Бегун».
+    pub run_plan: Option<super::show::RunPlan>,
     /// «Чёрный ящик»: последние кадры для дампа по Ctrl+I (см. debug.rs).
     pub blackbox: super::debug::BlackBox,
     /// Идущий телепорт с порталами (игра в это время замедлена; см. portal.rs).
@@ -272,6 +274,7 @@ impl Game {
             builders,
             runner,
             show: None,
+            run_plan: None,
             blackbox: Default::default(),
             portal: Vec::new(),
             armor_star_timer: 0.0,
@@ -774,6 +777,13 @@ impl Game {
         if self.lives <= 1 {
             return BonusKind::Life;
         }
+        // После «Стройки» следующий бонус — всегда «Бегун».
+        if self.run_plan.is_some() && self.show.is_none() {
+            return BonusKind::Run;
+        }
+        // «Стройка» — когда хоть у кого-то есть нужные звёзды и не идёт
+        // другое представление.
+        let build_ok = self.show.is_none() && self.players.iter().any(|p| p.tank.rank >= self.tuning.show_min_stars);
         let p1_max = self.players.get(self.child).is_some_and(|p| p.tank.rank >= MAX_RANK);
         let mut w: Vec<(BonusKind, u32)> = vec![
             (BonusKind::Star, if p1_max { 0 } else { 1 + 3 }),
@@ -782,10 +792,8 @@ impl Game {
             (BonusKind::Timer, 1),
             (BonusKind::Shovel, if wall <= 0.5 { 1 + 8 } else if wall <= 0.7 { 1 + 2 } else { 1 }),
             (BonusKind::Helmet, 1),
-            // «Стройка» — пока не идёт другое представление.
-            (BonusKind::Build, if self.show.is_none() { 2 } else { 0 }),
-            // «Бегун» — тоже.
-            (BonusKind::Run, if self.show.is_none() { 2 } else { 0 }),
+            // «Стройка» (за ней — «Бегун», см. выше).
+            (BonusKind::Build, if build_ok { 2 } else { 0 }),
             // «Мама»: вместо звезды на максимальном ранге; чаще, когда
             // врагов на поле много или жизней мало.
             (BonusKind::Mama, {
