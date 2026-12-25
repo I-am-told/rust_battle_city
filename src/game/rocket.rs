@@ -38,10 +38,13 @@ use super::state::{player_color, Game};
 /// Взлёт и посадка, секунд.
 const LAUNCH: f32 = 2.0;
 const LAND: f32 = 1.6;
-/// После верного ответа: чёрная дыра затягивает танк, потом — планета.
-const SOLVED_PAUSE: f32 = 2.2;
+/// После верного ответа: чёрная дыра затягивает танк (вытягивая его в
+/// «спагетти»), потом растёт на весь экран — и планета.
+const SOLVED_PAUSE: f32 = 3.4;
 /// За сколько секунд танк затягивает в дыру.
-const SUCK: f32 = 1.6;
+const SUCK: f32 = 1.8;
+/// К этому времени дыра закрывает весь экран.
+const FILL: f32 = 3.0;
 /// Радиус пузыря-ответа, тайлов.
 const BUBBLE: f32 = 2.7;
 /// Насколько темнеет основная карта при взлёте.
@@ -613,41 +616,91 @@ fn new_flyby() -> (Vec3, f32, Color) {
 /// Чёрная дыра на месте верного ответа: растёт, вокруг крутится светящийся
 /// диск, танк по спирали уменьшается и исчезает в ней, потом всё темнеет.
 fn draw_black_hole(task: &Task, tank: &Tank, s: f32, field: Vec2, ts: f32) {
-    let grow = (s / 0.5).min(1.0);
-    // Дыра сползает к середине — чтобы диск не вылезал за край.
-    let h = task.hole.lerp(field / 2.0, 0.5 * (s / SUCK).min(1.0));
-    let r = ts * 2.0 * grow;
+    let appear = (s / 0.5).min(1.0);
+    // Дыра сползает к середине.
+    let h = task.hole.lerp(field / 2.0, (s / SUCK).min(1.0));
+    // Сначала небольшая, после того как танк затянуло — растёт, пока не
+    // закроет всё окно игры (с рамкой).
+    let cover = field.length() * 1.2;
+    let g = ((s - SUCK) / (FILL - SUCK)).clamp(0.0, 1.0);
+    let r = ts * 2.2 * appear + (cover - ts * 2.2) * g * g;
     // Светящийся диск — кольца из точек, крутятся быстрее к центру.
     for ring in 0..5 {
         let rr = r * (1.3 + ring as f32 * 0.25);
-        let n = 28;
+        let n = 36;
         for j in 0..n {
             let a = j as f32 / n as f32 * std::f32::consts::TAU + s * (6.0 - ring as f32);
             let p = h + vec2(a.cos(), a.sin() * 0.45) * rr;
             let col = if ring % 2 == 0 { Color::new(1.0, 0.6, 0.2, 0.7) } else { Color::new(0.8, 0.4, 1.0, 0.6) };
-            draw_circle(p.x, p.y, ts * 0.12 * (1.0 + ring as f32 * 0.2), col);
+            draw_circle(p.x, p.y, ts * 0.12 * (1.0 + ring as f32 * 0.2) * (1.0 + g * 3.0), col);
         }
     }
     draw_circle(h.x, h.y, r * 1.12, Color::new(1.0, 0.75, 0.4, 0.5));
     draw_circle(h.x, h.y, r, BLACK);
-    // Танк — по спирали внутрь, уменьшаясь.
+    // Спагеттификация: танк по спирали летит в дыру, вытягиваясь вдоль
+    // направления на неё и становясь всё тоньше; за ним — «макаронины».
     let u = (s / SUCK).min(1.0);
     if u < 1.0 {
         let off = task.from - h;
         let a0 = off.y.atan2(off.x);
-        let d = off.length() * (1.0 - u).powf(1.3);
-        let a = a0 + u * 7.0;
-        let mut t = tank.clone();
-        t.size = tank.size * (1.0 - u * 0.9);
-        let c = h + vec2(a.cos(), a.sin()) * d;
-        t.pos = c - vec2(t.size, t.size) / 2.0;
-        t.draw();
+        let pos_at = |u: f32| {
+            let d = off.length().max(ts * 2.5) * (1.0 - u).powf(1.4);
+            let a = a0 + u * 6.0;
+            h + vec2(a.cos(), a.sin()) * d
+        };
+        let c = pos_at(u);
+        // Нити из танка: по его следу к дыре.
+        let body = player_color(tank.player_slot as usize);
+        for (k, col) in [(-0.25f32, Color::new(0.2, 0.2, 0.2, 0.9)), (0.0, body), (0.25, Color::new(0.2, 0.2, 0.2, 0.9))] {
+            let n = 24;
+            let mut prev = c;
+            for i in 1..=n {
+                let v = (u + (1.0 - u) * i as f32 / n as f32).min(1.0);
+                let p = pos_at(v);
+                let dir = (p - prev).normalize_or_zero();
+                let side = vec2(-dir.y, dir.x) * k * tank.size * (1.0 - v) * 0.5;
+                let w = tank.size * 0.12 * (1.0 - v) * (1.0 - u * 0.5);
+                draw_line(prev.x + side.x, prev.y + side.y, p.x + side.x, p.y + side.y, w.max(0.5), col);
+                prev = p;
+            }
+        }
+        let to_hole = (h - c).normalize_or(vec2(1.0, 0.0));
+        let stretch = 1.0 + u * 3.0;
+        let thin = (1.0 - u * 0.85).max(0.1);
+        draw_stretched_tank(tank, c, tank.size * stretch, tank.size * thin, to_hole.y.atan2(to_hole.x), field, ts);
     }
-    // В конце — темнота (и сразу планета).
-    let dark = ((s - SUCK) / (SOLVED_PAUSE - SUCK)).clamp(0.0, 1.0);
+    // В самом конце — полная темнота (и сразу планета).
+    let dark = ((s - FILL) / (SOLVED_PAUSE - FILL)).clamp(0.0, 1.0);
     if dark > 0.0 {
-        draw_rectangle(0.0, 0.0, field.x, field.y, Color::new(0.0, 0.0, 0.0, dark));
+        draw_rectangle(-field.x, -field.y, field.x * 3.0, field.y * 3.0, Color::new(0.0, 0.0, 0.0, dark));
     }
+}
+
+/// Нарисовать танк вытянутым: длина `len` вдоль угла `angle`, толщина
+/// `width`. Танк рисуется в маленькую текстуру, а она — растянутой.
+fn draw_stretched_tank(tank: &Tank, c: Vec2, len: f32, width: f32, angle: f32, field: Vec2, ts: f32) {
+    let px = 64.0;
+    let rt = render_target(px as u32, px as u32);
+    rt.texture.set_filter(FilterMode::Nearest);
+    let mut cam = Camera2D::from_display_rect(Rect::new(0.0, 0.0, px, px));
+    cam.render_target = Some(rt.clone());
+    set_camera(&cam);
+    clear_background(Color::new(0.0, 0.0, 0.0, 0.0));
+    let mut t = tank.clone();
+    t.pos = vec2(0.0, 0.0);
+    t.size = px;
+    t.invulnerable = false;
+    t.draw();
+    // Обратно в камеру игры.
+    let (w, h) = ((field.x / ts).round() as i32, (field.y / ts).round() as i32);
+    set_camera(&super::hud::game_camera(ts, w, h));
+    draw_texture_ex(
+        &rt.texture,
+        c.x - len / 2.0,
+        c.y - width / 2.0,
+        WHITE,
+        DrawTextureParams { dest_size: Some(vec2(len, width)), rotation: angle, ..Default::default() },
+    );
 }
 
 /// Свободное место для бонуса на планете (левый верхний угол, по сетке).
