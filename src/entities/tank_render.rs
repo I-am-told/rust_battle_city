@@ -188,15 +188,22 @@ impl Tank {
         // Маркеры ранга у игрока.
         if self.team == Team::Player && self.rank > 0 {
             let n = self.rank as i32;
-            let r = self.size * 0.06;
-            let gap = self.size * 0.08;
+            let mut r = self.size * 0.06;
+            let mut gap = self.size * 0.08;
+            // Не шире танка: при многих звёздах точки мельче и плотнее.
+            let natural = n as f32 * 2.0 * r + (n as f32 - 1.0) * gap;
+            if natural > self.size {
+                let k = self.size / natural;
+                r *= k;
+                gap *= k;
+            }
             let total_w = n as f32 * (2.0 * r) + (n as f32 - 1.0) * gap;
             let start_x = self.pos.x + (self.size - total_w) / 2.0;
             let y = self.pos.y - r * 1.5;
             for i in 0..n {
                 let cx = start_x + i as f32 * (2.0 * r + gap) + r;
-                // Шестая точка (ранг с телепортом) — зелёная, как портал.
-                let c = if i == 5 { Color::new(0.3, 1.0, 0.3, 1.0) } else { WHITE };
+                // Шестая и девятая точки (ранги с телепортом) — зелёные, как портал.
+                let c = if i == 5 || i == 8 { Color::new(0.3, 1.0, 0.3, 1.0) } else { WHITE };
                 draw_circle(cx, y, r, c);
             }
         }
@@ -373,6 +380,20 @@ impl Tank {
         // Лобовая плита (у основания ствола).
         pen.rect(0.26, 0.12, 0.48, 0.08, edge);
         pen.rect(0.28, 0.13, 0.44, 0.05, steel);
+        // Вторая броня (ранг 10): ещё один слой поверх — задняя плита
+        // и накладки на бортах.
+        if self.armor >= 2 {
+            for x in [-0.07, 0.93] {
+                pen.rect(x, 0.3, 0.14, 0.4, edge);
+                pen.rect(x + 0.02, 0.32, 0.1, 0.36, steel);
+                pen.circle(x + 0.07, 0.5, 0.03, rivet);
+            }
+            pen.rect(0.22, 0.86, 0.56, 0.1, edge);
+            pen.rect(0.24, 0.87, 0.52, 0.07, steel);
+            for x in [0.32, 0.5, 0.68] {
+                pen.circle(x, 0.905, 0.022, rivet);
+            }
+        }
     }
 
     /// Золотая отделка максимального ранга: башня, ствол, кромки гусениц

@@ -152,6 +152,15 @@ pub struct Gameplay {
     pub extra_life_every: u32,
     /// Очки за подобранный бонус.
     pub bonus_points: u32,
+    /// Максимальный ранг, а броня не цела: раз во столько секунд рядом с
+    /// игроком выпадает звезда (звезда чинит броню), пока броня не восстановится.
+    pub armor_star_interval: f32,
+    /// «Сильный игрок»: если у кого-то больше `rush_min_stars` звёзд, враги
+    /// появляются в `rush_spawn_speed` раз чаще и их на поле может быть на
+    /// `rush_extra_on_field` больше.
+    pub rush_min_stars: u8,
+    pub rush_spawn_speed: f32,
+    pub rush_extra_on_field: u32,
 }
 
 impl Default for Gameplay {
@@ -172,6 +181,10 @@ impl Default for Gameplay {
             sand_speed_mult: 0.5,
             armor_hit_shield: 1.0,
             guardian_cooldown: 5.0,
+            armor_star_interval: 4.0,
+            rush_min_stars: 5,
+            rush_spawn_speed: 1.6,
+            rush_extra_on_field: 1,
             mama_time: 10.0,
             monkey_fire_interval: 0.6,
             cloud_speed: 7.0,

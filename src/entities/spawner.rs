@@ -9,6 +9,10 @@ pub struct EnemySpawner {
     next_point: usize,
     pub remaining_to_spawn: u32,
     pub max_on_field: u32,
+    /// «Сильный игрок» (больше 5 звёзд): во сколько раз чаще появляются враги
+    /// и сколько их может быть на поле сверх обычного. Ставит игра каждый кадр.
+    pub rush_speed: f32,
+    pub rush_extra: u32,
     next_id: u32,
     spawned_count: u32,
     spawn_points: Vec<IVec2>,
@@ -24,6 +28,8 @@ impl EnemySpawner {
             next_point: 0,
             remaining_to_spawn: level.total_enemies,
             max_on_field: level.max_on_field,
+            rush_speed: 1.0,
+            rush_extra: 0,
             next_id: 1,
             spawned_count: 0,
             spawn_points: Self::compute_spawn_points(grid_width),
@@ -59,11 +65,11 @@ impl EnemySpawner {
         if self.remaining_to_spawn == 0 {
             return None;
         }
-        if (current_enemies as u32) >= self.max_on_field {
+        if (current_enemies as u32) >= self.max_on_field + self.rush_extra {
             return None;
         }
 
-        self.timer -= dt;
+        self.timer -= dt * self.rush_speed.max(0.1);
         if self.timer > 0.0 {
             return None;
         }

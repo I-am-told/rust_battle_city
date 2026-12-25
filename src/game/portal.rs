@@ -93,30 +93,36 @@ pub fn draw_portal(c: Vec2, size: f32, open: f32, t: f32) {
 }
 
 impl Game {
-    /// Начать телепорт игрока `gi` из `from` в `to` (центры).
+    /// Начать телепорт игрока `gi` из `from` в `to` (центры). Может идти
+    /// сразу несколько телепортов (оба игрока к штабу) — у каждого свои порталы.
     pub(crate) fn start_portal(&mut self, gi: usize, from: Vec2, to: Vec2) {
-        self.portal = Some(PortalJump { player: gi, from, to, t: 0.0 });
+        self.portal.retain(|p| p.player != gi);
+        self.portal.push(PortalJump { player: gi, from, to, t: 0.0 });
     }
 
-    /// Продвинуть анимацию на `real_dt` и вернуть множитель скорости игры.
+    /// Продвинуть анимацию на `real_dt` и вернуть множитель скорости игры
+    /// (самый медленный из идущих телепортов).
     pub(crate) fn portal_tick(&mut self, real_dt: f32) -> f32 {
-        let Some(p) = &mut self.portal else { return 1.0 };
-        p.t += real_dt;
-        if p.t >= PORTAL_TIME {
-            self.portal = None;
-            return 1.0;
+        for p in self.portal.iter_mut() {
+            p.t += real_dt;
         }
-        p.time_scale()
+        self.portal.retain(|p| p.t < PORTAL_TIME);
+        self.portal.iter().map(|p| p.time_scale()).fold(1.0, f32::min)
     }
 
     /// Игрок `i` сейчас «в портале» (не ездит, не стреляет, рисуется анимацией).
     pub(crate) fn in_portal(&self, i: usize) -> bool {
-        self.portal.as_ref().is_some_and(|p| p.player == i)
+        self.portal.iter().any(|p| p.player == i)
     }
 
-    /// Нарисовать порталы и «проваливающийся»/выезжающий танк.
+    /// Нарисовать порталы и «проваливающиеся»/выезжающие танки.
     pub(crate) fn draw_portal_jump(&self) {
-        let Some(p) = &self.portal else { return };
+        for p in &self.portal {
+            self.draw_one_jump(p);
+        }
+    }
+
+    fn draw_one_jump(&self, p: &PortalJump) {
         let size = self.tank_size;
         let t = p.t;
         let open = p.open();
