@@ -154,9 +154,9 @@ impl Tank {
         if !self.alive { return; }
 
         let color = match self.team {
-            // P1 — зелёный, P2 — жёлтый (цвет — по номеру игрока, а не по
+            // P1 — жёлтый, P2 — зелёный (цвет — по номеру игрока, а не по
             // тому, кто ребёнок).
-            Team::Player => if self.player_slot == 0 { GREEN } else { YELLOW },
+            Team::Player => crate::game::state::player_color(self.player_slot as usize),
             Team::Enemy => {
                 if self.frozen {
                     SKYBLUE
@@ -489,7 +489,7 @@ pub fn enemy_color(kind: EnemyKind) -> Color {
     match kind {
         EnemyKind::Basic   => Color::new(0.85, 0.25, 0.2, 1.0),
         EnemyKind::Fast    => ORANGE,
-        // Не зелёный — чтобы не путать с P1.
+        // Не зелёный — чтобы не путать с P2.
         EnemyKind::Power   => Color::new(0.95, 0.4, 0.7, 1.0),
         EnemyKind::Armored => Color::new(0.55, 0.55, 0.6, 1.0),
     }
