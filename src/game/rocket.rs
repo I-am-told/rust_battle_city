@@ -6,9 +6,10 @@
 //! Что происходит, когда ребёнок берёт ракету:
 //! 1. Взлёт: карта темнеет, ракета с ребёнком улетает за край поля по
 //!    случайной дуге. Вся игра стоит.
-//! 2. Полёт в космосе и задача: на экране пример (`a + b = ?`, все числа
-//!    не больше 10, под слагаемыми — точки для счёта) и 4 ответа-пузыря
-//!    (тоже с точками);
+//! 2. Полёт в космосе и задача (см. quiz.rs): пример (`a + b = ?`, все
+//!    числа не больше 10, с точками для счёта) или английский (цвета,
+//!    животные, глаголы: картинка → слово или слово → картинка) и 4
+//!    ответа-пузыря;
 //!    звёзды летят навстречу. Ребёнок заезжает танком в ответ и стреляет
 //!    (просто наехать мало — вдруг случайно). Время не ограничено; неверный
 //!    ответ лопается, верный становится чёрной дырой и затягивает ракету.
@@ -31,7 +32,7 @@ use crate::entities::direction::Direction;
 use crate::entities::tank::Tank;
 use crate::map::{GameMap, Tile};
 use crate::sound::Sfx;
-use crate::ui_text::{draw_text, measure_text};
+use super::quiz::{self, Question, View};
 use super::state::{player_color, Game};
 
 /// Взлёт и посадка, секунд.
@@ -74,10 +75,9 @@ enum Phase {
     Land,
 }
 
-/// Пример и ответы.
+/// Задание и ответы.
 struct Task {
-    a: u32,
-    b: u32,
+    question: Question,
     answers: Vec<Answer>,
     /// Сколько прошло после верного ответа.
     solved: Option<f32>,
@@ -89,7 +89,8 @@ struct Task {
 }
 
 struct Answer {
-    value: u32,
+    view: View,
+    correct: bool,
     /// Центр пузыря, пиксели.
     pos: Vec2,
     /// Неверный: сколько прошло, как лопнул.
@@ -277,7 +278,7 @@ impl Game {
                     // Ответ — только выстрелом, стоя на пузыре.
                     if let (Some(i), true) = (task.over, fire) {
                         let ans = &mut task.answers[i];
-                        if ans.value == task.a + task.b {
+                        if ans.correct {
                             task.solved = Some(0.0);
                             task.hole = ans.pos;
                             task.from = tc;
@@ -355,30 +356,17 @@ impl Game {
         self.trip = Some(trip);
     }
 
-    /// Новый пример: a + b, все числа не больше `math_max`; 4 ответа.
+    /// Новое задание (математика или английский) и 4 ответа по углам.
     fn new_task(&self, field: Vec2) -> Task {
-        let max = self.tuning.math_max.clamp(2, 20);
-        let sum = rand::gen_range(2, max + 1);
-        let a = rand::gen_range(1, sum);
-        let b = sum - a;
-        let mut values = vec![sum];
-        while values.len() < 4 {
-            let v = (sum as i32 + rand::gen_range(-3, 4)).clamp(0, max as i32) as u32;
-            if !values.contains(&v) {
-                values.push(v);
-            }
-        }
-        for i in (1..values.len()).rev() {
-            values.swap(i, rand::gen_range(0, i + 1));
-        }
+        let (question, options) = quiz::new_quiz(self.tuning.math_max);
         let ts = self.tile_size;
         let spots = [vec2(4.5, 11.0), vec2(field.x / ts - 4.5, 11.0), vec2(4.5, 21.0), vec2(field.x / ts - 4.5, 21.0)];
-        let answers = values
+        let answers = options
             .into_iter()
             .zip(spots)
-            .map(|(value, s)| Answer { value, pos: s * ts, popped: None })
+            .map(|((view, correct), s)| Answer { view, correct, pos: s * ts, popped: None })
             .collect();
-        Task { a, b, answers, solved: None, hole: Vec2::ZERO, from: Vec2::ZERO, over: None }
+        Task { question, answers, solved: None, hole: Vec2::ZERO, from: Vec2::ZERO, over: None }
     }
 
     /// Новая планета: вид, кратеры/ураганы, узор, бонусы.
@@ -835,33 +823,9 @@ fn draw_storm(s: &Storm, t: f32) {
     draw_circle(s.pos.x, s.pos.y, s.r * 0.12, Color::new(0.9, 0.95, 1.0, 0.9));
 }
 
-/// Пример сверху (с точками для счёта) и пузыри-ответы.
+/// Задание сверху и пузыри-ответы.
 fn draw_task(task: &Task, t: f32, field: Vec2, ts: f32) {
-    let fs = 110.0;
-    let parts = [format!("{}", task.a), "+".to_string(), format!("{}", task.b), "=".to_string(), "?".to_string()];
-    let gap = ts * 0.8;
-    let widths: Vec<f32> = parts.iter().map(|p| measure_text(p, None, fs as u16, 1.0).width).collect();
-    let total: f32 = widths.iter().sum::<f32>() + gap * (parts.len() - 1) as f32;
-    let mut x = field.x / 2.0 - total / 2.0;
-    let y = ts * 4.6;
-    for (i, p) in parts.iter().enumerate() {
-        let col = if i == 4 && task.solved.is_some() { GREEN } else { WHITE };
-        let text = if i == 4 { task.solved.map(|_| format!("{}", task.a + task.b)).unwrap_or_else(|| p.clone()) } else { p.clone() };
-        draw_text(&text, x, y, fs, col);
-        // Точки под слагаемыми — посчитать.
-        if i == 0 || i == 2 {
-            let n = if i == 0 { task.a } else { task.b };
-            let col = if i == 0 { Color::new(1.0, 0.8, 0.2, 1.0) } else { Color::new(0.4, 0.85, 1.0, 1.0) };
-            let cx = x + widths[i] / 2.0;
-            for k in 0..n {
-                let (row, colm) = ((k / 5) as f32, (k % 5) as f32);
-                let in_row = (n - (k / 5) * 5).min(5) as f32;
-                let px = cx + (colm - (in_row - 1.0) / 2.0) * ts * 0.75;
-                draw_circle(px, y + ts * 1.1 + row * ts * 0.75, ts * 0.3, col);
-            }
-        }
-        x += widths[i] + gap;
-    }
+    quiz::draw_question(&task.question, task.solved.is_some(), field, ts, t);
     let r = ts * BUBBLE;
     for ans in &task.answers {
         let (scale, alpha, col) = match (ans.popped, task.solved) {
@@ -870,9 +834,9 @@ fn draw_task(task: &Task, t: f32, field: Vec2, ts: f32) {
                 (1.0 + k * 0.4, 1.0 - k, Color::new(0.9, 0.2, 0.2, 1.0))
             }
             // Верный стал чёрной дырой, остальные тают.
-            (None, Some(_)) if ans.value == task.a + task.b => (1.0, 0.0, WHITE),
-            (None, Some(s)) => (1.0, 1.0 - (s / 0.4).min(1.0), Color::new(0.2, 0.3, 0.75, 1.0)),
-            _ => (1.0 + 0.04 * (t * 3.0 + ans.pos.x).sin(), 1.0, Color::new(0.2, 0.3, 0.75, 1.0)),
+            (None, Some(_)) if ans.correct => (1.0, 0.0, WHITE),
+            (None, Some(s)) => (1.0, 1.0 - (s / 0.4).min(1.0), quiz::bubble_color(&ans.view)),
+            _ => (1.0 + 0.04 * (t * 3.0 + ans.pos.x).sin(), 1.0, quiz::bubble_color(&ans.view)),
         };
         if alpha <= 0.0 {
             continue;
@@ -887,18 +851,7 @@ fn draw_task(task: &Task, t: f32, field: Vec2, ts: f32) {
         draw_circle(ans.pos.x, ans.pos.y, rr + ts * 0.15, Color::new(0.6, 0.8, 1.0, 0.35 * alpha));
         draw_circle(ans.pos.x, ans.pos.y, rr, Color::new(col.r, col.g, col.b, 0.9 * alpha));
         draw_circle(ans.pos.x - rr * 0.55, ans.pos.y - rr * 0.5, rr * 0.16, Color::new(1.0, 1.0, 1.0, 0.25 * alpha));
-        // Число сверху, под ним точки — столько же, чтобы можно было посчитать.
-        let text = format!("{}", ans.value);
-        let d = measure_text(&text, None, 64, 1.0);
-        draw_text(&text, ans.pos.x - d.width / 2.0, ans.pos.y - ts * 0.55, 64.0, Color::new(1.0, 1.0, 1.0, alpha));
-        // Точки — такие же, как под примером (по 5 в ряд).
-        let dot = Color::new(1.0, 0.85, 0.3, alpha);
-        for k in 0..ans.value {
-            let (row, colm) = ((k / 5) as f32, (k % 5) as f32);
-            let in_row = (ans.value - (k / 5) * 5).min(5) as f32;
-            let px = ans.pos.x + (colm - (in_row - 1.0) / 2.0) * ts * 0.72;
-            draw_circle(px, ans.pos.y + ts * 0.45 + row * ts * 0.72, ts * 0.28, dot);
-        }
+        quiz::draw_view(&ans.view, ans.pos, rr, alpha, ts, t);
     }
 }
 

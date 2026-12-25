@@ -1,0 +1,579 @@
+//! Задания в ракете: математика и английский (цвета, животные, глаголы).
+//!
+//! Каждый полёт — случайно: пример `a + b = ?` или английское слово.
+//! Английский бывает двух видов, тоже случайно:
+//! - сверху картинка — в пузырях 4 английских слова, найти, как она
+//!   называется;
+//! - сверху английское слово — в пузырях 4 картинки, найти, что оно значит.
+//!
+//! Неверные варианты — из той же темы (цвет к цвету, животное к животному).
+//! Озвучки нет, все картинки нарисованы примитивами.
+//!
+//! Новую тему добавлять так: вариант в `Topic`, список слов в `words` и
+//! рисунок в `draw_item`.
+
+use macroquad::prelude::*;
+use crate::ui_text::{draw_text, measure_text};
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Topic {
+    Colors,
+    Animals,
+    Verbs,
+}
+
+impl Topic {
+    pub const ALL: [Topic; 3] = [Topic::Colors, Topic::Animals, Topic::Verbs];
+
+    fn words(self) -> &'static [&'static str] {
+        match self {
+            Topic::Colors => &["RED", "YELLOW", "GREEN", "BLUE", "ORANGE", "PINK", "PURPLE", "BROWN", "WHITE", "BLACK"],
+            Topic::Animals => &["CAT", "DOG", "FISH", "BIRD", "FROG", "PIG", "COW", "DUCK", "LION", "BEAR"],
+            Topic::Verbs => &["RUN", "JUMP", "SWIM", "SLEEP", "EAT", "DRINK", "SIT", "READ", "DANCE"],
+        }
+    }
+}
+
+/// Слово из темы.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Item {
+    pub topic: Topic,
+    pub i: usize,
+}
+
+impl Item {
+    pub fn word(self) -> &'static str {
+        self.topic.words()[self.i]
+    }
+}
+
+/// Что спрашиваем (сверху экрана).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Question {
+    Math { a: u32, b: u32 },
+    /// Картинка — найти слово.
+    Picture(Item),
+    /// Слово — найти картинку.
+    Word(Item),
+}
+
+/// Что нарисовано в пузыре-ответе.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum View {
+    Number(u32),
+    Word(Item),
+    Picture(Item),
+}
+
+/// Новое задание и 4 ответа (вид, верный ли) в случайном порядке.
+pub fn new_quiz(math_max: u32) -> (Question, Vec<(View, bool)>) {
+    let (q, mut answers) = if rand::gen_range(0, 2) == 0 { math(math_max) } else { english() };
+    for i in (1..answers.len()).rev() {
+        answers.swap(i, rand::gen_range(0, i + 1));
+    }
+    (q, answers)
+}
+
+/// Пример: a + b, все числа не больше `max`.
+fn math(max: u32) -> (Question, Vec<(View, bool)>) {
+    let max = max.clamp(2, 20);
+    let sum = rand::gen_range(2, max + 1);
+    let a = rand::gen_range(1, sum);
+    let mut values = vec![sum];
+    while values.len() < 4 {
+        let v = (sum as i32 + rand::gen_range(-3, 4)).clamp(0, max as i32) as u32;
+        if !values.contains(&v) {
+            values.push(v);
+        }
+    }
+    let answers = values.into_iter().map(|v| (View::Number(v), v == sum)).collect();
+    (Question::Math { a, b: sum - a }, answers)
+}
+
+/// Английский: тема, слово и три других слова из той же темы.
+fn english() -> (Question, Vec<(View, bool)>) {
+    let topic = Topic::ALL[rand::gen_range(0, Topic::ALL.len())];
+    let n = topic.words().len();
+    let mut picks: Vec<usize> = Vec::new();
+    while picks.len() < 4 {
+        let i = rand::gen_range(0, n);
+        if !picks.contains(&i) {
+            picks.push(i);
+        }
+    }
+    let right = Item { topic, i: picks[0] };
+    let pictures = rand::gen_range(0, 2) == 0;
+    let answers = picks
+        .iter()
+        .map(|&i| {
+            let it = Item { topic, i };
+            (if pictures { View::Picture(it) } else { View::Word(it) }, i == right.i)
+        })
+        .collect();
+    let q = if pictures { Question::Word(right) } else { Question::Picture(right) };
+    (q, answers)
+}
+
+/// Текст по центру `c`, ужатый до ширины `max_w` (шрифт не больше `fs`).
+fn text_fit(text: &str, c: Vec2, max_w: f32, fs: f32, col: Color) {
+    let w = measure_text(text, None, fs as u16, 1.0).width.max(1.0);
+    let fs = (fs * max_w / w).min(fs);
+    let d = measure_text(text, None, fs as u16, 1.0);
+    draw_text(text, c.x - d.width / 2.0, c.y + d.height / 2.0, fs, col);
+}
+
+/// Точки по 5 в ряд под точкой `top` (центр первого ряда).
+fn dots(n: u32, top: Vec2, step: f32, r: f32, col: Color) {
+    for k in 0..n {
+        let (row, colm) = ((k / 5) as f32, (k % 5) as f32);
+        let in_row = (n - (k / 5) * 5).min(5) as f32;
+        let px = top.x + (colm - (in_row - 1.0) / 2.0) * step;
+        draw_circle(px, top.y + row * step, r, col);
+    }
+}
+
+/// Задание сверху экрана. После верного ответа вместо «?» — ответ (зелёным
+/// числом или словом, или картинкой).
+pub fn draw_question(q: &Question, solved: bool, field: Vec2, ts: f32, t: f32) {
+    match *q {
+        Question::Math { a, b } => {
+            let fs = 110.0;
+            let parts = [format!("{a}"), "+".to_string(), format!("{b}"), "=".to_string(), if solved { format!("{}", a + b) } else { "?".to_string() }];
+            let gap = ts * 0.8;
+            let widths: Vec<f32> = parts.iter().map(|p| measure_text(p, None, fs as u16, 1.0).width).collect();
+            let total: f32 = widths.iter().sum::<f32>() + gap * (parts.len() - 1) as f32;
+            let mut x = field.x / 2.0 - total / 2.0;
+            let y = ts * 4.6;
+            for (i, p) in parts.iter().enumerate() {
+                let col = if i == 4 && solved { GREEN } else { WHITE };
+                draw_text(p, x, y, fs, col);
+                // Точки под слагаемыми — посчитать.
+                if i == 0 || i == 2 {
+                    let n = if i == 0 { a } else { b };
+                    let col = if i == 0 { Color::new(1.0, 0.8, 0.2, 1.0) } else { Color::new(0.4, 0.85, 1.0, 1.0) };
+                    dots(n, vec2(x + widths[i] / 2.0, y + ts * 1.1), ts * 0.75, ts * 0.3, col);
+                }
+                x += widths[i] + gap;
+            }
+        }
+        Question::Picture(it) => {
+            // Картинка, справа «?» (после ответа — слово).
+            let c = vec2(field.x / 2.0 - ts * 3.0, ts * 4.0);
+            draw_item(it, c, ts * 5.0, t);
+            let right = vec2(field.x / 2.0 + ts * 4.5, ts * 4.0);
+            if solved {
+                text_fit(it.word(), right, ts * 8.0, 100.0, GREEN);
+            } else {
+                text_fit("?", right, ts * 4.0, 120.0, WHITE);
+            }
+        }
+        Question::Word(it) => {
+            // Слово, справа «?» (после ответа — картинка).
+            let left = vec2(field.x / 2.0 - ts * 3.5, ts * 4.0);
+            text_fit(it.word(), left, ts * 11.0, 110.0, WHITE);
+            let right = vec2(field.x / 2.0 + ts * 6.5, ts * 4.0);
+            if solved {
+                draw_item(it, right, ts * 4.5, t);
+            } else {
+                text_fit("?", right, ts * 4.0, 120.0, WHITE);
+            }
+        }
+    }
+}
+
+/// Пузырь с картинкой — тёмный (на синем не видно синий цвет), остальные — синие.
+pub fn bubble_color(v: &View) -> Color {
+    match v {
+        View::Picture(_) => Color::new(0.08, 0.1, 0.22, 1.0),
+        _ => Color::new(0.2, 0.3, 0.75, 1.0),
+    }
+}
+
+/// Содержимое пузыря-ответа (центр `c`, радиус пузыря `r`).
+pub fn draw_view(v: &View, c: Vec2, r: f32, alpha: f32, ts: f32, t: f32) {
+    match *v {
+        View::Number(n) => {
+            // Число сверху, под ним точки — столько же, чтобы посчитать.
+            let text = format!("{n}");
+            let d = measure_text(&text, None, 64, 1.0);
+            draw_text(&text, c.x - d.width / 2.0, c.y - ts * 0.55, 64.0, Color::new(1.0, 1.0, 1.0, alpha));
+            dots(n, c + vec2(0.0, ts * 0.45), ts * 0.72, ts * 0.28, Color::new(1.0, 0.85, 0.3, alpha));
+        }
+        View::Word(it) => text_fit(it.word(), c, r * 1.7, 64.0, Color::new(1.0, 1.0, 1.0, alpha)),
+        View::Picture(it) => {
+            if alpha >= 0.99 {
+                draw_item(it, c, r * 1.35, t);
+            }
+        }
+    }
+}
+
+const COLORS: [(f32, f32, f32); 10] = [
+    (0.92, 0.15, 0.15),
+    (1.0, 0.9, 0.1),
+    (0.2, 0.75, 0.25),
+    (0.2, 0.4, 0.95),
+    (1.0, 0.55, 0.1),
+    (1.0, 0.5, 0.75),
+    (0.6, 0.3, 0.85),
+    (0.55, 0.33, 0.15),
+    (0.97, 0.97, 0.97),
+    (0.04, 0.04, 0.04),
+];
+
+/// Картинка к слову: центр `c`, размер `s` (квадрат).
+pub fn draw_item(it: Item, c: Vec2, s: f32, t: f32) {
+    match it.topic {
+        Topic::Colors => {
+            let (r, g, b) = COLORS[it.i];
+            splash(c, s, Color::new(r, g, b, 1.0));
+        }
+        Topic::Animals => animal(it.i, c, s, t),
+        Topic::Verbs => verb(it.i, c, s, t),
+    }
+}
+
+/// Клякса краски с белой обводкой (чтобы видно было и чёрную).
+fn splash(c: Vec2, s: f32, col: Color) {
+    let blobs = [(0.0, 0.0, 0.3), (0.26, -0.12, 0.12), (-0.24, 0.16, 0.13), (0.14, 0.27, 0.09), (-0.18, -0.26, 0.1), (0.33, 0.18, 0.06), (-0.35, -0.05, 0.06)];
+    let w = s * 0.03;
+    for (x, y, r) in blobs {
+        draw_circle(c.x + x * s, c.y + y * s, r * s + w, WHITE);
+    }
+    for (x, y, r) in blobs {
+        draw_circle(c.x + x * s, c.y + y * s, r * s, col);
+    }
+    draw_circle(c.x - s * 0.1, c.y - s * 0.1, s * 0.06, Color::new(1.0, 1.0, 1.0, 0.35));
+}
+
+fn eye(p: Vec2, r: f32) {
+    draw_circle(p.x, p.y, r, WHITE);
+    draw_circle(p.x + r * 0.15, p.y + r * 0.1, r * 0.55, BLACK);
+    draw_circle(p.x + r * 0.35, p.y - r * 0.2, r * 0.18, WHITE);
+}
+
+fn animal(i: usize, c: Vec2, s: f32, t: f32) {
+    let p = |x: f32, y: f32| c + vec2(x, y) * s;
+    match i {
+        0 => {
+            // Кот: рыжая голова, уши, усы.
+            let fur = Color::new(1.0, 0.6, 0.2, 1.0);
+            draw_triangle(p(-0.3, -0.1), p(-0.1, -0.25), p(-0.28, -0.42), fur);
+            draw_triangle(p(0.3, -0.1), p(0.1, -0.25), p(0.28, -0.42), fur);
+            draw_triangle(p(-0.25, -0.15), p(-0.15, -0.24), p(-0.25, -0.34), PINK);
+            draw_triangle(p(0.25, -0.15), p(0.15, -0.24), p(0.25, -0.34), PINK);
+            draw_circle(c.x, c.y, s * 0.32, fur);
+            eye(p(-0.12, -0.05), s * 0.07);
+            eye(p(0.12, -0.05), s * 0.07);
+            draw_triangle(p(-0.04, 0.07), p(0.04, 0.07), p(0.0, 0.12), PINK);
+            for (dy, k) in [(0.1, -0.03), (0.15, 0.03)] {
+                draw_line(c.x - s * 0.08, c.y + s * dy, c.x - s * 0.4, c.y + s * (dy + k), s * 0.015, WHITE);
+                draw_line(c.x + s * 0.08, c.y + s * dy, c.x + s * 0.4, c.y + s * (dy + k), s * 0.015, WHITE);
+            }
+        }
+        1 => {
+            // Собака: висячие уши, язык.
+            let fur = Color::new(0.75, 0.55, 0.3, 1.0);
+            let ear = Color::new(0.45, 0.28, 0.12, 1.0);
+            draw_circle(c.x, c.y, s * 0.3, fur);
+            draw_ellipse(c.x - s * 0.3, c.y + s * 0.02, s * 0.09, s * 0.2, 15.0, ear);
+            draw_ellipse(c.x + s * 0.3, c.y + s * 0.02, s * 0.09, s * 0.2, -15.0, ear);
+            draw_ellipse(c.x, c.y + s * 0.12, s * 0.16, s * 0.12, 0.0, Color::new(0.95, 0.85, 0.7, 1.0));
+            eye(p(-0.11, -0.07), s * 0.065);
+            eye(p(0.11, -0.07), s * 0.065);
+            draw_circle(c.x, c.y + s * 0.07, s * 0.05, BLACK);
+            draw_ellipse(c.x, c.y + s * 0.22, s * 0.05, s * 0.07, 0.0, Color::new(0.95, 0.4, 0.5, 1.0));
+        }
+        2 => {
+            // Рыбка с хвостом и пузырьками.
+            let body = Color::new(1.0, 0.55, 0.15, 1.0);
+            draw_triangle(p(0.15, 0.0), p(0.42, -0.2), p(0.42, 0.2), body);
+            draw_ellipse(c.x - s * 0.05, c.y, s * 0.3, s * 0.2, 0.0, body);
+            draw_triangle(p(-0.05, -0.18), p(0.1, -0.18), p(0.02, -0.3), body);
+            eye(p(-0.2, -0.04), s * 0.06);
+            for k in 0..3 {
+                let y = ((t * 0.6 + k as f32 * 0.33) % 1.0) * 0.4;
+                draw_circle_lines(c.x - s * 0.38, c.y - s * (0.1 + y), s * (0.03 + k as f32 * 0.01), s * 0.012, SKYBLUE);
+            }
+        }
+        3 => {
+            // Птичка: круглая, клюв, крыло, лапки.
+            let body = Color::new(0.3, 0.6, 1.0, 1.0);
+            draw_line(c.x - s * 0.06, c.y + s * 0.25, c.x - s * 0.06, c.y + s * 0.38, s * 0.025, ORANGE);
+            draw_line(c.x + s * 0.06, c.y + s * 0.25, c.x + s * 0.06, c.y + s * 0.38, s * 0.025, ORANGE);
+            draw_circle(c.x, c.y, s * 0.28, body);
+            draw_ellipse(c.x + s * 0.05, c.y + s * 0.08, s * 0.16, s * 0.1, -20.0, Color::new(0.2, 0.45, 0.85, 1.0));
+            draw_triangle(p(-0.26, -0.05), p(-0.26, 0.05), p(-0.42, 0.0), ORANGE);
+            eye(p(-0.12, -0.08), s * 0.06);
+        }
+        4 => {
+            // Лягушка: глаза-шишки, широкая улыбка.
+            let g = Color::new(0.3, 0.75, 0.3, 1.0);
+            draw_circle(c.x - s * 0.17, c.y - s * 0.2, s * 0.11, g);
+            draw_circle(c.x + s * 0.17, c.y - s * 0.2, s * 0.11, g);
+            draw_ellipse(c.x, c.y + s * 0.02, s * 0.36, s * 0.24, 0.0, g);
+            eye(p(-0.17, -0.21), s * 0.07);
+            eye(p(0.17, -0.21), s * 0.07);
+            draw_ellipse(c.x, c.y + s * 0.07, s * 0.2, s * 0.05, 0.0, Color::new(0.15, 0.4, 0.15, 1.0));
+            draw_circle(c.x - s * 0.08, c.y - s * 0.03, s * 0.015, BLACK);
+            draw_circle(c.x + s * 0.08, c.y - s * 0.03, s * 0.015, BLACK);
+        }
+        5 => {
+            // Свинка: пятачок с дырочками, ушки.
+            let pink = Color::new(1.0, 0.65, 0.75, 1.0);
+            draw_triangle(p(-0.28, -0.15), p(-0.1, -0.27), p(-0.32, -0.38), pink);
+            draw_triangle(p(0.28, -0.15), p(0.1, -0.27), p(0.32, -0.38), pink);
+            draw_circle(c.x, c.y, s * 0.32, pink);
+            draw_ellipse(c.x, c.y + s * 0.08, s * 0.13, s * 0.09, 0.0, Color::new(1.0, 0.5, 0.62, 1.0));
+            draw_circle(c.x - s * 0.05, c.y + s * 0.08, s * 0.025, Color::new(0.6, 0.2, 0.3, 1.0));
+            draw_circle(c.x + s * 0.05, c.y + s * 0.08, s * 0.025, Color::new(0.6, 0.2, 0.3, 1.0));
+            eye(p(-0.13, -0.1), s * 0.055);
+            eye(p(0.13, -0.1), s * 0.055);
+        }
+        6 => {
+            // Корова: белая в чёрных пятнах, рожки, розовая морда.
+            draw_triangle(p(-0.2, -0.25), p(-0.12, -0.28), p(-0.26, -0.42), Color::new(0.9, 0.85, 0.7, 1.0));
+            draw_triangle(p(0.2, -0.25), p(0.12, -0.28), p(0.26, -0.42), Color::new(0.9, 0.85, 0.7, 1.0));
+            draw_ellipse(c.x - s * 0.33, c.y - s * 0.12, s * 0.12, s * 0.06, 20.0, WHITE);
+            draw_ellipse(c.x + s * 0.33, c.y - s * 0.12, s * 0.12, s * 0.06, -20.0, WHITE);
+            draw_ellipse(c.x, c.y - s * 0.02, s * 0.27, s * 0.3, 0.0, WHITE);
+            draw_circle(c.x - s * 0.13, c.y - s * 0.18, s * 0.08, BLACK);
+            draw_circle(c.x + s * 0.16, c.y - s * 0.02, s * 0.06, BLACK);
+            draw_ellipse(c.x, c.y + s * 0.18, s * 0.2, s * 0.13, 0.0, Color::new(1.0, 0.7, 0.75, 1.0));
+            draw_circle(c.x - s * 0.07, c.y + s * 0.18, s * 0.025, Color::new(0.5, 0.2, 0.25, 1.0));
+            draw_circle(c.x + s * 0.07, c.y + s * 0.18, s * 0.025, Color::new(0.5, 0.2, 0.25, 1.0));
+            eye(p(-0.1, -0.06), s * 0.055);
+            eye(p(0.1, -0.06), s * 0.055);
+        }
+        7 => {
+            // Утка на воде.
+            let y = Color::new(1.0, 0.88, 0.15, 1.0);
+            draw_ellipse(c.x + s * 0.05, c.y + s * 0.12, s * 0.3, s * 0.17, 0.0, y);
+            draw_triangle(p(0.3, 0.05), p(0.4, -0.05), p(0.38, 0.12), y);
+            draw_circle(c.x - s * 0.18, c.y - s * 0.12, s * 0.15, y);
+            draw_triangle(p(-0.3, -0.12), p(-0.3, -0.05), p(-0.45, -0.08), ORANGE);
+            eye(p(-0.2, -0.16), s * 0.045);
+            draw_ellipse(c.x + s * 0.08, c.y + s * 0.1, s * 0.13, s * 0.07, -10.0, Color::new(0.95, 0.75, 0.1, 1.0));
+            let wave = (t * 3.0).sin() * s * 0.01;
+            draw_rectangle(c.x - s * 0.45, c.y + s * 0.26 + wave, s * 0.9, s * 0.06, Color::new(0.3, 0.6, 1.0, 0.9));
+        }
+        8 => {
+            // Лев: грива вокруг лица.
+            let mane = Color::new(0.85, 0.45, 0.1, 1.0);
+            for k in 0..12 {
+                let a = k as f32 / 12.0 * std::f32::consts::TAU;
+                draw_circle(c.x + a.cos() * s * 0.28, c.y + a.sin() * s * 0.28, s * 0.12, mane);
+            }
+            draw_circle(c.x, c.y, s * 0.27, Color::new(1.0, 0.8, 0.35, 1.0));
+            eye(p(-0.1, -0.06), s * 0.055);
+            eye(p(0.1, -0.06), s * 0.055);
+            draw_triangle(p(-0.06, 0.06), p(0.06, 0.06), p(0.0, 0.13), Color::new(0.4, 0.2, 0.1, 1.0));
+            draw_line(c.x, c.y + s * 0.13, c.x, c.y + s * 0.18, s * 0.015, Color::new(0.4, 0.2, 0.1, 1.0));
+        }
+        _ => {
+            // Медведь: круглые ушки, светлая морда.
+            let fur = Color::new(0.5, 0.3, 0.15, 1.0);
+            draw_circle(c.x - s * 0.24, c.y - s * 0.24, s * 0.1, fur);
+            draw_circle(c.x + s * 0.24, c.y - s * 0.24, s * 0.1, fur);
+            draw_circle(c.x, c.y, s * 0.31, fur);
+            draw_ellipse(c.x, c.y + s * 0.1, s * 0.14, s * 0.11, 0.0, Color::new(0.85, 0.7, 0.5, 1.0));
+            draw_circle(c.x, c.y + s * 0.05, s * 0.045, BLACK);
+            eye(p(-0.12, -0.07), s * 0.055);
+            eye(p(0.12, -0.07), s * 0.055);
+        }
+    }
+}
+
+/// Человечек для глаголов: голова и «палочки» по точкам (в долях `s`).
+struct Pose {
+    head: (f32, f32),
+    neck: (f32, f32),
+    hip: (f32, f32),
+    hands: [(f32, f32); 2],
+    elbows: [(f32, f32); 2],
+    feet: [(f32, f32); 2],
+    knees: [(f32, f32); 2],
+}
+
+fn stickman(c: Vec2, s: f32, pose: &Pose) {
+    let p = |q: (f32, f32)| c + vec2(q.0, q.1) * s;
+    let body = Color::new(1.0, 0.85, 0.3, 1.0);
+    let w = s * 0.045;
+    let line = |a: (f32, f32), b: (f32, f32)| {
+        let (a, b) = (p(a), p(b));
+        draw_line(a.x, a.y, b.x, b.y, w, body);
+    };
+    line(pose.neck, pose.hip);
+    for k in 0..2 {
+        line(pose.neck, pose.elbows[k]);
+        line(pose.elbows[k], pose.hands[k]);
+        line(pose.hip, pose.knees[k]);
+        line(pose.knees[k], pose.feet[k]);
+    }
+    let h = p(pose.head);
+    draw_circle(h.x, h.y, s * 0.09, body);
+    draw_circle(h.x + s * 0.03, h.y - s * 0.01, s * 0.014, BLACK);
+}
+
+/// Нота (для «танцевать»).
+fn note(p: Vec2, s: f32, col: Color) {
+    draw_circle(p.x, p.y, s * 0.04, col);
+    draw_line(p.x + s * 0.035, p.y, p.x + s * 0.035, p.y - s * 0.14, s * 0.015, col);
+    draw_line(p.x + s * 0.035, p.y - s * 0.14, p.x + s * 0.09, p.y - s * 0.1, s * 0.015, col);
+}
+
+fn verb(i: usize, c: Vec2, s: f32, t: f32) {
+    let ground = Color::new(0.5, 0.55, 0.65, 1.0);
+    let wave = (t * 6.0).sin() * 0.04;
+    match i {
+        0 => {
+            // Бежать: наклон вперёд, ноги врозь, полоски скорости.
+            stickman(c, s, &Pose {
+                head: (0.08, -0.3),
+                neck: (0.04, -0.2),
+                hip: (-0.04, 0.05),
+                elbows: [(0.14, -0.12), (-0.1, -0.1)],
+                hands: [(0.2, -0.2), (-0.18, -0.02)],
+                knees: [(0.1, 0.15), (-0.12, 0.18)],
+                feet: [(0.06, 0.32), (-0.28, 0.22)],
+            });
+            for k in 0..3 {
+                let y = c.y + s * (-0.15 + k as f32 * 0.12);
+                draw_line(c.x - s * 0.45, y, c.x - s * 0.28, y, s * 0.02, WHITE);
+            }
+            draw_line(c.x - s * 0.45, c.y + s * 0.34, c.x + s * 0.45, c.y + s * 0.34, s * 0.02, ground);
+        }
+        1 => {
+            // Прыгать: руки вверх, над землёй, дуги под ногами.
+            let up = 0.05 + wave;
+            stickman(c, s, &Pose {
+                head: (0.0, -0.32 - up),
+                neck: (0.0, -0.22 - up),
+                hip: (0.0, 0.02 - up),
+                elbows: [(-0.12, -0.32 - up), (0.12, -0.32 - up)],
+                hands: [(-0.16, -0.42 - up), (0.16, -0.42 - up)],
+                knees: [(-0.1, 0.1 - up), (0.1, 0.1 - up)],
+                feet: [(-0.06, 0.2 - up), (0.06, 0.2 - up)],
+            });
+            draw_line(c.x - s * 0.4, c.y + s * 0.38, c.x + s * 0.4, c.y + s * 0.38, s * 0.02, ground);
+            draw_line(c.x - s * 0.12, c.y + s * 0.3, c.x - s * 0.18, c.y + s * 0.24, s * 0.015, WHITE);
+            draw_line(c.x + s * 0.12, c.y + s * 0.3, c.x + s * 0.18, c.y + s * 0.24, s * 0.015, WHITE);
+        }
+        2 => {
+            // Плавать: голова и рука над волнами.
+            stickman(c, s, &Pose {
+                head: (-0.12, -0.02),
+                neck: (-0.04, 0.02),
+                hip: (0.2, 0.08),
+                elbows: [(0.0, -0.14), (-0.1, 0.12)],
+                hands: [(-0.14, -0.18), (-0.22, 0.12)],
+                knees: [(0.3, 0.06), (0.3, 0.12)],
+                feet: [(0.4, 0.02), (0.4, 0.14)],
+            });
+            let water = Color::new(0.2, 0.5, 1.0, 0.85);
+            draw_rectangle(c.x - s * 0.45, c.y + s * 0.05, s * 0.9, s * 0.3, water);
+            for k in 0..5 {
+                let x = c.x - s * 0.4 + k as f32 * s * 0.2 + wave * s;
+                draw_circle(x, c.y + s * 0.05, s * 0.06, water);
+            }
+        }
+        3 => {
+            // Спать: лежит на кровати, «Z z».
+            let bed = Color::new(0.6, 0.4, 0.25, 1.0);
+            draw_rectangle(c.x - s * 0.42, c.y + s * 0.05, s * 0.84, s * 0.08, bed);
+            draw_rectangle(c.x - s * 0.42, c.y - s * 0.12, s * 0.05, s * 0.32, bed);
+            draw_rectangle(c.x + s * 0.37, c.y - s * 0.02, s * 0.05, s * 0.22, bed);
+            draw_ellipse(c.x - s * 0.28, c.y - s * 0.0, s * 0.1, s * 0.05, 0.0, WHITE);
+            draw_circle(c.x - s * 0.26, c.y - s * 0.08, s * 0.09, Color::new(1.0, 0.85, 0.3, 1.0));
+            draw_line(c.x - s * 0.24, c.y - s * 0.08, c.x - s * 0.2, c.y - s * 0.08, s * 0.012, BLACK);
+            draw_rectangle(c.x - s * 0.18, c.y - s * 0.06, s * 0.55, s * 0.11, Color::new(0.3, 0.45, 0.9, 1.0));
+            let k = (t * 1.5) % 1.0;
+            draw_text("Z", c.x - s * 0.05, c.y - s * (0.2 + k * 0.1), s * 0.2, WHITE);
+            draw_text("z", c.x + s * 0.12, c.y - s * (0.3 + k * 0.1), s * 0.16, WHITE);
+        }
+        4 => {
+            // Есть: яблоко у рта.
+            stickman(c, s, &Pose {
+                head: (0.0, -0.28),
+                neck: (0.0, -0.18),
+                hip: (0.0, 0.1),
+                elbows: [(0.16, -0.06), (-0.14, -0.02)],
+                hands: [(0.1, -0.24), (-0.2, 0.1)],
+                knees: [(-0.06, 0.24), (0.06, 0.24)],
+                feet: [(-0.1, 0.38), (0.1, 0.38)],
+            });
+            draw_circle(c.x + s * 0.13, c.y - s * 0.27, s * 0.07, Color::new(0.9, 0.15, 0.15, 1.0));
+            draw_line(c.x + s * 0.13, c.y - s * 0.34, c.x + s * 0.15, c.y - s * 0.39, s * 0.015, Color::new(0.4, 0.25, 0.1, 1.0));
+            draw_circle(c.x + s * 0.03, c.y - s * 0.24, s * 0.025, Color::new(0.6, 0.15, 0.15, 1.0));
+        }
+        5 => {
+            // Пить: стакан у рта.
+            stickman(c, s, &Pose {
+                head: (0.0, -0.28),
+                neck: (0.0, -0.18),
+                hip: (0.0, 0.1),
+                elbows: [(0.16, -0.06), (-0.14, -0.02)],
+                hands: [(0.12, -0.24), (-0.2, 0.1)],
+                knees: [(-0.06, 0.24), (0.06, 0.24)],
+                feet: [(-0.1, 0.38), (0.1, 0.38)],
+            });
+            let g = c + vec2(0.14, -0.3) * s;
+            draw_rectangle(g.x - s * 0.04, g.y - s * 0.08, s * 0.09, s * 0.16, Color::new(0.85, 0.95, 1.0, 0.6));
+            draw_rectangle(g.x - s * 0.04, g.y - s * 0.02, s * 0.09, s * 0.1, Color::new(0.3, 0.6, 1.0, 0.9));
+        }
+        6 => {
+            // Сидеть: на стуле.
+            let chair = Color::new(0.6, 0.4, 0.25, 1.0);
+            draw_rectangle(c.x - s * 0.22, c.y + s * 0.05, s * 0.3, s * 0.05, chair);
+            draw_rectangle(c.x - s * 0.22, c.y - s * 0.25, s * 0.04, s * 0.45, chair);
+            draw_rectangle(c.x + s * 0.04, c.y + s * 0.05, s * 0.04, s * 0.32, chair);
+            draw_rectangle(c.x - s * 0.22, c.y + s * 0.05, s * 0.04, s * 0.32, chair);
+            stickman(c, s, &Pose {
+                head: (-0.08, -0.32),
+                neck: (-0.08, -0.22),
+                hip: (-0.08, 0.02),
+                elbows: [(0.04, -0.08), (-0.02, -0.06)],
+                hands: [(0.12, -0.02), (0.06, 0.0)],
+                knees: [(0.2, 0.02), (0.22, 0.04)],
+                feet: [(0.22, 0.34), (0.26, 0.34)],
+            });
+        }
+        7 => {
+            // Читать: держит открытую книгу.
+            stickman(c, s, &Pose {
+                head: (0.0, -0.3),
+                neck: (0.0, -0.2),
+                hip: (0.0, 0.1),
+                elbows: [(-0.14, -0.06), (0.14, -0.06)],
+                hands: [(-0.1, -0.12), (0.1, -0.12)],
+                knees: [(-0.06, 0.24), (0.06, 0.24)],
+                feet: [(-0.1, 0.38), (0.1, 0.38)],
+            });
+            let b = c + vec2(0.0, -0.13) * s;
+            draw_triangle(b, b + vec2(-0.2, -0.04) * s, b + vec2(-0.2, 0.1) * s, Color::new(0.9, 0.3, 0.3, 1.0));
+            draw_triangle(b, b + vec2(-0.2, 0.1) * s, b + vec2(0.0, 0.14) * s, Color::new(0.9, 0.3, 0.3, 1.0));
+            draw_triangle(b, b + vec2(0.2, -0.04) * s, b + vec2(0.2, 0.1) * s, Color::new(0.3, 0.5, 0.9, 1.0));
+            draw_triangle(b, b + vec2(0.2, 0.1) * s, b + vec2(0.0, 0.14) * s, Color::new(0.3, 0.5, 0.9, 1.0));
+            for k in 0..3 {
+                let y = b.y + s * (0.01 + k as f32 * 0.03);
+                draw_line(b.x - s * 0.17, y, b.x - s * 0.04, y + s * 0.01, s * 0.01, WHITE);
+                draw_line(b.x + s * 0.04, y + s * 0.01, b.x + s * 0.17, y, s * 0.01, WHITE);
+            }
+        }
+        _ => {
+            // Танцевать: руки вверх, нога в сторону, ноты.
+            let sw = wave;
+            stickman(c, s, &Pose {
+                head: (sw, -0.3),
+                neck: (sw, -0.2),
+                hip: (0.0, 0.08),
+                elbows: [(-0.16, -0.3), (0.12, -0.12)],
+                hands: [(-0.2, -0.42), (0.24, -0.18)],
+                knees: [(-0.08, 0.22), (0.16, 0.16)],
+                feet: [(-0.1, 0.38), (0.3, 0.22)],
+            });
+            note(c + vec2(0.3, -0.3) * s, s, Color::new(1.0, 0.5, 0.8, 1.0));
+            note(c + vec2(-0.35, -0.1) * s, s, Color::new(0.5, 0.9, 1.0, 1.0));
+        }
+    }
+}

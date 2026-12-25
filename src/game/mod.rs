@@ -6,4 +6,5 @@ pub mod player;
 pub mod portal;
 pub mod show;
 pub mod rocket;
+pub mod quiz;
 pub mod state;
