@@ -18,6 +18,9 @@ pub enum BonusKind {
     /// фея или щенок — выбор в меню) и «усыпляет» врагов — они навсегда
     /// замирают в дымке.
     Mama,
+    /// «Стройка» (только лёгкий режим): строители достраивают кирпичные
+    /// блоки; 5 секунд игра затихает (замедлена, враги не стреляют).
+    Build,
 }
 
 impl BonusKind {
@@ -42,6 +45,7 @@ impl BonusKind {
             BonusKind::Shovel  => ORANGE,
             BonusKind::Helmet  => WHITE,
             BonusKind::Mama    => PINK,
+            BonusKind::Build   => ORANGE,
         }
     }
 }
@@ -179,6 +183,23 @@ pub fn draw_bonus_icon(kind: BonusKind, x: f32, y: f32, s: f32) {
         BonusKind::Mama => {
             draw_rectangle(x, y, s, s, PINK);
             draw_mama_word(x + s * 0.05, y + s * 0.3, s * 0.9, s * 0.4, WHITE);
+        }
+        BonusKind::Build => {
+            // Стройка: кирпичная стенка и жёлтая строительная каска над ней.
+            let brick = Color::new(0.8, 0.38, 0.12, 1.0);
+            let mortar = Color::new(0.95, 0.8, 0.6, 1.0);
+            draw_rectangle(x + 0.06 * s, y + 0.52 * s, 0.88 * s, 0.44 * s, brick);
+            for k in [0.66, 0.81] {
+                draw_rectangle(x + 0.06 * s, y + k * s, 0.88 * s, 0.03 * s, mortar);
+            }
+            for (u, v) in [(0.35, 0.52), (0.65, 0.52), (0.2, 0.67), (0.5, 0.67), (0.8, 0.67), (0.35, 0.82), (0.65, 0.82)] {
+                draw_rectangle(x + u * s, y + v * s, 0.03 * s, 0.15 * s, mortar);
+            }
+            let hat = Color::new(1.0, 0.82, 0.1, 1.0);
+            draw_circle(x + 0.5 * s, y + 0.4 * s, 0.26 * s, hat);
+            draw_rectangle(x + 0.18 * s, y + 0.4 * s, 0.64 * s, 0.1 * s, Color::new(0.05, 0.05, 0.1, 0.9));
+            draw_rectangle(x + 0.12 * s, y + 0.38 * s, 0.76 * s, 0.07 * s, hat);
+            draw_rectangle(x + 0.47 * s, y + 0.15 * s, 0.06 * s, 0.24 * s, Color::new(0.85, 0.65, 0.05, 1.0));
         }
         BonusKind::Helmet => {
             // Каска: купол, козырёк и звёздочка.

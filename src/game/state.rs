@@ -8,7 +8,7 @@ use crate::entities::bullet::{Bullet, BulletHit, BulletSpec};
 use crate::map::WallHit;
 use crate::sound::Sfx;
 use crate::entities::spawner::EnemySpawner;
-use crate::config::{Difficulty, Gameplay, HelperChoice, PlaySettings};
+use crate::config::{BuilderChoice, Difficulty, Gameplay, HelperChoice, PlaySettings};
 use crate::entities::bonus::{Bonus, BonusKind};
 use crate::entities::effects::{draw_spawn_star, Effect, EffectKind};
 use crate::entities::monkey::{Cloud, Monkey};
@@ -40,6 +40,8 @@ pub struct Progress {
     pub helper: HelperChoice,
     /// Каким игроком играет ребёнок (0 — P1, 1 — P2).
     pub child: usize,
+    /// Кто строит в бонусе «Стройка».
+    pub builders: BuilderChoice,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -105,6 +107,10 @@ pub struct Game {
     pub helper: HelperChoice,
     /// Каким игроком играет ребёнок (0 — P1, 1 — P2): ему помогает лёгкий режим.
     pub child: usize,
+    /// Кто строит в бонусе «Стройка» (выбор в меню).
+    pub builders: BuilderChoice,
+    /// Идущее «представление» (Стройка): игра затихает (см. show.rs).
+    pub show: Option<super::show::Show>,
     /// «Чёрный ящик»: последние кадры для дампа по Ctrl+I (см. debug.rs).
     pub blackbox: super::debug::BlackBox,
     /// Идущий телепорт с порталами (игра в это время замедлена; см. portal.rs).
@@ -126,7 +132,7 @@ impl Game {
         settings: PlaySettings,
         level: u32,
     ) -> Self {
-        let PlaySettings { difficulty, helper, child } = settings;
+        let PlaySettings { difficulty, helper, builders, child } = settings;
         let n = keys.len();
         let progress = Progress {
             level: level.max(1),
@@ -138,6 +144,7 @@ impl Game {
             difficulty,
             helper,
             child,
+            builders,
         };
         Self::new_with_progress(cfg, keys, levels, progress)
     }
@@ -150,7 +157,7 @@ impl Game {
         levels: Rc<LevelSet>,
         progress: Progress,
     ) -> Self {
-        let Progress { level, lives, ranks, scores, hiscore, difficulty, helper, child } = progress;
+        let Progress { level, lives, ranks, scores, hiscore, difficulty, helper, child, builders } = progress;
         let layout = levels.layout_for(level);
         let from_file = layout.is_some();
         let mut map = GameMap::with_layout(cfg.grid_width, cfg.grid_height, layout);
@@ -257,6 +264,8 @@ impl Game {
             difficulty,
             helper,
             child,
+            builders,
+            show: None,
             blackbox: Default::default(),
             portal: Vec::new(),
             armor_star_timer: 0.0,
@@ -268,7 +277,8 @@ impl Game {
             return;
         }
         // Во время телепорта всё, кроме самой анимации порталов, замедлено.
-        let dt = dt * self.portal_tick(dt);
+        // Во время «представления» (Стройка) — тоже, и враги молчат.
+        let dt = dt * self.portal_tick(dt).min(self.show_tick(dt));
         // Взрывы доигрываются и после GAME OVER / победы.
         self.effects.retain_mut(|e| e.update(dt));
         if self.state != GameState::Playing {
@@ -448,6 +458,7 @@ impl Game {
         let bias = self.tuning.smart_ai_bias;
         let tile_size = self.tile_size;
 
+        let quiet = self.show.is_some();
         for (i, enemy) in self.enemies.iter_mut().enumerate() {
             // Цель умного врага: «охотники» (нечётный id) — за ближайшим игроком,
             // остальные — к штабу; но игрока в 5 тайлах атакует любой.
@@ -484,7 +495,10 @@ impl Game {
                 },
                 active,
             ) {
-                self.bullets.push(bullet);
+                // Во время представления враги не стреляют.
+                if !quiet {
+                    self.bullets.push(bullet);
+                }
             }
             snapshot[np + i].pos = enemy.pos;
             snapshot[np + i].direction = enemy.direction;
@@ -762,6 +776,8 @@ impl Game {
             (BonusKind::Timer, 1),
             (BonusKind::Shovel, if wall <= 0.5 { 1 + 8 } else if wall <= 0.7 { 1 + 2 } else { 1 }),
             (BonusKind::Helmet, 1),
+            // «Стройка» — пока не идёт другое представление.
+            (BonusKind::Build, if self.show.is_none() { 2 } else { 0 }),
             // «Мама»: вместо звезды на максимальном ранге; чаще, когда
             // врагов на поле много или жизней мало.
             (BonusKind::Mama, {
@@ -1152,6 +1168,7 @@ impl Game {
             difficulty: self.difficulty,
             helper: self.helper,
             child: self.child,
+            builders: self.builders,
         };
         let keys: Vec<KeyBindings> = self.players.iter().map(|p| p.keys.clone()).collect();
         let levels = self.levels.clone();
@@ -1246,6 +1263,7 @@ impl Game {
         if let Some(m) = &self.monkey { m.draw(); }
         for fx in self.effects.iter() { fx.draw(); }
         self.draw_portal_jump();
+        self.draw_show();
 
         match self.state {
             GameState::Victory => self.draw_tally(playfield_w, playfield_h),

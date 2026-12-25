@@ -1,5 +1,6 @@
 use macroquad::prelude::KeyCode;
 use crate::entities::monkey::HelperKind;
+use crate::entities::builders::BuilderKind;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -161,6 +162,12 @@ pub struct Gameplay {
     pub rush_min_stars: u8,
     pub rush_spawn_speed: f32,
     pub rush_extra_on_field: u32,
+    /// «Представления» (бонус «Стройка», потом бегущий герой): сколько
+    /// секунд длится, во сколько раз замедляется остальная игра и сколько
+    /// кирпичных блоков ставят строители.
+    pub show_time: f32,
+    pub show_time_scale: f32,
+    pub build_blocks: u32,
 }
 
 impl Default for Gameplay {
@@ -185,6 +192,9 @@ impl Default for Gameplay {
             rush_min_stars: 5,
             rush_spawn_speed: 1.6,
             rush_extra_on_field: 1,
+            show_time: 5.0,
+            show_time_scale: 0.3,
+            build_blocks: 10,
             mama_time: 10.0,
             monkey_fire_interval: 0.6,
             cloud_speed: 7.0,
@@ -607,6 +617,8 @@ pub fn save_helper(path: &Path, h: HelperChoice) {
 pub struct PlaySettings {
     pub difficulty: Difficulty,
     pub helper: HelperChoice,
+    /// Кто строит в бонусе «Стройка».
+    pub builders: BuilderChoice,
     /// Каким игроком играет ребёнок (индекс: 0 — P1, 1 — P2). В лёгком
     /// режиме на двоих помогаем ему: бонусы рядом, помощник вокруг него,
     /// в спину не убить.
@@ -629,5 +641,59 @@ pub fn load_child(path: &Path) -> usize {
 pub fn save_child(path: &Path, child: usize) {
     if let Err(e) = fs::write(path, format!("{}\n", child + 1)) {
         eprintln!("Не удалось сохранить, кто ребёнок, в {}: {e}", path.display());
+    }
+}
+
+/// Строители бонуса «Стройка» — выбор в меню (BUILDERS), запоминается в
+/// builders.txt. Как и с помощником: RANDOM или кто-то один.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BuilderChoice {
+    Random,
+    Fixed(BuilderKind),
+}
+
+impl BuilderChoice {
+    fn order() -> Vec<BuilderChoice> {
+        let mut v = vec![BuilderChoice::Random];
+        v.extend(BuilderKind::ALL.iter().map(|k| BuilderChoice::Fixed(*k)));
+        v
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BuilderChoice::Random => "RANDOM",
+            BuilderChoice::Fixed(k) => k.label(),
+        }
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        let o = Self::order();
+        let n = o.len() as i32;
+        let i = o.iter().position(|c| *c == self).unwrap_or(0) as i32;
+        o[(i + delta).rem_euclid(n) as usize]
+    }
+
+    pub fn pick(self) -> BuilderKind {
+        match self {
+            BuilderChoice::Random => BuilderKind::ALL[macroquad::rand::gen_range(0, BuilderKind::ALL.len())],
+            BuilderChoice::Fixed(k) => k,
+        }
+    }
+}
+
+pub fn builders_path(dir: &Path) -> PathBuf {
+    let p = dir.join("builders.txt");
+    p.strip_prefix(".").map(|x| x.to_path_buf()).unwrap_or(p)
+}
+
+/// Строители из файла; нет файла или непонятное значение — случайные.
+pub fn load_builders(path: &Path) -> BuilderChoice {
+    let t = fs::read_to_string(path).map(|t| t.trim().to_uppercase()).unwrap_or_default();
+    BuilderChoice::order().into_iter().find(|c| c.label() == t).unwrap_or(BuilderChoice::Random)
+}
+
+pub fn save_builders(path: &Path, b: BuilderChoice) {
+    if let Err(e) = fs::write(path, format!("{}\n", b.label().to_lowercase())) {
+        eprintln!("Не удалось сохранить строителей в {}: {e}", path.display());
     }
 }

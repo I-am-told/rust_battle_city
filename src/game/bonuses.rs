@@ -68,6 +68,12 @@ impl Game {
                 self.monkey = Some(crate::entities::monkey::Monkey::new(kind, pos, self.tank_size, time));
                 println!("Mama picked! {} for {time}s", kind.label());
             }
+            BonusKind::Build => {
+                // Одно представление за раз: если что-то уже идёт — просто очки.
+                if self.show.is_none() {
+                    self.start_build_show();
+                }
+            }
             BonusKind::Shovel => {
                 // Если лопата уже активна — снимаем старую, потом ставим новую.
                 if self.shovel_timer > 0.0 {

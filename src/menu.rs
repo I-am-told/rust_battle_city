@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 use macroquad::prelude::*;
 use crate::ui_text::{draw_text, measure_text};
-use crate::config::{Difficulty, HelperChoice, PlaySettings};
+use crate::config::{BuilderChoice, Difficulty, HelperChoice, PlaySettings};
+use crate::entities::builders::{draw_builder, BuilderKind, Pose};
 use crate::entities::monkey::{HelperKind, Monkey};
 use crate::controls::{ControlsResult, ControlsScreen};
 use crate::input::{any_pressed, KeyBindings, SystemBindings};
@@ -13,12 +14,13 @@ pub enum MenuAction {
 }
 
 /// Пункты меню (в порядке отображения).
-const ITEMS: [&str; 7] = ["1 PLAYER", "2 PLAYERS", "MODE", "STAGE", "HELPER", "CHILD", "CONTROLS"];
+const ITEMS: [&str; 8] = ["1 PLAYER", "2 PLAYERS", "MODE", "STAGE", "HELPER", "BUILDERS", "CHILD", "CONTROLS"];
 const ITEM_MODE: usize = 2;
 const ITEM_STAGE: usize = 3;
 const ITEM_HELPER: usize = 4;
-const ITEM_CHILD: usize = 5;
-const ITEM_CONTROLS: usize = 6;
+const ITEM_BUILDERS: usize = 5;
+const ITEM_CHILD: usize = 6;
+const ITEM_CONTROLS: usize = 7;
 
 /// Титульный экран: выбор числа игроков, как в оригинале,
 /// и переход к настройке клавиш.
@@ -36,14 +38,16 @@ pub struct Menu {
     maps: u32,
     /// Помощник из бонуса «мама» (пункт HELPER).
     pub helper: HelperChoice,
+    /// Кто строит в бонусе «Стройка» (пункт BUILDERS).
+    pub builders: BuilderChoice,
     /// Каким игроком играет ребёнок (пункт CHILD): 0 — P1, 1 — P2.
     pub child: usize,
 }
 
 impl Menu {
     pub fn new(selected: usize, keys_path: &Path, hiscore: u32, stage: u32, maps: u32, settings: PlaySettings) -> Self {
-        let PlaySettings { difficulty, helper, child } = settings;
-        let mut m = Self { selected, controls: None, keys_path: keys_path.to_path_buf(), hiscore, difficulty, stage, maps, helper, child };
+        let PlaySettings { difficulty, helper, builders, child } = settings;
+        let mut m = Self { selected, controls: None, keys_path: keys_path.to_path_buf(), hiscore, difficulty, stage, maps, helper, builders, child };
         m.stage = stage.clamp(1, m.max_stage());
         m
     }
@@ -106,6 +110,11 @@ impl Menu {
             if left { self.helper = self.helper.step(-1); }
             if right { self.helper = self.helper.step(1); }
         }
+        // BUILDERS: влево/вправо — кто строит в бонусе «Стройка».
+        if self.selected == ITEM_BUILDERS {
+            if left { self.builders = self.builders.step(-1); }
+            if right { self.builders = self.builders.step(1); }
+        }
         // CHILD: влево/вправо — каким игроком играет ребёнок.
         if self.selected == ITEM_CHILD && (left || right) {
             self.child = 1 - self.child;
@@ -121,6 +130,10 @@ impl Menu {
             }
             if self.selected == ITEM_HELPER {
                 self.helper = self.helper.step(1);
+                return None;
+            }
+            if self.selected == ITEM_BUILDERS {
+                self.builders = self.builders.step(1);
                 return None;
             }
             if self.selected == ITEM_CHILD {
@@ -153,9 +166,11 @@ impl Menu {
         center_text(&format!("HI-SCORE  {}", self.hiscore), h * 0.12, 28.0, LIGHTGRAY);
         center_text("BATTLE CITY", h * 0.28, 72.0, ORANGE);
 
-        let item_size = 40.0;
-        let first_y = h * 0.42;
-        let step = 46.0;
+        // Пункты — между заголовком и подсказкой внизу; в маленьком окне
+        // шаг и шрифт ужимаются, чтобы ничего не наезжало.
+        let first_y = h * 0.4;
+        let step = ((h * 0.8 - 40.0 - first_y) / (ITEMS.len() - 1) as f32).min(44.0);
+        let item_size = (step * 0.9).min(40.0);
         for (i, item) in ITEMS.iter().enumerate() {
             let y = first_y + i as f32 * step;
             if i == ITEM_MODE {
@@ -176,8 +191,19 @@ impl Menu {
                     HelperChoice::Random => HelperKind::ALL[(get_time() / 0.7) as usize % HelperKind::ALL.len()],
                 };
                 let dims = measure_text(&text, None, item_size as u16, 1.0);
-                let icon = 44.0;
+                let icon = item_size * 1.1;
                 Monkey::new(kind, vec2(w / 2.0 + dims.width / 2.0 + icon * 0.9, y - icon * 0.35), icon, 1.0).draw();
+            } else if i == ITEM_BUILDERS {
+                let text = format!("BUILDERS: {}", self.builders.label());
+                center_text(&text, y, item_size, ORANGE);
+                // Строитель справа; у RANDOM — все по очереди.
+                let kind = match self.builders {
+                    BuilderChoice::Fixed(k) => k,
+                    BuilderChoice::Random => BuilderKind::ALL[(get_time() / 0.7) as usize % BuilderKind::ALL.len()],
+                };
+                let dims = measure_text(&text, None, item_size as u16, 1.0);
+                let icon = item_size * 1.1;
+                draw_builder(kind, vec2(w / 2.0 + dims.width / 2.0 + icon * 0.8, y - icon * 0.35), icon, get_time() as f32, Pose::Hammer, false);
             } else if i == ITEM_CHILD {
                 // Цветом игрока: P1 жёлтый, P2 зелёный.
                 let color = crate::game::state::player_color(self.child);
@@ -188,8 +214,8 @@ impl Menu {
             if i == self.selected {
                 // Курсор — маленький танк слева от пункта.
                 // По самой широкой надписи — чтобы курсор не наезжал на текст.
-                let dims = measure_text("HELPER: MERMAID", None, item_size as u16, 1.0);
-                let s = 28.0;
+                let dims = measure_text("BUILDERS: BEAVERS", None, item_size as u16, 1.0);
+                let s = item_size * 0.7;
                 let x = w / 2.0 - dims.width / 2.0 - s - 24.0;
                 let ty = y - s + 4.0;
                 draw_rectangle(x, ty, s, s, YELLOW);

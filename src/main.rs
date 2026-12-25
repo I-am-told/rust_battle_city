@@ -17,7 +17,7 @@ use input::{any_down, any_pressed, warn_conflicts, KeyBindings, SystemBindings};
 use config::{
     config_dir, difficulty_path, hiscore_path, keys_file_path, load_difficulty, load_hiscore,
     load_keys_file, load_stage, save_difficulty, save_hiscore, save_stage, stage_path, PlayerKeys,
-    helper_path, load_helper, save_helper, child_path, load_child, save_child, PlaySettings,
+    helper_path, load_helper, save_helper, builders_path, load_builders, save_builders, child_path, load_child, save_child, PlaySettings,
 };
 use menu::{Menu, MenuAction};
 use std::rc::Rc;
@@ -92,9 +92,12 @@ async fn main() {
     // Каким игроком играет ребёнок (по умолчанию второй) — в child.txt.
     let child_file = child_path(&config_dir());
     let mut child = load_child(&child_file);
-    let settings = |difficulty, helper, child| PlaySettings { difficulty, helper, child };
+    // Кто строит в бонусе «Стройка» (по умолчанию случайно) — в builders.txt.
+    let builders_file = builders_path(&config_dir());
+    let mut builders = load_builders(&builders_file);
+    let settings = |difficulty, helper, builders, child| PlaySettings { difficulty, helper, builders, child };
 
-    let mut screen = Screen::Menu(Menu::new(0, &keys_path, hiscore, stage, map_count(), settings(difficulty, helper, child)));
+    let mut screen = Screen::Menu(Menu::new(0, &keys_path, hiscore, stage, map_count(), settings(difficulty, helper, builders, child)));
     // Последний выбор в меню (после GAME OVER курсор стоит на нём).
     let mut last_menu_choice: usize = 0;
     // Сколько секунд удерживается клавиша выхода.
@@ -133,6 +136,10 @@ async fn main() {
                     helper = menu.helper;
                     save_helper(&helper_file, helper);
                 }
+                if menu.builders != builders {
+                    builders = menu.builders;
+                    save_builders(&builders_file, builders);
+                }
                 if menu.child != child {
                     child = menu.child;
                     save_child(&child_file, child);
@@ -153,7 +160,7 @@ async fn main() {
                         cfg.grid_width,
                         cfg.grid_height,
                     );
-                    next = Some(Screen::Game(Box::new(Game::new_at(&cfg, keys, Rc::new(lv), hiscore, settings(difficulty, helper, child), stage))));
+                    next = Some(Screen::Game(Box::new(Game::new_at(&cfg, keys, Rc::new(lv), hiscore, settings(difficulty, helper, builders, child), stage))));
                 }
                 audio.set_engine(false);
                 menu.draw(&all_keys);
@@ -174,7 +181,7 @@ async fn main() {
                     match game.state {
                         GameState::Victory => game.advance_level(&cfg),
                         GameState::Defeat => {
-                            next = Some(Screen::Menu(Menu::new(last_menu_choice, &keys_path, hiscore, stage, map_count(), settings(difficulty, helper, child))));
+                            next = Some(Screen::Menu(Menu::new(last_menu_choice, &keys_path, hiscore, stage, map_count(), settings(difficulty, helper, builders, child))));
                         }
                         // Пауза после последнего врага — Enter её пропускает
                         // (сразу экран победы); иначе Enter — пауза.
