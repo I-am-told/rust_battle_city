@@ -8,8 +8,6 @@ use macroquad::prelude::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RunnerKind {
-    /// Маленький человечек: футболка, шорты, кеды, вихор.
-    Kid,
     /// Робот на пружине.
     SpringBot,
     /// Кенгуру-боксёр.
@@ -21,12 +19,10 @@ pub enum RunnerKind {
 }
 
 impl RunnerKind {
-    pub const ALL: [RunnerKind; 5] =
-        [RunnerKind::Kid, RunnerKind::SpringBot, RunnerKind::Kangaroo, RunnerKind::CapeCat, RunnerKind::Astronaut];
+    pub const ALL: [RunnerKind; 4] = [RunnerKind::SpringBot, RunnerKind::Kangaroo, RunnerKind::CapeCat, RunnerKind::Astronaut];
 
     pub fn label(self) -> &'static str {
         match self {
-            RunnerKind::Kid => "KID",
             RunnerKind::SpringBot => "SPRING BOT",
             RunnerKind::Kangaroo => "KANGAROO",
             RunnerKind::CapeCat => "CAPE CAT",
@@ -50,7 +46,6 @@ pub enum RunPose {
 pub fn draw_runner(kind: RunnerKind, c: Vec2, s: f32, t: f32, pose: RunPose) {
     let ph = (t * 16.0).sin();
     match kind {
-        RunnerKind::Kid => kid(c, s, t, ph, pose),
         RunnerKind::SpringBot => spring_bot(c, s, t, ph, pose),
         RunnerKind::Kangaroo => kangaroo(c, s, t, ph, pose),
         RunnerKind::CapeCat => cape_cat(c, s, t, ph, pose),
@@ -79,31 +74,6 @@ fn arm(shoulder: Vec2, s: f32, ph: f32, pose: RunPose, col: Color, fist: Color) 
     };
     draw_line(shoulder.x, shoulder.y, hand.x, hand.y, s * 0.06, col);
     draw_circle(hand.x, hand.y, s * 0.05, fist);
-}
-
-/// Маленький человечек: зелёная футболка, синие шорты, рыжий вихор и
-/// развевающийся шарф. Ни кепки, ни усов, ни комбинезона.
-fn kid(c: Vec2, s: f32, t: f32, ph: f32, pose: RunPose) {
-    let skin = Color::new(0.98, 0.8, 0.65, 1.0);
-    let shirt = Color::new(0.2, 0.75, 0.35, 1.0);
-    let shorts = Color::new(0.2, 0.35, 0.75, 1.0);
-    let hair = Color::new(0.85, 0.45, 0.1, 1.0);
-    let scarf = Color::new(0.95, 0.25, 0.3, 1.0);
-    legs(c + vec2(0.0, s * 0.12), s, ph, pose, skin, WHITE, 0.26);
-    draw_rectangle(c.x - s * 0.1, c.y + s * 0.06, s * 0.2, s * 0.1, shorts);
-    draw_rectangle(c.x - s * 0.11, c.y - s * 0.14, s * 0.22, s * 0.22, shirt);
-    // Шарф развевается назад.
-    let wave = (t * 20.0).sin() * s * 0.04;
-    draw_triangle(c + vec2(-s * 0.04, -s * 0.15), c + vec2(-s * 0.34, -s * 0.2 + wave), c + vec2(-s * 0.3, -s * 0.08 - wave), scarf);
-    draw_rectangle(c.x - s * 0.1, c.y - s * 0.17, s * 0.2, s * 0.05, scarf);
-    arm(c + vec2(s * 0.04, -s * 0.1), s, -ph, pose, skin, skin);
-    // Голова, глаз, улыбка, вихор.
-    let h = c + vec2(s * 0.03, -s * 0.3);
-    draw_circle(h.x, h.y, s * 0.13, skin);
-    draw_circle(h.x + s * 0.06, h.y - s * 0.02, s * 0.022, BLACK);
-    draw_line(h.x + s * 0.03, h.y + s * 0.06, h.x + s * 0.09, h.y + s * 0.04, s * 0.02, Color::new(0.6, 0.2, 0.2, 1.0));
-    draw_triangle(h + vec2(-s * 0.13, -s * 0.03), h + vec2(s * 0.1, -s * 0.11), h + vec2(-s * 0.08, -s * 0.2), hair);
-    draw_triangle(h + vec2(-s * 0.02, -s * 0.12), h + vec2(s * 0.12, -s * 0.06), h + vec2(s * 0.06, -s * 0.2), hair);
 }
 
 /// Робот на пружине: коробка-голова с глазом-экраном, вместо ног —

@@ -88,7 +88,7 @@
         // головой кирпич. Каждое длится show_time секунд; всё это время игра
         // идёт медленнее (show_time_scale: 0.3), враги не стреляют, а их
         // пули гаснут.
-        show_time: 5.0,
+        show_time: 7.0,
         show_time_scale: 0.3,
         show_min_stars: 5,
         run_head_hits_min: 3,

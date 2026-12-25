@@ -1,7 +1,7 @@
 //! «Представления» — бонусы, во время которых остальная игра затихает:
 //! всё замедляется (кроме самого представления), враги не стреляют, а уже
 //! летящие вражеские пули гаснут и никому не вредят. Игрок стрелять может.
-//! Длится `show_time` секунд реального времени (по умолчанию 5).
+//! Длится `show_time` секунд реального времени (по умолчанию 7).
 //!
 //! Представления идут парой, всегда по порядку:
 //! 1. «Стройка»: строители готовят поле для бегуна — ставят кирпичики-
@@ -30,13 +30,16 @@ pub enum Show {
     Run(RunShow),
 }
 
-/// План стройки для бегуна (тайлы).
+/// План стройки для бегуна. Каждый кирпичный блок — 2x2 тайла (как
+/// танк); в плане — левый верхний тайл блока.
 #[derive(Clone, Debug, Default)]
 pub struct RunPlan {
     /// Кирпичики-ступеньки слева направо: бегун приземляется на их верх.
     pub stones: Vec<IVec2>,
-    /// Кирпичи «для головы»: (номер ступеньки, тайл) — висит над серединой
-    /// прыжка с этой ступеньки на следующую.
+    /// Блоки «для головы»: (номер прыжка, тайл) — висит над серединой
+    /// прыжка. Прыжок k — тот, что заканчивается на ступеньке k; последний
+    /// (k = число ступенек) — со ступеньки к правому краю. Прыжок 0 — с
+    /// левого края на первую ступеньку.
     pub heads: Vec<(usize, IVec2)>,
     /// Базовый ряд дорожки (если ступенек не осталось — бежит по нему).
     pub ground: i32,
@@ -50,7 +53,7 @@ pub struct BuildShow {
     pub jobs: Vec<Job>,
 }
 
-/// Один строитель и его кирпичик (один тайл).
+/// Один строитель и его кирпичный блок 2x2 (левый верхний тайл).
 pub struct Job {
     pub tile: IVec2,
     /// Откуда приходит (центр, в пикселях) — край поля.
@@ -160,6 +163,11 @@ impl Game {
         whole_brick || self.buildable(t)
     }
 
+    /// Годится ли блок 2x2 (левый верхний тайл `t`).
+    fn block_usable(&self, t: IVec2) -> bool {
+        block_tiles(t).iter().all(|c| self.usable(*c))
+    }
+
     /// Придумать стройку для бегуна: ряд ступенек слева направо (на разной
     /// высоте) и 3–5 кирпичей над серединами прыжков — для ударов головой
     /// (на 5 рядов выше верхней из двух ступенек).
@@ -170,40 +178,49 @@ impl Game {
         let hi = (self.tuning.run_head_hits_max as usize).max(lo);
         let want = rand::gen_range(lo, hi + 1);
         let mut best: Option<(usize, RunPlan)> = None;
-        // Ряд 9..=20: над ступеньками место для удара головой (5 рядов),
-        // а внизу — штаб и старты игроков, туда не лезем.
-        for _ in 0..80 {
-            let ground = rand::gen_range(9, 21);
+        // Верх ступенек — в рядах 6..=19: над ними место для блока под
+        // удар головой (6 рядов), а внизу — штаб и старты игроков.
+        for _ in 0..160 {
+            let ground = rand::gen_range(9, 19);
             let mut stones = Vec::new();
-            let mut x = rand::gen_range(2, 4);
-            let mut h: i32 = rand::gen_range(0, 3);
-            while x <= w - 3 {
+            let mut x = rand::gen_range(1, 3);
+            let mut h: i32 = rand::gen_range(0, 4);
+            while x <= w - 4 {
                 let row = ground - h;
                 // Если точно здесь нельзя — на тайл левее или правее.
-                let spot = [0, 1, -1].iter().map(|dx| ivec2(x + dx, row)).find(|t| self.usable(*t));
+                let spot = [0, 1, -1].iter().map(|dx| ivec2(x + dx, row)).find(|t| self.block_usable(*t));
                 if let Some(t) = spot {
                     stones.push(t);
                     x = t.x;
                 }
-                x += rand::gen_range(3, 5);
-                h = (h + rand::gen_range(-1, 2)).clamp(0, 2);
+                // Блок шириной 2 и просвет 2–3 тайла до следующего.
+                x += rand::gen_range(4, 6);
+                h = (h + rand::gen_range(-2, 3)).clamp(0, 3);
             }
-            // Удары головой — над случайными прыжками.
-            let mut order: Vec<usize> = (0..stones.len().saturating_sub(1)).collect();
+            // Удары головой — над случайными прыжками (и с краёв поля тоже).
+            let n = stones.len();
+            if n == 0 {
+                continue;
+            }
+            let point = |k: usize| match k {
+                0 => ivec2(-1, stones[0].y),
+                k if k > n => ivec2(w - 1, stones[n - 1].y),
+                k => stones[k - 1],
+            };
+            let mut order: Vec<usize> = (0..=n).collect();
             for i in (1..order.len()).rev() {
                 order.swap(i, rand::gen_range(0, i + 1));
             }
             let mut heads: Vec<(usize, IVec2)> = order
                 .into_iter()
                 .filter_map(|i| {
-                    // Над серединой прыжка, на 5 (или 6) рядов выше верхней
-                    // ступеньки; если там нельзя — на тайл в сторону.
-                    let (a, b) = (stones[i], stones[i + 1]);
+                    // Над серединой прыжка: низ блока на 4–6 рядов выше
+                    // верхней ступеньки; если нельзя — на тайл-два в сторону.
+                    let (a, b) = (point(i), point(i + 1));
                     let (mx, top) = ((a.x + b.x + 1) / 2, a.y.min(b.y));
-                    [(0, 5), (-1, 5), (1, 5), (0, 6), (-1, 6), (1, 6)]
-                        .iter()
-                        .map(|(dx, up)| ivec2(mx + dx, top - up))
-                        .find(|t| t.x > a.x && t.x < b.x && self.usable(*t))
+                    (6..=8)
+                        .flat_map(|up| [0, -1, 1, -2, 2].map(|dx| ivec2(mx + dx, top - up)))
+                        .find(|t| t.y >= 0 && t.x > a.x && t.x < b.x + 1 && self.block_usable(*t))
                         .map(|t| (i, t))
                 })
                 .take(want)
@@ -228,8 +245,8 @@ impl Game {
         let show_time = self.tuning.show_time;
         let mut tiles: Vec<IVec2> = plan.stones.clone();
         tiles.extend(plan.heads.iter().map(|(_, t)| *t));
-        // Где кирпич уже стоит — строить не нужно.
-        tiles.retain(|t| open_ground(self.map.get_tile(t.x, t.y)));
+        // Где блок уже целиком стоит — строить не нужно.
+        tiles.retain(|t| block_tiles(*t).iter().any(|c| open_ground(self.map.get_tile(c.x, c.y))));
         tiles.sort_by_key(|t| t.x);
         let n = tiles.len();
         // Выходят вразнобой, но так, чтобы успеть построить и уйти.
@@ -242,14 +259,16 @@ impl Game {
             .iter()
             .zip(order)
             .map(|(&tile, k)| {
-                let cy = (tile.y as f32 + 0.5) * ts;
+                let cy = (tile.y as f32 + 1.0) * ts;
                 // С ближайшего бокового края (сразу внутри поля).
-                let from_x = if (tile.x as f32 + 0.5) * ts < field_w / 2.0 { ts * 0.6 } else { field_w - ts * 0.6 };
+                let from_x = if (tile.x as f32 + 1.0) * ts < field_w / 2.0 { ts * 0.6 } else { field_w - ts * 0.6 };
                 Job { tile, from: vec2(from_x, cy), start: latest * k as f32 / n.max(1) as f32, placed: false }
             })
             .collect();
-        for t in &tiles {
-            self.map.set_reserved(t.x, t.y, true);
+        for c in tiles.iter().flat_map(|t| block_tiles(*t)) {
+            if open_ground(self.map.get_tile(c.x, c.y)) {
+                self.map.set_reserved(c.x, c.y, true);
+            }
         }
         self.quiet_enemy_bullets();
         self.run_plan = Some(plan);
@@ -264,16 +283,20 @@ impl Game {
         let ts = self.tile_size;
         let field_w = self.map.width as f32 * ts;
         let s = ts * RUNNER_SIZE;
-        let brick = |t: IVec2| self.map.get_tile(t.x, t.y) == Tile::Brick;
+        // Блок жив, пока цел хоть один его верхний тайл (на них встают) /
+        // хоть один тайл (по нему бьют головой).
+        let stone_ok = |t: IVec2| (0..2).any(|dx| self.map.get_tile(t.x + dx, t.y) == Tile::Brick);
+        let brick = |t: IVec2| block_tiles(t).iter().any(|c| self.map.get_tile(c.x, c.y) == Tile::Brick);
         // Точки, куда встают ступни: верх каждой уцелевшей ступеньки, и
         // кирпич для головы на прыжке к следующей.
         let mut feet: Vec<(Vec2, Option<IVec2>)> = Vec::new();
         for (i, st) in plan.stones.iter().enumerate() {
-            if !brick(*st) {
+            if !stone_ok(*st) {
                 continue;
             }
+            // Блок над прыжком, который заканчивается на этой ступеньке.
             let head = plan.heads.iter().find(|(k, t)| *k == i && brick(*t)).map(|(_, t)| *t);
-            feet.push((vec2((st.x as f32 + 0.5) * ts, st.y as f32 * ts), head));
+            feet.push((vec2((st.x as f32 + 1.0) * ts, st.y as f32 * ts), head));
         }
         let edge_y = feet.first().map(|f| f.0.y).unwrap_or(plan.ground as f32 * ts);
         let end_y = feet.last().map(|f| f.0.y).unwrap_or(edge_y);
@@ -282,21 +305,23 @@ impl Game {
             let mid = a.y.min(b.y) - (a.y + b.y) / 2.0;
             let h = match head {
                 // Макушка в верхней точке — ровно в низ кирпича.
-                Some(t) => (a.y + b.y) / 2.0 - ((t.y as f32 + 1.0) * ts + s * HEAD_TOP),
+                Some(t) => (a.y + b.y) / 2.0 - ((t.y as f32 + 2.0) * ts + s * HEAD_TOP),
                 // Высокие прыжки: над верхней из двух опор ещё 2–3 тайла.
                 None => ts * (2.0 + 0.25 * dx.min(4.0)) - mid,
             };
             (Leg { a, b, h, head }, 0.32 + 0.05 * dx)
         };
         let mut legs: Vec<(Leg, f32)> = Vec::new();
-        let mut prev = (vec2(ts * 0.6, edge_y), None);
+        let mut prev = vec2(ts * 0.6, edge_y);
         for f in &feet {
-            legs.push(hop(prev.0, f.0, prev.1));
+            legs.push(hop(prev, f.0, f.1));
             // Приземлился — мгновение на ступеньке, потом следующий прыжок.
             legs.push((Leg { a: f.0, b: f.0, h: 0.0, head: None }, 0.12));
-            prev = *f;
+            prev = f.0;
         }
-        legs.push(hop(prev.0, vec2(field_w - ts * 0.6, end_y), None));
+        let last = plan.stones.len();
+        let last_head = plan.heads.iter().find(|(k, t)| *k == last && brick(*t)).map(|(_, t)| *t);
+        legs.push(hop(prev, vec2(field_w - ts * 0.6, end_y), last_head));
         // Растянуть на всё представление (без последних 0.3 с).
         let total: f32 = legs.iter().map(|(_, d)| d).sum();
         let k = run_time(self.tuning.show_time) / total.max(0.01);
@@ -365,8 +390,8 @@ impl Game {
         if t >= show_time {
             // Всё, что не успели построить, — освободить.
             if let Some(Show::Build(b)) = &self.show {
-                for j in &b.jobs {
-                    self.map.set_reserved(j.tile.x, j.tile.y, false);
+                for c in b.jobs.iter().flat_map(|j| block_tiles(j.tile)) {
+                    self.map.set_reserved(c.x, c.y, false);
                 }
             }
             self.show = None;
@@ -377,28 +402,34 @@ impl Game {
         slow + (1.0 - slow) * (1.0 - k)
     }
 
-    /// Поставить кирпичик. Место занято с начала стройки, поэтому танка
-    /// там нет; если тайл кто-то занял чем-то другим — не трогаем.
-    fn place_brick(&mut self, tile: IVec2) {
-        self.map.set_reserved(tile.x, tile.y, false);
-        if !open_ground(self.map.get_tile(tile.x, tile.y)) {
-            return;
+    /// Поставить кирпичный блок 2x2. Места заняты с начала стройки,
+    /// поэтому танка там нет; тайлы, где уже что-то стоит, не трогаем.
+    fn place_brick(&mut self, block: IVec2) {
+        for c in block_tiles(block) {
+            self.map.set_reserved(c.x, c.y, false);
+            if open_ground(self.map.get_tile(c.x, c.y)) {
+                self.map.set_tile(c.x, c.y, Tile::Brick);
+            }
         }
-        self.map.set_tile(tile.x, tile.y, Tile::Brick);
-        let c = (tile.as_vec2() + vec2(0.5, 0.5)) * self.tile_size;
-        self.effects.push(Effect::new(c, EffectKind::Small, self.tank_size * 0.6));
+        let c = (block.as_vec2() + vec2(1.0, 1.0)) * self.tile_size;
+        self.effects.push(Effect::new(c, EffectKind::Small, self.tank_size));
         self.sfx.push(Sfx::HitBrick);
     }
 
-    /// Разбить кирпич головой.
-    fn smash_tile(&mut self, tile: IVec2) {
-        if self.map.get_tile(tile.x, tile.y) != Tile::Brick {
-            return;
+    /// Разбить кирпичный блок 2x2 головой.
+    fn smash_tile(&mut self, block: IVec2) {
+        let mut hit = false;
+        for c in block_tiles(block) {
+            if self.map.get_tile(c.x, c.y) == Tile::Brick {
+                self.map.set_tile(c.x, c.y, Tile::Empty);
+                hit = true;
+            }
         }
-        self.map.set_tile(tile.x, tile.y, Tile::Empty);
-        let c = (tile.as_vec2() + vec2(0.5, 0.5)) * self.tile_size;
-        self.effects.push(Effect::new(c, EffectKind::Small, self.tank_size));
-        self.sfx.push(Sfx::HitBrick);
+        if hit {
+            let c = (block.as_vec2() + vec2(1.0, 1.0)) * self.tile_size;
+            self.effects.push(Effect::new(c, EffectKind::Big, self.tank_size));
+            self.sfx.push(Sfx::HitBrick);
+        }
     }
 
     /// Нарисовать представление (поверх всего на поле).
@@ -419,18 +450,19 @@ impl Game {
                 for j in &b.jobs {
                     let p = j.tile.as_vec2() * ts;
                     let lt = b.t - j.start;
-                    // Разметка будущего кирпича — жёлтая рамка.
+                    let bs = ts * 2.0;
+                    // Разметка будущего блока — жёлтая рамка.
                     if !j.placed && lt < WALK {
                         let a = 0.5 + 0.3 * (b.t * 8.0).sin();
-                        draw_rectangle_lines(p.x + 1.0, p.y + 1.0, ts - 2.0, ts - 2.0, 2.0, Color::new(1.0, 0.85, 0.1, a));
+                        draw_rectangle_lines(p.x + 1.0, p.y + 1.0, bs - 2.0, bs - 2.0, 2.0, Color::new(1.0, 0.85, 0.1, a));
                     }
                     if lt < 0.0 {
                         continue;
                     }
-                    let target = p + vec2(ts, ts) * 0.5;
-                    // Стоит сбоку от кирпичика, со стороны, откуда пришёл.
+                    let target = p + vec2(ts, ts);
+                    // Стоит сбоку от блока, со стороны, откуда пришёл.
                     let side = if j.from.x < target.x { -1.0 } else { 1.0 };
-                    let work = target + vec2(side * ts * 1.1, 0.0);
+                    let work = target + vec2(side * ts * 1.6, 0.0);
                     let work = vec2(work.x.clamp(ts * 0.6, field_w - ts * 0.6), work.y);
                     let (pos, pose, left) = if lt < WALK {
                         (j.from + (work - j.from) * (lt / WALK), Pose::Carry, side > 0.0)
@@ -440,15 +472,16 @@ impl Game {
                         let k = ((lt - WALK - HAMMER) / WALK).min(1.0);
                         (work + (j.from - work) * k, Pose::Walk, side < 0.0)
                     };
-                    // Пока стучит — кирпичик «растёт» снизу вверх.
+                    // Пока стучит — блок «растёт» снизу вверх, со швами кладки.
                     if (WALK..WALK + HAMMER).contains(&lt) {
                         let k = (lt - WALK) / HAMMER;
-                        let top = p.y + ts * (1.0 - k);
-                        draw_rectangle(p.x, top, ts, ts * k, Color::new(0.8, 0.38, 0.12, 0.85));
+                        let top = p.y + bs * (1.0 - k);
+                        draw_rectangle(p.x, top, bs, bs * k, Color::new(0.8, 0.38, 0.12, 0.85));
                         let mortar = Color::new(0.95, 0.8, 0.6, 0.85);
-                        let y = p.y + ts * 0.5;
-                        if y > top {
-                            draw_line(p.x, y, p.x + ts, y, 1.5, mortar);
+                        let mut y = p.y + bs - ts * 0.5;
+                        while y > top {
+                            draw_line(p.x, y, p.x + bs, y, 1.5, mortar);
+                            y -= ts * 0.5;
                         }
                     }
                     draw_builder(b.kind, pos, s, b.t + j.start * 3.0, pose, left);
@@ -466,4 +499,9 @@ fn run_time(show_time: f32) -> f32 {
 /// Где можно строить: пусто, песок или лёд (лес — нет, в нём прячутся).
 fn open_ground(t: Tile) -> bool {
     matches!(t, Tile::Empty | Tile::Sand | Tile::Ice)
+}
+
+/// Тайлы блока 2x2 с левым верхним `t`.
+fn block_tiles(t: IVec2) -> [IVec2; 4] {
+    [t, t + ivec2(1, 0), t + ivec2(0, 1), t + ivec2(1, 1)]
 }

@@ -196,7 +196,7 @@ impl Default for Gameplay {
             rush_min_stars: 5,
             rush_spawn_speed: 1.6,
             rush_extra_on_field: 1,
-            show_time: 5.0,
+            show_time: 7.0,
             show_time_scale: 0.3,
             show_min_stars: 5,
             run_head_hits_min: 3,
