@@ -1,21 +1,18 @@
 //! «Представления» — бонусы, во время которых остальная игра затихает:
 //! всё замедляется (кроме самого представления), враги не стреляют, а уже
 //! летящие вражеские пули гаснут и никому не вредят. Игрок стрелять может.
-//! Стройка длится `build_time` секунд (по умолчанию 5), бегун —
-//! `show_time` (7).
+//! Стройка длится `build_time` секунд (по умолчанию 5).
 //!
 //! Представления:
 //! 1. «Стройка»: строители перестраивают карту — ставят фигуры из кирпича
 //!    и бетона (от половинки тайла до фигур на несколько тайлов) и ломают
 //!    куски кирпичных стен. Пока идёт стройка, места будущих фигур заняты
 //!    (`GameMap::reserved`): танки туда не заезжают.
-//! 2. «Бегун» (старый, по ступенькам из `run_plan`): сейчас не выпадает —
-//!    будет переделан в мишень для ребёнка.
+//! 2. «Бегун» — мишень для ребёнка, см. runner_show.rs.
 
 use macroquad::prelude::*;
 use crate::entities::builders::{draw_builder, BuilderKind, Pose};
 use crate::entities::effects::{Effect, EffectKind};
-use crate::entities::runners::{draw_runner, RunPose, RunnerKind};
 use crate::entities::tank::Team;
 use crate::map::Tile;
 use crate::sound::Sfx;
@@ -24,22 +21,7 @@ use super::state::Game;
 /// Идущее представление.
 pub enum Show {
     Build(BuildShow),
-    Run(RunShow),
-}
-
-/// План стройки для бегуна. Каждый кирпичный блок — 2x2 тайла (как
-/// танк); в плане — левый верхний тайл блока.
-#[derive(Clone, Debug, Default)]
-pub struct RunPlan {
-    /// Кирпичики-ступеньки слева направо: бегун приземляется на их верх.
-    pub stones: Vec<IVec2>,
-    /// Блоки «для головы»: (номер прыжка, тайл) — висит над серединой
-    /// прыжка. Прыжок k — тот, что заканчивается на ступеньке k; последний
-    /// (k = число ступенек) — со ступеньки к правому краю. Прыжок 0 — с
-    /// левого края на первую ступеньку.
-    pub heads: Vec<(usize, IVec2)>,
-    /// Базовый ряд дорожки (если ступенек не осталось — бежит по нему).
-    pub ground: i32,
+    Run(super::runner_show::RunShow),
 }
 
 /// «Стройка»: строители перестраивают карту — ставят фигуры из кирпича
@@ -76,29 +58,6 @@ pub struct Cell {
     pub mask: u8,
 }
 
-/// Прыжок бегуна с точки на точку (ступни), высота дуги и кирпич, который
-/// он разобьёт головой в верхней точке.
-#[derive(Clone, Copy, Debug)]
-struct Leg {
-    a: Vec2,
-    b: Vec2,
-    h: f32,
-    head: Option<IVec2>,
-}
-
-/// «Бегун».
-pub struct RunShow {
-    pub kind: RunnerKind,
-    /// Прошло реальных секунд.
-    pub t: f32,
-    /// Куски пути: (кусок, начало, длительность), секунды.
-    legs: Vec<(Leg, f32, f32)>,
-    /// Какие удары головой уже были (по номеру прыжка).
-    hit: Vec<bool>,
-    /// Когда разбил последний кирпич (для позы удара).
-    last_smash: f32,
-}
-
 // Расписание одного строителя (секунды от его выхода).
 const WALK: f32 = 1.3;
 const HAMMER: f32 = 0.6;
@@ -124,10 +83,6 @@ const SHAPES: &[&[(i32, i32)]] = &[
 
 /// Половинки и три четверти кирпичного тайла (биты четвертинок).
 const PART_MASKS: [u8; 8] = [0b0011, 0b1100, 0b0101, 0b1010, 0b0111, 0b1011, 0b1101, 0b1110];
-/// Размер бегуна в тайлах (рисунок).
-const RUNNER_SIZE: f32 = 2.6;
-/// Насколько голова бегуна выше ступней, в долях размера рисунка.
-const HEAD_TOP: f32 = 0.87;
 
 impl Show {
     fn t(&self) -> f32 {
@@ -144,29 +99,6 @@ impl Job {
         let side = if self.from.x < self.center.x { -1.0 } else { 1.0 };
         let w = self.center + vec2(side * (self.half_w + ts * 1.0), 0.0);
         (vec2(w.x.clamp(ts * 0.6, field_w - ts * 0.6), w.y), side)
-    }
-}
-
-impl RunShow {
-    /// Где ступни бегуна, высота над опорой (для тени) и поза в момент `t`.
-    fn at(&self, t: f32) -> (Vec2, f32, RunPose) {
-        let Some(&(leg, start, dur)) = self.legs.iter().find(|(_, s, d)| t < s + d).or(self.legs.last()) else {
-            return (Vec2::ZERO, 0.0, RunPose::Run);
-        };
-        let u = ((t - start) / dur).clamp(0.0, 1.0);
-        let arc = 4.0 * u * (1.0 - u);
-        let smash = t - self.last_smash < 0.2;
-        let p = leg.a.lerp(leg.b, u) - vec2(0.0, leg.h * arc);
-        // Высота над опорой — для тени (опора между точками — по прямой).
-        let pose = if smash {
-            RunPose::Smash
-        } else if leg.h <= 0.0 {
-            // Стоит на ступеньке — перебирает ногами перед прыжком.
-            RunPose::Run
-        } else {
-            RunPose::Jump
-        };
-        (p, leg.h * arc, pose)
     }
 }
 
@@ -350,70 +282,6 @@ impl Game {
         self.show = Some(Show::Build(BuildShow { kind, t: 0.0, jobs }));
     }
 
-    /// Бонус «Бегун»: по готовой стройке. Ступеньки и кирпичи для головы,
-    /// которые успели разбить танки, пропускаются.
-    pub(crate) fn start_run_show(&mut self) {
-        let Some(plan) = self.run_plan.take() else { return };
-        let kind = self.runner.pick();
-        let ts = self.tile_size;
-        let field_w = self.map.width as f32 * ts;
-        let s = ts * RUNNER_SIZE;
-        // Блок жив, пока цел хоть один его верхний тайл (на них встают) /
-        // хоть один тайл (по нему бьют головой).
-        let stone_ok = |t: IVec2| (0..2).any(|dx| self.map.get_tile(t.x + dx, t.y) == Tile::Brick);
-        let brick = |t: IVec2| block_tiles(t).iter().any(|c| self.map.get_tile(c.x, c.y) == Tile::Brick);
-        // Точки, куда встают ступни: верх каждой уцелевшей ступеньки, и
-        // кирпич для головы на прыжке к следующей.
-        let mut feet: Vec<(Vec2, Option<IVec2>)> = Vec::new();
-        for (i, st) in plan.stones.iter().enumerate() {
-            if !stone_ok(*st) {
-                continue;
-            }
-            // Блок над прыжком, который заканчивается на этой ступеньке.
-            let head = plan.heads.iter().find(|(k, t)| *k == i && brick(*t)).map(|(_, t)| *t);
-            feet.push((vec2((st.x as f32 + 1.0) * ts, st.y as f32 * ts), head));
-        }
-        let edge_y = feet.first().map(|f| f.0.y).unwrap_or(plan.ground as f32 * ts);
-        let end_y = feet.last().map(|f| f.0.y).unwrap_or(edge_y);
-        let hop = |a: Vec2, b: Vec2, head: Option<IVec2>| {
-            let dx = (b.x - a.x).abs() / ts;
-            let mid = a.y.min(b.y) - (a.y + b.y) / 2.0;
-            let h = match head {
-                // Макушка в верхней точке — ровно в низ кирпича.
-                Some(t) => (a.y + b.y) / 2.0 - ((t.y as f32 + 2.0) * ts + s * HEAD_TOP),
-                // Высокие прыжки: над верхней из двух опор ещё 2–3 тайла.
-                None => ts * (2.0 + 0.25 * dx.min(4.0)) - mid,
-            };
-            (Leg { a, b, h, head }, 0.32 + 0.05 * dx)
-        };
-        let mut legs: Vec<(Leg, f32)> = Vec::new();
-        let mut prev = vec2(ts * 0.6, edge_y);
-        for f in &feet {
-            legs.push(hop(prev, f.0, f.1));
-            // Приземлился — мгновение на ступеньке, потом следующий прыжок.
-            legs.push((Leg { a: f.0, b: f.0, h: 0.0, head: None }, 0.12));
-            prev = f.0;
-        }
-        let last = plan.stones.len();
-        let last_head = plan.heads.iter().find(|(k, t)| *k == last && brick(*t)).map(|(_, t)| *t);
-        legs.push(hop(prev, vec2(field_w - ts * 0.6, end_y), last_head));
-        // Растянуть на всё представление (без последних 0.3 с).
-        let total: f32 = legs.iter().map(|(_, d)| d).sum();
-        let k = run_time(self.tuning.show_time) / total.max(0.01);
-        let mut t0 = 0.0;
-        let legs: Vec<(Leg, f32, f32)> = legs
-            .into_iter()
-            .map(|(l, d)| {
-                let r = (l, t0, d * k);
-                t0 += d * k;
-                r
-            })
-            .collect();
-        let hit = vec![false; legs.len()];
-        self.quiet_enemy_bullets();
-        self.show = Some(Show::Run(RunShow { kind, t: 0.0, legs, hit, last_smash: -1.0 }));
-    }
-
     /// Погасить летящие вражеские пули (с маленькой вспышкой).
     pub(crate) fn quiet_enemy_bullets(&mut self) {
         for b in self.bullets.iter_mut().filter(|b| b.alive && b.owner_team == Team::Enemy) {
@@ -426,28 +294,17 @@ impl Game {
     /// Продвинуть представление на `real_dt`; вернуть множитель скорости
     /// остальной игры.
     pub(crate) fn show_tick(&mut self, real_dt: f32) -> f32 {
+        // Бегун — игра идёт с обычной скоростью (враги стоят, см. run_tick).
+        if matches!(self.show, Some(Show::Run(_))) {
+            self.run_tick(real_dt);
+            return 1.0;
+        }
         let slow = self.tuning.show_time_scale.clamp(0.05, 1.0);
+        let show_time = self.tuning.build_time;
         let Some(show) = &mut self.show else { return 1.0 };
-        let show_time = match show {
-            Show::Build(_) => self.tuning.build_time,
-            Show::Run(_) => self.tuning.show_time,
-        };
         let mut place: Vec<(bool, Vec<Cell>)> = Vec::new();
-        let mut smash: Vec<IVec2> = Vec::new();
         match show {
-            Show::Run(r) => {
-                r.t += real_dt;
-                for (i, (leg, start, dur)) in r.legs.iter().enumerate() {
-                    // Удар головой — в верхней точке прыжка.
-                    if let Some(tile) = leg.head {
-                        if !r.hit[i] && r.t >= start + dur * 0.5 {
-                            r.hit[i] = true;
-                            r.last_smash = r.t;
-                            smash.push(tile);
-                        }
-                    }
-                }
-            }
+            Show::Run(_) => {}
             Show::Build(b) => {
                 b.t += real_dt;
                 for j in b.jobs.iter_mut() {
@@ -461,9 +318,6 @@ impl Game {
         let t = show.t();
         for (build, cells) in place {
             self.do_job(build, &cells);
-        }
-        for tile in smash {
-            self.smash_tile(tile);
         }
         if t >= show_time {
             // Всё, что не успели построить, — освободить.
@@ -512,34 +366,12 @@ impl Game {
         self.sfx.push(if build { Sfx::HitBrick } else { Sfx::HitSteel });
     }
 
-    /// Разбить кирпичный блок 2x2 головой.
-    fn smash_tile(&mut self, block: IVec2) {
-        let mut hit = false;
-        for c in block_tiles(block) {
-            if self.map.get_tile(c.x, c.y) == Tile::Brick {
-                self.map.set_tile(c.x, c.y, Tile::Empty);
-                hit = true;
-            }
-        }
-        if hit {
-            let c = (block.as_vec2() + vec2(1.0, 1.0)) * self.tile_size;
-            self.effects.push(Effect::new(c, EffectKind::Big, self.tank_size));
-            self.sfx.push(Sfx::HitBrick);
-        }
-    }
-
     /// Нарисовать представление (поверх всего на поле).
     pub(crate) fn draw_show(&self) {
         let Some(show) = &self.show else { return };
         let ts = self.tile_size;
         match show {
-            Show::Run(r) => {
-                let s = ts * RUNNER_SIZE;
-                let (feet, h, pose) = r.at(r.t);
-                // Тень под ногами (меньше, когда высоко).
-                draw_ellipse(feet.x, feet.y + h - 2.0, s * 0.2 / (1.0 + h / ts), s * 0.05, 0.0, Color::new(0.0, 0.0, 0.0, 0.35));
-                draw_runner(r.kind, feet - vec2(0.0, s * 0.42), s, r.t, pose);
-            }
+            Show::Run(r) => self.draw_run(r),
             Show::Build(b) => {
                 let s = ts * 1.8;
                 let field_w = self.map.width as f32 * ts;
@@ -593,17 +425,7 @@ impl Game {
     }
 }
 
-/// Бег длится чуть меньше всего представления — в конце герой уже у края.
-fn run_time(show_time: f32) -> f32 {
-    (show_time - 0.3).max(0.5)
-}
-
 /// Где можно строить: пусто, песок или лёд (лес — нет, в нём прячутся).
 fn open_ground(t: Tile) -> bool {
     matches!(t, Tile::Empty | Tile::Sand | Tile::Ice)
-}
-
-/// Тайлы блока 2x2 с левым верхним `t`.
-fn block_tiles(t: IVec2) -> [IVec2; 4] {
-    [t, t + ivec2(1, 0), t + ivec2(0, 1), t + ivec2(1, 1)]
 }

@@ -163,17 +163,15 @@ pub struct Gameplay {
     pub rush_min_stars: u8,
     pub rush_spawn_speed: f32,
     pub rush_extra_on_field: u32,
-    /// «Представления»: сколько секунд длится бегун и во сколько раз
-    /// замедляется остальная игра.
-    pub show_time: f32,
+    /// Во сколько раз замедляется игра во время стройки.
     pub show_time_scale: f32,
     /// Стройка длится столько секунд.
     pub build_time: f32,
     /// «Стройка» начинает выпадать, когда хоть у одного игрока столько звёзд.
     pub show_min_stars: u8,
-    /// Сколько раз за забег бегун разбивает головой кирпич (случайно от и до).
-    pub run_head_hits_min: u32,
-    pub run_head_hits_max: u32,
+    /// «Бегун»: скорость (тайлов в секунду) и сколько раз пробегает поле.
+    pub run_speed: f32,
+    pub run_laps: u32,
     /// Бонус «Ракета» (только для ребёнка): выпадает первым после гибели
     /// ребёнка, если у него было больше `rocket_rank` звёзд (и случайно,
     /// как другие бонусы).
@@ -210,12 +208,11 @@ impl Default for Gameplay {
             rush_min_stars: 5,
             rush_spawn_speed: 1.6,
             rush_extra_on_field: 1,
-            show_time: 7.0,
             show_time_scale: 0.3,
             build_time: 5.0,
             show_min_stars: 5,
-            run_head_hits_min: 3,
-            run_head_hits_max: 5,
+            run_speed: 3.5,
+            run_laps: 2,
             rocket_rank: 8,
             math_max: 5,
             planet_time: 10.0,

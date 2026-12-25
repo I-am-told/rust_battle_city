@@ -119,8 +119,6 @@ pub struct Game {
     pub runner: RunnerChoice,
     /// Идущее «представление» (Стройка): игра затихает (см. show.rs).
     pub show: Option<super::show::Show>,
-    /// Поле подготовлено «Стройкой» для бегуна: следующий бонус — «Бегун».
-    pub run_plan: Option<super::show::RunPlan>,
     /// Ребёнок в ракете / на планете (основная игра стоит).
     pub trip: Option<super::rocket::Trip>,
     /// Осталось секунд разморозки после возвращения с планеты.
@@ -286,7 +284,6 @@ impl Game {
             builders,
             runner,
             show: None,
-            run_plan: None,
             trip: None,
             thaw: 0.0,
             rocket_owed: false,
@@ -471,6 +468,9 @@ impl Game {
                     self.bullet_speed,
                     self.bullet_size,
                 ) {
+                    // Во время бегуна — волшебные пули (только в бегуна).
+                    let mut bullet = bullet;
+                    bullet.ghost = self.run_active();
                     self.bullets.push(bullet);
                     self.sfx.push(Sfx::Shot);
                 }
@@ -489,6 +489,7 @@ impl Game {
         let bias = self.tuning.smart_ai_bias;
         let tile_size = self.tile_size;
 
+        let running = self.run_active();
         let quiet = self.show.is_some();
         for (i, enemy) in self.enemies.iter_mut().enumerate() {
             // Цель умного врага: «охотники» (нечётный id) — за ближайшим игроком,
@@ -508,7 +509,8 @@ impl Game {
             };
             enemy.ai_goal = goal;
             // Замороженные часами и одурманенные облачком — стоят.
-            if !enemy.alive || enemy.frozen || enemy.gassed { continue; }
+            // Во время бегуна враги стоят.
+            if !enemy.alive || enemy.frozen || enemy.gassed || running { continue; }
 
             let active = self.bullets
                 .iter()
@@ -820,10 +822,6 @@ impl Game {
         if wall < 0.3 {
             return BonusKind::Shovel;
         }
-        // После «Стройки» следующий бонус — всегда «Бегун».
-        if self.run_plan.is_some() && self.show.is_none() {
-            return BonusKind::Run;
-        }
         // «Стройка» — когда хоть у кого-то есть нужные звёзды и не идёт
         // другое представление.
         let build_ok = self.show.is_none() && self.players.iter().any(|p| p.tank.rank >= self.tuning.show_min_stars);
@@ -837,8 +835,9 @@ impl Game {
             (BonusKind::Helmet, 1),
             // «Ракета» — как обычный бонус.
             (BonusKind::Rocket, if self.trip.is_none() { 1 } else { 0 }),
-            // «Стройка» (за ней — «Бегун», см. выше).
+            // «Стройка» и «Бегун» — с нужного числа звёзд, по одному за раз.
             (BonusKind::Build, if build_ok { 2 } else { 0 }),
+            (BonusKind::Run, if build_ok { 2 } else { 0 }),
             // «Мама»: вместо звезды на максимальном ранге; чаще, когда
             // врагов на поле много или жизней мало.
             (BonusKind::Mama, {
@@ -1206,7 +1205,7 @@ impl Game {
 
     /// Начислить очки игроку `pi`, показать их в точке `at`,
     /// выдать жизни за каждые 20 000 и обновить рекорд.
-    fn award(&mut self, pi: usize, points: u32, at: Vec2) {
+    pub(crate) fn award(&mut self, pi: usize, points: u32, at: Vec2) {
         let lives = self.players[pi].add_score(points);
         if lives > 0 {
             self.lives += lives;

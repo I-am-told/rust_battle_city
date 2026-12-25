@@ -33,6 +33,9 @@ pub struct Bullet {
     pub heavy: bool,
     /// Во что попала (когда alive стал false).
     pub hit: Option<BulletHit>,
+    /// «Волшебная» (бонус «Бегун»): летит сквозь стены и танки, ничего не
+    /// ломает; попасть ею можно только в бегуна.
+    pub ghost: bool,
 }
 
 impl Bullet {
@@ -55,6 +58,7 @@ impl Bullet {
             pierces_steel: false,
             heavy: false,
             hit: None,
+            ghost: false,
         }
     }
 
@@ -82,6 +86,12 @@ impl Bullet {
                 self.alive = false;
                 self.hit = Some(BulletHit::Edge);
                 return None;
+            }
+
+            // Волшебная — только до края поля.
+            if self.ghost {
+                self.pos = next;
+                continue;
             }
 
             if let Some(hit_id) = self.hits_tank(next, tanks) {
@@ -145,6 +155,7 @@ impl Bullet {
             for j in (i + 1)..n {
                 if !bullets[j].alive { continue; }
                 if bullets[i].owner_team == bullets[j].owner_team { continue; }
+                if bullets[i].ghost || bullets[j].ghost { continue; }
 
                 if Self::aabb_overlap(&bullets[i], &bullets[j]) {
                     bullets[i].alive = false;
@@ -171,6 +182,8 @@ impl Bullet {
         if !self.alive { return; }
         let (body, tip) = match self.owner_team {
             // Бронебойная — красная с серебряным наконечником.
+            // Волшебная — голубая с белым наконечником.
+            Team::Player if self.ghost => (Color::new(0.3, 0.9, 1.0, 1.0), Color::new(1.0, 1.0, 1.0, 1.0)),
             Team::Player if self.heavy => (Color::new(0.95, 0.2, 0.15, 1.0), Color::new(0.85, 0.9, 1.0, 1.0)),
             Team::Player => (Color::new(1.0, 0.85, 0.2, 1.0), Color::new(1.0, 1.0, 0.85, 1.0)),
             Team::Enemy  => (Color::new(0.75, 0.75, 0.8, 1.0), Color::new(1.0, 1.0, 1.0, 1.0)),
