@@ -480,7 +480,7 @@ pub fn save_hiscore(path: &Path, value: u32) {
 /// Сложность. Выбирается в меню и запоминается в difficulty.txt.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Difficulty {
-    /// Лёгкая: помощь второму игроку (сыну) — бонусы рядом с ним и
+    /// Лёгкая: помощь ребёнку (кто он — пункт CHILD в меню) — бонусы рядом с ним и
     /// «умные», граната не трогает бонусного врага, в спину не убить,
     /// звезда P1 — и ему тоже, его танк виден в лесу.
     Easy,
@@ -599,5 +599,35 @@ pub fn load_helper(path: &Path) -> HelperChoice {
 pub fn save_helper(path: &Path, h: HelperChoice) {
     if let Err(e) = fs::write(path, format!("{}\n", h.label().to_lowercase())) {
         eprintln!("Не удалось сохранить помощника в {}: {e}", path.display());
+    }
+}
+
+/// Настройки партии из меню: сложность, помощник «мамы» и кто ребёнок.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct PlaySettings {
+    pub difficulty: Difficulty,
+    pub helper: HelperChoice,
+    /// Каким игроком играет ребёнок (индекс: 0 — P1, 1 — P2). В лёгком
+    /// режиме на двоих помогаем ему: бонусы рядом, помощник вокруг него,
+    /// в спину не убить.
+    pub child: usize,
+}
+
+pub fn child_path(dir: &Path) -> PathBuf {
+    let p = dir.join("child.txt");
+    p.strip_prefix(".").map(|x| x.to_path_buf()).unwrap_or(p)
+}
+
+/// Кто ребёнок, из child.txt («1» или «2»); нет файла — второй игрок.
+pub fn load_child(path: &Path) -> usize {
+    match fs::read_to_string(path).map(|t| t.trim().to_string()).as_deref() {
+        Ok("1") => 0,
+        _ => 1,
+    }
+}
+
+pub fn save_child(path: &Path, child: usize) {
+    if let Err(e) = fs::write(path, format!("{}\n", child + 1)) {
+        eprintln!("Не удалось сохранить, кто ребёнок, в {}: {e}", path.display());
     }
 }

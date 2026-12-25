@@ -8,7 +8,7 @@ use crate::entities::bullet::{Bullet, BulletHit, BulletSpec};
 use crate::map::WallHit;
 use crate::sound::Sfx;
 use crate::entities::spawner::EnemySpawner;
-use crate::config::{Difficulty, Gameplay, HelperChoice};
+use crate::config::{Difficulty, Gameplay, HelperChoice, PlaySettings};
 use crate::entities::bonus::{Bonus, BonusKind};
 use crate::entities::effects::{draw_spawn_star, Effect, EffectKind};
 use crate::entities::monkey::{Cloud, Monkey};
@@ -38,6 +38,8 @@ pub struct Progress {
     pub difficulty: Difficulty,
     /// Помощник из бонуса «мама» (выбран в меню).
     pub helper: HelperChoice,
+    /// Каким игроком играет ребёнок (0 — P1, 1 — P2).
+    pub child: usize,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -101,6 +103,8 @@ pub struct Game {
     pub difficulty: Difficulty,
     /// Кто прилетает по бонусу «мама» (выбор в меню; Random — каждый раз случайно).
     pub helper: HelperChoice,
+    /// Каким игроком играет ребёнок (0 — P1, 1 — P2): ему помогает лёгкий режим.
+    pub child: usize,
     /// «Чёрный ящик»: последние кадры для дампа по Ctrl+I (см. debug.rs).
     pub blackbox: super::debug::BlackBox,
     /// Идущий телепорт с порталами (игра в это время замедлена; см. portal.rs).
@@ -119,10 +123,10 @@ impl Game {
         keys: Vec<KeyBindings>,
         levels: Rc<LevelSet>,
         hiscore: u32,
-        difficulty: Difficulty,
-        helper: HelperChoice,
+        settings: PlaySettings,
         level: u32,
     ) -> Self {
+        let PlaySettings { difficulty, helper, child } = settings;
         let n = keys.len();
         let progress = Progress {
             level: level.max(1),
@@ -133,6 +137,7 @@ impl Game {
             hiscore,
             difficulty,
             helper,
+            child,
         };
         Self::new_with_progress(cfg, keys, levels, progress)
     }
@@ -145,7 +150,7 @@ impl Game {
         levels: Rc<LevelSet>,
         progress: Progress,
     ) -> Self {
-        let Progress { level, lives, ranks, scores, hiscore, difficulty, helper } = progress;
+        let Progress { level, lives, ranks, scores, hiscore, difficulty, helper, child } = progress;
         let layout = levels.layout_for(level);
         let from_file = layout.is_some();
         let mut map = GameMap::with_layout(cfg.grid_width, cfg.grid_height, layout);
@@ -251,6 +256,7 @@ impl Game {
             tuning: cfg.gameplay,
             difficulty,
             helper,
+            child,
             blackbox: Default::default(),
             portal: Vec::new(),
             armor_star_timer: 0.0,
@@ -556,11 +562,12 @@ impl Game {
 
         let mut pending_bonuses: u32 = 0;
         let son_rules = self.son_rules();
+        let child = self.child;
         for (id, owner, bullet_dir, heavy) in hit_ids {
             if let Some(p) = self.players.iter_mut().find(|p| p.tank.id == id) {
-                // Лёгкий режим: сына (P2) не убить в спину — пуля летит
+                // Лёгкий режим: ребёнка не убить в спину — пуля летит
                 // туда же, куда смотрит танк, значит попала сзади.
-                if son_rules && p.tank.player_slot == 1 && bullet_dir == p.tank.direction {
+                if son_rules && p.tank.player_slot as usize == child && bullet_dir == p.tank.direction {
                     continue;
                 }
                 // Player::hit сам проверяет alive/invulnerable: вторая пуля
@@ -622,8 +629,8 @@ impl Game {
             }
 
             for _ in 0..pending_bonuses {
-                // Лёгкий режим: бонус появляется рядом с сыном (P2).
-                let spot = match self.son_tile() {
+                // Лёгкий режим: бонус появляется рядом с ребёнком.
+                let spot = match self.child_tile() {
                     Some(near) if son_rules => self
                         .map
                         .bonus_spawn_near(near, &forbidden)
@@ -701,15 +708,16 @@ impl Game {
     }
 
     /// Правила лёгкого режима — только когда играют вдвоём: всё помогает
-    /// второму игроку (сыну). В игре на одного лёгкий режим = обычный.
+    /// ребёнку (каким игроком он играет — пункт CHILD в меню).
+    /// В игре на одного лёгкий режим = обычный.
     pub fn son_rules(&self) -> bool {
         self.difficulty == Difficulty::Easy && self.players.len() >= 2
     }
 
-    /// Центр того, кого оберегает обезьянка: сын (P2), в игре на одного — P1.
+    /// Центр того, кого оберегает обезьянка: ребёнок, в игре на одного — P1.
     /// Пока игрок ждёт возрождения — его точка появления.
     pub(crate) fn guarded_center(&self) -> Option<Vec2> {
-        let p = self.players.get(1).or(self.players.first())?;
+        let p = self.players.get(self.child).or(self.players.first())?;
         let half = vec2(self.tank_size, self.tank_size) / 2.0;
         Some(if p.tank.alive { p.tank.pos } else { p.spawn } + half)
     }
@@ -721,9 +729,9 @@ impl Game {
         self.current_level as usize > maps
     }
 
-    /// Тайл, где сейчас сын (P2), или его точка появления.
-    fn son_tile(&self) -> Option<IVec2> {
-        let p = self.players.get(1)?;
+    /// Тайл, где сейчас ребёнок, или его точка появления.
+    fn child_tile(&self) -> Option<IVec2> {
+        let p = self.players.get(self.child)?;
         let pos = if p.tank.alive { p.tank.pos } else { p.spawn };
         Some(ivec2(
             (pos.x / self.tile_size).round() as i32,
@@ -735,7 +743,7 @@ impl Game {
     /// - стена штаба < 30% — только лопата;
     /// - жизней ≤ 1 — только жизнь;
     /// - иначе случайно, но с перевесом: стена ≤ 50% — сильно больше
-    ///   лопат, ≤ 70% — больше; жизней < 3 — больше жизней; ранг P1 не
+    ///   лопат, ≤ 70% — больше; жизней < 3 — больше жизней; ранг ребёнка не
     ///   максимальный — больше звёзд, максимальный — звёзд нет совсем.
     ///   Порядок важности при всём сразу: штаб, потом жизни, потом звёзды.
     fn easy_bonus_kind(&self) -> BonusKind {
@@ -746,7 +754,7 @@ impl Game {
         if self.lives <= 1 {
             return BonusKind::Life;
         }
-        let p1_max = self.players.first().is_some_and(|p| p.tank.rank >= MAX_RANK);
+        let p1_max = self.players.get(self.child).is_some_and(|p| p.tank.rank >= MAX_RANK);
         let mut w: Vec<(BonusKind, u32)> = vec![
             (BonusKind::Star, if p1_max { 0 } else { 1 + 3 }),
             (BonusKind::Life, if self.lives < 3 { 1 + 4 } else { 1 }),
@@ -754,7 +762,7 @@ impl Game {
             (BonusKind::Timer, 1),
             (BonusKind::Shovel, if wall <= 0.5 { 1 + 8 } else if wall <= 0.7 { 1 + 2 } else { 1 }),
             (BonusKind::Helmet, 1),
-            // «Мама»: вместо звезды на максимальном ранге P1; чаще, когда
+            // «Мама»: вместо звезды на максимальном ранге; чаще, когда
             // врагов на поле много или жизней мало.
             (BonusKind::Mama, {
                 let many = self.enemies.iter().filter(|e| e.alive).count() >= 3;
@@ -1143,6 +1151,7 @@ impl Game {
             hiscore: self.hiscore,
             difficulty: self.difficulty,
             helper: self.helper,
+            child: self.child,
         };
         let keys: Vec<KeyBindings> = self.players.iter().map(|p| p.keys.clone()).collect();
         let levels = self.levels.clone();
@@ -1216,10 +1225,10 @@ impl Game {
         }
         // Лес поверх танков и пуль (как в оригинале), бонусы — поверх леса.
         self.map.draw_forest(self.tile_size);
-        // Лёгкий режим: танк сына (P2) виден и в лесу.
+        // Лёгкий режим: танк ребёнка виден и в лесу.
         if self.son_rules() {
             for (i, p) in self.players.iter().enumerate() {
-                if p.tank.player_slot == 1 && !self.in_portal(i) {
+                if i == self.child && !self.in_portal(i) {
                     p.tank.draw();
                 }
             }
