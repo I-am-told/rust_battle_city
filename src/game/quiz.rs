@@ -11,13 +11,16 @@
 //! - сверху английское слово — в пузырях 4 картинки, найти, что оно значит.
 //!
 //! Неверные варианты — из той же темы (цвет к цвету, животное к животному).
-//! Озвучки нет, все картинки нарисованы примитивами.
+//! Озвучки нет, все картинки нарисованы примитивами. Надписи — шрифтом с
+//! русскими буквами: сверху подсказка для взрослого («Как это
+//! по-английски?»), после ответа — перевод («YELLOW — жёлтый»).
 //!
 //! Новую тему добавлять так: вариант в `Topic`, список слов в `words` и
 //! рисунок в `draw_item`.
 
 use macroquad::prelude::*;
-use crate::ui_text::{draw_text, measure_text};
+// Все надписи заданий — шрифтом с русскими буквами (Nunito).
+use crate::ui_text::{draw_text_nice as draw_text, measure_text_nice as measure_text};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Topic {
@@ -36,6 +39,15 @@ impl Topic {
             Topic::Verbs => &["RUN", "JUMP", "SWIM", "SLEEP", "EAT", "DRINK", "SIT", "READ", "DANCE"],
         }
     }
+
+    /// Перевод — в том же порядке, что `words`.
+    fn russian(self) -> &'static [&'static str] {
+        match self {
+            Topic::Colors => &["красный", "жёлтый", "зелёный", "синий", "оранжевый", "розовый", "фиолетовый", "коричневый", "белый", "чёрный"],
+            Topic::Animals => &["кошка", "собака", "рыба", "птица", "лягушка", "свинья", "корова", "утка", "лев", "медведь"],
+            Topic::Verbs => &["бежать", "прыгать", "плавать", "спать", "есть", "пить", "сидеть", "читать", "танцевать"],
+        }
+    }
 }
 
 /// Слово из темы.
@@ -48,6 +60,10 @@ pub struct Item {
 impl Item {
     pub fn word(self) -> &'static str {
         self.topic.words()[self.i]
+    }
+
+    pub fn russian(self) -> &'static str {
+        self.topic.russian()[self.i]
     }
 }
 
@@ -319,7 +335,8 @@ pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f3
             }
         }
         Question::Picture(it) => {
-            // Картинка, справа «?» (после ответа — слово).
+            // Картинка, справа «?» (после ответа — слово и перевод).
+            caption(if solved { None } else { Some("Как это по-английски?") }, it, solved, field, ts);
             let c = vec2(field.x / 2.0 - ts * 3.0, ts * 4.0);
             draw_item(it, c, ts * 5.0, t);
             let right = vec2(field.x / 2.0 + ts * 4.5, ts * 4.0);
@@ -330,7 +347,8 @@ pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f3
             }
         }
         Question::Word(it) => {
-            // Слово, справа «?» (после ответа — картинка).
+            // Слово, справа «?» (после ответа — картинка и перевод).
+            caption(if solved { None } else { Some("Что значит это слово?") }, it, solved, field, ts);
             let left = vec2(field.x / 2.0 - ts * 3.5, ts * 4.0);
             text_fit(it.word(), left, ts * 11.0, 110.0, WHITE);
             let right = vec2(field.x / 2.0 + ts * 6.5, ts * 4.0);
@@ -340,6 +358,18 @@ pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f3
                 text_fit("?", right, ts * 4.0, 120.0, WHITE);
             }
         }
+    }
+}
+
+/// Подсказка для взрослого сверху (пока не ответили) и перевод снизу
+/// (после ответа): «YELLOW — жёлтый».
+fn caption(top: Option<&str>, it: Item, solved: bool, field: Vec2, ts: f32) {
+    if let Some(q) = top {
+        text_fit(q, vec2(field.x / 2.0, ts * 1.0), field.x * 0.9, 40.0, Color::new(0.75, 0.8, 1.0, 1.0));
+    }
+    if solved {
+        let line = format!("{} — {}", it.word(), it.russian());
+        text_fit(&line, vec2(field.x / 2.0, ts * 7.4), field.x * 0.9, 52.0, GREEN);
     }
 }
 
