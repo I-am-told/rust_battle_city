@@ -1225,12 +1225,10 @@ impl Game {
         }
         // Лес поверх танков и пуль (как в оригинале), бонусы — поверх леса.
         self.map.draw_forest(self.tile_size);
-        // Лёгкий режим: танк ребёнка виден и в лесу.
-        if self.son_rules() {
-            for (i, p) in self.players.iter().enumerate() {
-                if i == self.child && !self.in_portal(i) {
-                    p.tank.draw();
-                }
+        // Танки игроков видны и в лесу (враги — прячутся, как в оригинале).
+        for (i, p) in self.players.iter().enumerate() {
+            if !self.in_portal(i) {
+                p.tank.draw();
             }
         }
         for b in self.bonuses.iter() { b.draw(); }
@@ -1316,7 +1314,7 @@ impl Game {
         let colors: Vec<Color> = self
             .players
             .iter()
-            .map(|p| if p.tank.player_slot == 0 { YELLOW } else { GREEN })
+            .map(|p| player_color(p.tank.player_slot as usize))
             .collect();
         hud::draw_panel(
             self.tile_size,
@@ -1337,7 +1335,7 @@ impl Game {
     }
 }
 
-/// Цвет игрока: P1 — жёлтый, P2 — зелёный.
-fn player_color(i: usize) -> Color {
-    if i == 0 { YELLOW } else { GREEN }
+/// Цвет игрока: P1 — зелёный, P2 — жёлтый.
+pub fn player_color(i: usize) -> Color {
+    if i == 0 { GREEN } else { YELLOW }
 }

@@ -186,7 +186,7 @@ impl ControlsScreen {
         let top = h * 0.26;
         let col_label = w * 0.18;
         let col_x = [w * 0.42, w * 0.70];
-        let player_color = [YELLOW, GREEN];
+        let player_color = [crate::game::state::player_color(0), crate::game::state::player_color(1)];
 
         for (i, x) in col_x.iter().enumerate().take(keys.len()) {
             draw_text(format!("P{}", i + 1), *x, top, fs, player_color[i]);

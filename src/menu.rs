@@ -179,8 +179,8 @@ impl Menu {
                 let icon = 44.0;
                 Monkey::new(kind, vec2(w / 2.0 + dims.width / 2.0 + icon * 0.9, y - icon * 0.35), icon, 1.0).draw();
             } else if i == ITEM_CHILD {
-                // Цветом игрока: P1 жёлтый, P2 зелёный.
-                let color = if self.child == 0 { YELLOW } else { GREEN };
+                // Цветом игрока: P1 зелёный, P2 жёлтый.
+                let color = crate::game::state::player_color(self.child);
                 center_text(&format!("CHILD: P{}", self.child + 1), y, item_size, color);
             } else {
                 center_text(item, y, item_size, WHITE);
