@@ -21,6 +21,9 @@ pub enum BonusKind {
     /// «Стройка» (только лёгкий режим): строители достраивают кирпичные
     /// блоки; 5 секунд игра затихает (замедлена, враги не стреляют).
     Build,
+    /// «Бегун» (только лёгкий режим): герой пробегает поле и разбивает
+    /// часть кирпичей; 5 секунд игра затихает, как при «Стройке».
+    Run,
 }
 
 impl BonusKind {
@@ -46,6 +49,7 @@ impl BonusKind {
             BonusKind::Helmet  => WHITE,
             BonusKind::Mama    => PINK,
             BonusKind::Build   => ORANGE,
+            BonusKind::Run     => SKYBLUE,
         }
     }
 }
@@ -183,6 +187,24 @@ pub fn draw_bonus_icon(kind: BonusKind, x: f32, y: f32, s: f32) {
         BonusKind::Mama => {
             draw_rectangle(x, y, s, s, PINK);
             draw_mama_word(x + s * 0.05, y + s * 0.3, s * 0.9, s * 0.4, WHITE);
+        }
+        BonusKind::Run => {
+            // Бегун: кед с крылышком и полоски скорости.
+            let speed = Color::new(0.55, 0.85, 1.0, 1.0);
+            for (k, v) in [0.38f32, 0.55, 0.72].iter().enumerate() {
+                let len = 0.3 - k as f32 * 0.05;
+                draw_rectangle(x + 0.06 * s, y + v * s, len * s, 0.06 * s, speed);
+            }
+            let shoe = Color::new(0.95, 0.25, 0.25, 1.0);
+            draw_rectangle(x + 0.4 * s, y + 0.42 * s, 0.3 * s, 0.28 * s, shoe);
+            draw_ellipse(x + 0.62 * s, y + 0.64 * s, 0.28 * s, 0.11 * s, 0.0, shoe);
+            draw_rectangle(x + 0.34 * s, y + 0.72 * s, 0.56 * s, 0.07 * s, WHITE);
+            draw_line(x + 0.45 * s, y + 0.5 * s, x + 0.62 * s, y + 0.5 * s, 0.03 * s, WHITE);
+            draw_line(x + 0.45 * s, y + 0.58 * s, x + 0.62 * s, y + 0.58 * s, 0.03 * s, WHITE);
+            // Крылышко.
+            let wing = Color::new(1.0, 1.0, 0.85, 1.0);
+            draw_triangle(vec2(x + 0.42 * s, y + 0.45 * s), vec2(x + 0.2 * s, y + 0.15 * s), vec2(x + 0.36 * s, y + 0.2 * s), wing);
+            draw_triangle(vec2(x + 0.42 * s, y + 0.45 * s), vec2(x + 0.3 * s, y + 0.1 * s), vec2(x + 0.46 * s, y + 0.18 * s), wing);
         }
         BonusKind::Build => {
             // Стройка: кирпичная стенка и жёлтая строительная каска над ней.

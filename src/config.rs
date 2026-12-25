@@ -1,6 +1,7 @@
 use macroquad::prelude::KeyCode;
 use crate::entities::monkey::HelperKind;
 use crate::entities::builders::BuilderKind;
+use crate::entities::runners::RunnerKind;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -168,6 +169,9 @@ pub struct Gameplay {
     pub show_time: f32,
     pub show_time_scale: f32,
     pub build_blocks: u32,
+    /// Бонус «Бегун»: доля кирпичных столбцов на дорожке, которые герой
+    /// разбивает (0.6 — примерно шесть из десяти).
+    pub run_break_chance: f32,
 }
 
 impl Default for Gameplay {
@@ -195,6 +199,7 @@ impl Default for Gameplay {
             show_time: 5.0,
             show_time_scale: 0.3,
             build_blocks: 10,
+            run_break_chance: 0.6,
             mama_time: 10.0,
             monkey_fire_interval: 0.6,
             cloud_speed: 7.0,
@@ -619,6 +624,8 @@ pub struct PlaySettings {
     pub helper: HelperChoice,
     /// Кто строит в бонусе «Стройка».
     pub builders: BuilderChoice,
+    /// Кто бежит в бонусе «Бегун».
+    pub runner: RunnerChoice,
     /// Каким игроком играет ребёнок (индекс: 0 — P1, 1 — P2). В лёгком
     /// режиме на двоих помогаем ему: бонусы рядом, помощник вокруг него,
     /// в спину не убить.
@@ -695,5 +702,59 @@ pub fn load_builders(path: &Path) -> BuilderChoice {
 pub fn save_builders(path: &Path, b: BuilderChoice) {
     if let Err(e) = fs::write(path, format!("{}\n", b.label().to_lowercase())) {
         eprintln!("Не удалось сохранить строителей в {}: {e}", path.display());
+    }
+}
+
+/// Бегущий герой бонуса «Бегун» — выбор в меню (RUNNER), запоминается в
+/// runner.txt. RANDOM или кто-то один.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RunnerChoice {
+    Random,
+    Fixed(RunnerKind),
+}
+
+impl RunnerChoice {
+    fn order() -> Vec<RunnerChoice> {
+        let mut v = vec![RunnerChoice::Random];
+        v.extend(RunnerKind::ALL.iter().map(|k| RunnerChoice::Fixed(*k)));
+        v
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RunnerChoice::Random => "RANDOM",
+            RunnerChoice::Fixed(k) => k.label(),
+        }
+    }
+
+    pub fn step(self, delta: i32) -> Self {
+        let o = Self::order();
+        let n = o.len() as i32;
+        let i = o.iter().position(|c| *c == self).unwrap_or(0) as i32;
+        o[(i + delta).rem_euclid(n) as usize]
+    }
+
+    pub fn pick(self) -> RunnerKind {
+        match self {
+            RunnerChoice::Random => RunnerKind::ALL[macroquad::rand::gen_range(0, RunnerKind::ALL.len())],
+            RunnerChoice::Fixed(k) => k,
+        }
+    }
+}
+
+pub fn runner_path(dir: &Path) -> PathBuf {
+    let p = dir.join("runner.txt");
+    p.strip_prefix(".").map(|x| x.to_path_buf()).unwrap_or(p)
+}
+
+/// Бегун из файла; нет файла или непонятное значение — случайный.
+pub fn load_runner(path: &Path) -> RunnerChoice {
+    let t = fs::read_to_string(path).map(|t| t.trim().to_uppercase()).unwrap_or_default();
+    RunnerChoice::order().into_iter().find(|c| c.label() == t).unwrap_or(RunnerChoice::Random)
+}
+
+pub fn save_runner(path: &Path, r: RunnerChoice) {
+    if let Err(e) = fs::write(path, format!("{}\n", r.label().to_lowercase())) {
+        eprintln!("Не удалось сохранить бегуна в {}: {e}", path.display());
     }
 }

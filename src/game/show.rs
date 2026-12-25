@@ -3,13 +3,17 @@
 //! летящие вражеские пули гаснут и никому не вредят. Игрок стрелять может.
 //! Длится `show_time` секунд реального времени (по умолчанию 5).
 //!
-//! Сейчас одно представление — «Стройка»: строители приходят с краёв поля
-//! и достраивают кирпичные блоки. Следующее (бегущий герой) добавляется
-//! вариантом в `Show`.
+//! Представления:
+//! - «Стройка»: строители приходят с краёв поля и достраивают кирпичные блоки;
+//! - «Бегун»: герой пробегает по полю слева направо, прыгает через
+//!   препятствия и разбивает часть кирпичей на своей дорожке.
+//!
+//! Новое представление добавляется вариантом в `Show`.
 
 use macroquad::prelude::*;
 use crate::entities::builders::{draw_builder, BuilderKind, Pose};
 use crate::entities::effects::{Effect, EffectKind};
+use crate::entities::runners::{draw_runner, RunPose, RunnerKind};
 use crate::entities::tank::Team;
 use crate::map::Tile;
 use crate::sound::Sfx;
@@ -18,6 +22,22 @@ use super::state::Game;
 /// Идущее представление.
 pub enum Show {
     Build(BuildShow),
+    Run(RunShow),
+}
+
+/// «Бегун».
+pub struct RunShow {
+    pub kind: RunnerKind,
+    /// Прошло реальных секунд.
+    pub t: f32,
+    /// Верхний ряд дорожки (дорожка — два ряда тайлов, как танк).
+    pub lane: i32,
+    /// Прыжки: (откуда x, докуда x, высота), в пикселях.
+    pub jumps: Vec<(f32, f32, f32)>,
+    /// Какие столбцы дорожки разбить: (столбец, уже разбит).
+    pub smash: Vec<(i32, bool)>,
+    /// Когда разбил последний кирпич (для позы удара).
+    pub last_smash: f32,
 }
 
 /// «Стройка».
@@ -47,8 +67,34 @@ impl Show {
     fn t(&self) -> f32 {
         match self {
             Show::Build(b) => b.t,
+            Show::Run(r) => r.t,
         }
     }
+}
+
+impl RunShow {
+    /// Где герой по горизонтали (центр) в момент `t`.
+    fn x_at(t: f32, run_time: f32, field_w: f32, ts: f32) -> f32 {
+        let (a, b) = (ts * 0.6, field_w - ts * 0.6);
+        a + (b - a) * (t / run_time).clamp(0.0, 1.0)
+    }
+
+    /// Высота прыжка над дорожкой в точке `x`.
+    fn height_at(&self, x: f32) -> f32 {
+        self.jumps
+            .iter()
+            .filter(|(a, b, _)| x > *a && x < *b)
+            .map(|(a, b, h)| {
+                let u = (x - a) / (b - a);
+                h * 4.0 * u * (1.0 - u)
+            })
+            .fold(0.0, f32::max)
+    }
+}
+
+/// Бег длится чуть меньше всего представления — в конце герой уже у края.
+fn run_time(show_time: f32) -> f32 {
+    (show_time - 0.3).max(0.5)
 }
 
 impl Game {
@@ -80,6 +126,76 @@ impl Game {
             .collect();
         self.quiet_enemy_bullets();
         self.show = Some(Show::Build(BuildShow { kind, t: 0.0, jobs }));
+    }
+
+    /// Бонус «Бегун»: выбрать дорожку, наметить прыжки и какие кирпичи
+    /// разбить, и выпустить героя.
+    pub(crate) fn start_run_show(&mut self) {
+        let kind = self.runner.pick();
+        let ts = self.tile_size;
+        let w = self.map.width;
+        let lane = self.run_lane();
+        let solid = |t: Tile| matches!(t, Tile::Brick | Tile::Steel | Tile::Water | Tile::Eagle);
+        let blocked: Vec<bool> = (0..w).map(|x| solid(self.map.get_tile(x, lane)) || solid(self.map.get_tile(x, lane + 1))).collect();
+        // Прыжки — через каждую полосу препятствий; соседние сливаются.
+        let mut jumps: Vec<(f32, f32, f32)> = Vec::new();
+        let mut x = 0;
+        while x < w {
+            if !blocked[x as usize] {
+                x += 1;
+                continue;
+            }
+            let a = x;
+            while x < w && blocked[x as usize] {
+                x += 1;
+            }
+            let len = (x - a) as f32;
+            let j = ((a as f32 - 0.8) * ts, (x as f32 + 0.8) * ts, ts * (1.3 + 0.2 * len).min(3.0));
+            match jumps.last_mut() {
+                Some(last) if last.1 >= j.0 => {
+                    last.1 = j.1;
+                    last.2 = last.2.max(j.2);
+                }
+                _ => jumps.push(j),
+            }
+        }
+        // На длинных пустых участках — прыжки просто от радости.
+        let mut extra = Vec::new();
+        let mut prev_end = 0.0;
+        for j in jumps.iter().chain(std::iter::once(&(w as f32 * ts, 0.0, 0.0))) {
+            if j.0 - prev_end > ts * 5.0 && rand::gen_range(0.0, 1.0) < 0.6 {
+                let mid = (prev_end + j.0) / 2.0;
+                extra.push((mid - ts, mid + ts, ts * 0.9));
+            }
+            prev_end = j.1;
+        }
+        jumps.extend(extra);
+        // Какие кирпичные столбцы разбить — не все, выборочно.
+        let chance = self.tuning.run_break_chance.clamp(0.0, 1.0);
+        let smash = (0..w)
+            .filter(|&x| self.map.get_tile(x, lane) == Tile::Brick || self.map.get_tile(x, lane + 1) == Tile::Brick)
+            .filter(|_| rand::gen_range(0.0, 1.0) < chance)
+            .map(|x| (x, false))
+            .collect();
+        self.quiet_enemy_bullets();
+        self.show = Some(Show::Run(RunShow { kind, t: 0.0, lane, jumps, smash, last_smash: -1.0 }));
+    }
+
+    /// Дорожка для бегуна: где больше всего кирпича (из нескольких лучших —
+    /// случайная), подальше от штаба и стартов игроков внизу.
+    fn run_lane(&self) -> i32 {
+        let mut lanes: Vec<(i32, usize)> = (1..=9)
+            .map(|i| i * 2)
+            .map(|y| {
+                let n = (0..self.map.width)
+                    .map(|x| (self.map.get_tile(x, y) == Tile::Brick) as usize + (self.map.get_tile(x, y + 1) == Tile::Brick) as usize)
+                    .sum();
+                (y, n)
+            })
+            .collect();
+        lanes.sort_by_key(|l| std::cmp::Reverse(l.1));
+        let top = lanes.len().min(3);
+        lanes[rand::gen_range(0, top)].0
     }
 
     /// Погасить летящие вражеские пули (с маленькой вспышкой).
@@ -148,9 +264,24 @@ impl Game {
     pub(crate) fn show_tick(&mut self, real_dt: f32) -> f32 {
         let show_time = self.tuning.show_time;
         let slow = self.tuning.show_time_scale.clamp(0.05, 1.0);
+        let ts = self.tile_size;
+        let field_w = self.map.width as f32 * ts;
         let Some(show) = &mut self.show else { return 1.0 };
         let mut place: Vec<IVec2> = Vec::new();
+        let mut smash: Vec<IVec2> = Vec::new();
         match show {
+            Show::Run(r) => {
+                r.t += real_dt;
+                let x = RunShow::x_at(r.t, run_time(show_time), field_w, ts);
+                for (col, done) in r.smash.iter_mut() {
+                    // Разбивает, когда пробегает середину столбца.
+                    if !*done && x >= (*col as f32 + 0.5) * ts {
+                        *done = true;
+                        r.last_smash = r.t;
+                        smash.push(ivec2(*col, r.lane));
+                    }
+                }
+            }
             Show::Build(b) => {
                 b.t += real_dt;
                 for j in b.jobs.iter_mut() {
@@ -164,6 +295,9 @@ impl Game {
         let t = show.t();
         for tile in place {
             self.place_block(tile);
+        }
+        for tile in smash {
+            self.smash_column(tile);
         }
         if t >= show_time {
             self.show = None;
@@ -197,11 +331,53 @@ impl Game {
         self.sfx.push(Sfx::HitBrick);
     }
 
+    /// Разбить кирпич в столбце дорожки (оба ряда).
+    fn smash_column(&mut self, top: IVec2) {
+        let ts = self.tile_size;
+        let mut hit = false;
+        for y in [top.y, top.y + 1] {
+            if self.map.get_tile(top.x, y) == Tile::Brick {
+                self.map.set_tile(top.x, y, Tile::Empty);
+                hit = true;
+            }
+        }
+        if hit {
+            let c = vec2(top.x as f32 + 0.5, top.y as f32 + 1.0) * ts;
+            self.effects.push(Effect::new(c, EffectKind::Small, self.tank_size));
+            self.sfx.push(Sfx::HitBrick);
+        }
+    }
+
     /// Нарисовать строителей (поверх всего на поле).
     pub(crate) fn draw_show(&self) {
         let Some(show) = &self.show else { return };
         let ts = self.tile_size;
         match show {
+            Show::Run(r) => {
+                let field_w = self.map.width as f32 * ts;
+                let x = RunShow::x_at(r.t, run_time(self.tuning.show_time), field_w, ts);
+                let h = r.height_at(x);
+                let s = ts * 2.6;
+                let ground = (r.lane as f32 + 2.0) * ts;
+                let c = vec2(x, ground - s * 0.42 - h);
+                let pose = if r.t - r.last_smash < 0.2 {
+                    RunPose::Smash
+                } else if h > 2.0 {
+                    RunPose::Jump
+                } else {
+                    RunPose::Run
+                };
+                // Тень на дорожке и пыль из-под ног.
+                draw_ellipse(x, ground - 3.0, s * 0.22 / (1.0 + h / ts), s * 0.06, 0.0, Color::new(0.0, 0.0, 0.0, 0.35));
+                if h < 2.0 {
+                    for k in 1..=3 {
+                        let a = 0.4 - k as f32 * 0.1;
+                        let dx = k as f32 * ts * 0.35 + (r.t * 20.0 + k as f32).sin() * 2.0;
+                        draw_circle(x - dx, ground - 5.0 - k as f32 * 1.5, 3.0 + k as f32, Color::new(0.85, 0.8, 0.7, a));
+                    }
+                }
+                draw_runner(r.kind, c, s, r.t, pose);
+            }
             Show::Build(b) => {
                 let s = ts * 1.8;
                 for j in &b.jobs {

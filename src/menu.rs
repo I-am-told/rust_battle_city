@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 use macroquad::prelude::*;
 use crate::ui_text::{draw_text, measure_text};
-use crate::config::{BuilderChoice, Difficulty, HelperChoice, PlaySettings};
+use crate::config::{BuilderChoice, Difficulty, HelperChoice, PlaySettings, RunnerChoice};
+use crate::entities::runners::{draw_runner, RunPose, RunnerKind};
 use crate::entities::builders::{draw_builder, BuilderKind, Pose};
 use crate::entities::monkey::{HelperKind, Monkey};
 use crate::controls::{ControlsResult, ControlsScreen};
@@ -14,13 +15,14 @@ pub enum MenuAction {
 }
 
 /// Пункты меню (в порядке отображения).
-const ITEMS: [&str; 8] = ["1 PLAYER", "2 PLAYERS", "MODE", "STAGE", "HELPER", "BUILDERS", "CHILD", "CONTROLS"];
+const ITEMS: [&str; 9] = ["1 PLAYER", "2 PLAYERS", "MODE", "STAGE", "HELPER", "BUILDERS", "RUNNER", "CHILD", "CONTROLS"];
 const ITEM_MODE: usize = 2;
 const ITEM_STAGE: usize = 3;
 const ITEM_HELPER: usize = 4;
 const ITEM_BUILDERS: usize = 5;
-const ITEM_CHILD: usize = 6;
-const ITEM_CONTROLS: usize = 7;
+const ITEM_RUNNER: usize = 6;
+const ITEM_CHILD: usize = 7;
+const ITEM_CONTROLS: usize = 8;
 
 /// Титульный экран: выбор числа игроков, как в оригинале,
 /// и переход к настройке клавиш.
@@ -40,14 +42,16 @@ pub struct Menu {
     pub helper: HelperChoice,
     /// Кто строит в бонусе «Стройка» (пункт BUILDERS).
     pub builders: BuilderChoice,
+    /// Кто бежит в бонусе «Бегун» (пункт RUNNER).
+    pub runner: RunnerChoice,
     /// Каким игроком играет ребёнок (пункт CHILD): 0 — P1, 1 — P2.
     pub child: usize,
 }
 
 impl Menu {
     pub fn new(selected: usize, keys_path: &Path, hiscore: u32, stage: u32, maps: u32, settings: PlaySettings) -> Self {
-        let PlaySettings { difficulty, helper, builders, child } = settings;
-        let mut m = Self { selected, controls: None, keys_path: keys_path.to_path_buf(), hiscore, difficulty, stage, maps, helper, builders, child };
+        let PlaySettings { difficulty, helper, builders, runner, child } = settings;
+        let mut m = Self { selected, controls: None, keys_path: keys_path.to_path_buf(), hiscore, difficulty, stage, maps, helper, builders, runner, child };
         m.stage = stage.clamp(1, m.max_stage());
         m
     }
@@ -115,6 +119,11 @@ impl Menu {
             if left { self.builders = self.builders.step(-1); }
             if right { self.builders = self.builders.step(1); }
         }
+        // RUNNER: влево/вправо — кто бежит в бонусе «Бегун».
+        if self.selected == ITEM_RUNNER {
+            if left { self.runner = self.runner.step(-1); }
+            if right { self.runner = self.runner.step(1); }
+        }
         // CHILD: влево/вправо — каким игроком играет ребёнок.
         if self.selected == ITEM_CHILD && (left || right) {
             self.child = 1 - self.child;
@@ -134,6 +143,10 @@ impl Menu {
             }
             if self.selected == ITEM_BUILDERS {
                 self.builders = self.builders.step(1);
+                return None;
+            }
+            if self.selected == ITEM_RUNNER {
+                self.runner = self.runner.step(1);
                 return None;
             }
             if self.selected == ITEM_CHILD {
@@ -204,6 +217,17 @@ impl Menu {
                 let dims = measure_text(&text, None, item_size as u16, 1.0);
                 let icon = item_size * 1.1;
                 draw_builder(kind, vec2(w / 2.0 + dims.width / 2.0 + icon * 0.8, y - icon * 0.35), icon, get_time() as f32, Pose::Hammer, false);
+            } else if i == ITEM_RUNNER {
+                let text = format!("RUNNER: {}", self.runner.label());
+                center_text(&text, y, item_size, SKYBLUE);
+                // Бегун справа; у RANDOM — все по очереди.
+                let kind = match self.runner {
+                    RunnerChoice::Fixed(k) => k,
+                    RunnerChoice::Random => RunnerKind::ALL[(get_time() / 0.7) as usize % RunnerKind::ALL.len()],
+                };
+                let dims = measure_text(&text, None, item_size as u16, 1.0);
+                let icon = item_size * 1.3;
+                draw_runner(kind, vec2(w / 2.0 + dims.width / 2.0 + icon * 0.6, y - icon * 0.3), icon, get_time() as f32, RunPose::Run);
             } else if i == ITEM_CHILD {
                 // Цветом игрока: P1 жёлтый, P2 зелёный.
                 let color = crate::game::state::player_color(self.child);
@@ -214,7 +238,7 @@ impl Menu {
             if i == self.selected {
                 // Курсор — маленький танк слева от пункта.
                 // По самой широкой надписи — чтобы курсор не наезжал на текст.
-                let dims = measure_text("BUILDERS: BEAVERS", None, item_size as u16, 1.0);
+                let dims = measure_text("RUNNER: SPRING BOT", None, item_size as u16, 1.0);
                 let s = item_size * 0.7;
                 let x = w / 2.0 - dims.width / 2.0 - s - 24.0;
                 let ty = y - s + 4.0;

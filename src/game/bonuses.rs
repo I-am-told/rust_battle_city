@@ -74,6 +74,11 @@ impl Game {
                     self.start_build_show();
                 }
             }
+            BonusKind::Run => {
+                if self.show.is_none() {
+                    self.start_run_show();
+                }
+            }
             BonusKind::Shovel => {
                 // Если лопата уже активна — снимаем старую, потом ставим новую.
                 if self.shovel_timer > 0.0 {
