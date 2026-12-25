@@ -1,6 +1,7 @@
 //! Задания в ракете: математика и английский (цвета, животные, глаголы).
 //!
-//! Каждый полёт — случайно: пример `a + b = ?` или английское слово.
+//! Каждый полёт — случайно: пример `a + b = ?`, английское слово,
+//! «Сколько лапок у паука?» или «Выбери летний месяц» (см. quiz_more.rs).
 //! В примерах вместо точек — предметы для счёта (яблоки, какашки, котята,
 //! груши…), каждый раз другие; по желанию (пункт меню HINT) — подсказка:
 //! «+» исчезает и предметы съезжаются в одну кучку (10 секунд — посчитать),
@@ -21,6 +22,7 @@
 use macroquad::prelude::*;
 // Все надписи заданий — шрифтом с русскими буквами (Nunito).
 use crate::ui_text::{draw_text_nice as draw_text, measure_text_nice as measure_text};
+use super::quiz_more::{draw_count, draw_season, season_of, COUNT, FLOWER, MONTHS, SEASON_ADJ};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Topic {
@@ -78,6 +80,8 @@ pub enum Counter {
     Flower,
     Ball,
     Duckling,
+    /// Просто точка (для «Сколько?» — считать по картинке).
+    Dot,
 }
 
 impl Counter {
@@ -101,23 +105,57 @@ pub enum Question {
     Picture(Item),
     /// Слово — найти картинку.
     Word(Item),
+    /// «Сколько лапок у паука?» — номер вопроса из `COUNT` и ответ.
+    Count { which: usize, n: u32 },
+    /// «Выбери летний месяц» — время года (0 зима … 3 осень).
+    Season(usize),
 }
 
 /// Что нарисовано в пузыре-ответе.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum View {
     Number(u32, Counter),
+    /// Название месяца (0 — январь).
+    Month(usize),
     Word(Item),
     Picture(Item),
 }
 
 /// Новое задание и 4 ответа (вид, верный ли) в случайном порядке.
 pub fn new_quiz(math_max: u32) -> (Question, Vec<(View, bool)>) {
-    let (q, mut answers) = if rand::gen_range(0, 2) == 0 { math(math_max) } else { english() };
-    for i in (1..answers.len()).rev() {
-        answers.swap(i, rand::gen_range(0, i + 1));
-    }
+    // Примерно поровну математика и английский, чуть реже «Сколько?» и
+    // месяцы.
+    let (q, mut answers) = match rand::gen_range(0, 10) {
+        0..=2 => math(math_max),
+        3..=5 => english(),
+        6..=7 => count(),
+        _ => season(),
+    };
+    shuffle(&mut answers);
     (q, answers)
+}
+
+/// Верный ответ и три неверных — ближайшие к нему числа из `lo..=hi`
+/// (кто именно — случайно среди ближних). Без «тяни, пока не выпадет»:
+/// `rand::gen_range` с отрицательным началом почти никогда не выдаёт
+/// нижнее число, и такой цикл мог крутиться минутами — игра «зависала»
+/// на взлёте ракеты.
+fn with_near(right: u32, lo: u32, hi: u32) -> Vec<u32> {
+    let mut others: Vec<(f32, u32)> = (lo..=hi)
+        .filter(|v| *v != right)
+        .map(|v| ((v as f32 - right as f32).abs() + rand::gen_range(0.0, 1.5), v))
+        .collect();
+    others.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut values = vec![right];
+    values.extend(others.into_iter().take(3).map(|(_, v)| v));
+    values
+}
+
+/// Перемешать (Фишер — Йейтс).
+fn shuffle<T>(v: &mut [T]) {
+    for i in (1..v.len()).rev() {
+        v.swap(i, rand::gen_range(0, i + 1));
+    }
 }
 
 /// Пример: a + b, все числа не больше `max`.
@@ -125,29 +163,39 @@ fn math(max: u32) -> (Question, Vec<(View, bool)>) {
     let max = max.clamp(2, 20);
     let sum = rand::gen_range(2, max + 1);
     let a = rand::gen_range(1, sum);
-    let mut values = vec![sum];
-    while values.len() < 4 {
-        let v = (sum as i32 + rand::gen_range(-3, 4)).clamp(0, max as i32) as u32;
-        if !values.contains(&v) {
-            values.push(v);
-        }
-    }
+    let values = with_near(sum, 0, max);
     let obj = Counter::ALL[rand::gen_range(0, Counter::ALL.len())];
     let answers = values.into_iter().map(|v| (View::Number(v, obj), v == sum)).collect();
     (Question::Math { a, b: sum - a, obj }, answers)
+}
+
+/// «Сколько?»: вопрос и 4 числа от 0 до 8 рядом с ответом.
+fn count() -> (Question, Vec<(View, bool)>) {
+    let which = rand::gen_range(0, COUNT.len());
+    let n = if which == FLOWER { rand::gen_range(4, 9) } else { COUNT[which].1 };
+    let values = with_near(n, 0, 8);
+    let answers = values.into_iter().map(|v| (View::Number(v, Counter::Dot), v == n)).collect();
+    (Question::Count { which, n }, answers)
+}
+
+/// Месяцы: один из нужного времени года, три — из трёх других.
+fn season() -> (Question, Vec<(View, bool)>) {
+    let s = rand::gen_range(0, 4);
+    let pick = |season: usize| {
+        let months: Vec<usize> = (0..12).filter(|m| season_of(*m) == season).collect();
+        months[rand::gen_range(0, months.len())]
+    };
+    let answers = (0..4).map(|k| (View::Month(pick(k)), k == s)).collect();
+    (Question::Season(s), answers)
 }
 
 /// Английский: тема, слово и три других слова из той же темы.
 fn english() -> (Question, Vec<(View, bool)>) {
     let topic = Topic::ALL[rand::gen_range(0, Topic::ALL.len())];
     let n = topic.words().len();
-    let mut picks: Vec<usize> = Vec::new();
-    while picks.len() < 4 {
-        let i = rand::gen_range(0, n);
-        if !picks.contains(&i) {
-            picks.push(i);
-        }
-    }
+    let mut picks: Vec<usize> = (0..n).collect();
+    shuffle(&mut picks);
+    picks.truncate(4);
     let right = Item { topic, i: picks[0] };
     let pictures = rand::gen_range(0, 2) == 0;
     let answers = picks
@@ -296,6 +344,7 @@ pub fn draw_counter(obj: Counter, c: Vec2, s: f32, alpha: f32) {
             draw_triangle(p(-0.3, -0.16), p(-0.3, -0.08), p(-0.46, -0.12), a(ORANGE));
             draw_circle(c.x - s * 0.17, c.y - s * 0.2, s * 0.04, a(BLACK));
         }
+        Counter::Dot => draw_circle(c.x, c.y, s * 0.28, a(Color::new(1.0, 0.85, 0.3, 1.0))),
     }
 }
 
@@ -358,7 +407,34 @@ pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f3
                 text_fit("?", right, ts * 4.0, 120.0, WHITE);
             }
         }
+        Question::Count { which, n } => {
+            // Вопрос, картинка (на ней всё видно — можно посчитать), «?»
+            // (после ответа — число).
+            title(COUNT[which].0, field, ts);
+            draw_count(which, n, vec2(field.x / 2.0 - ts * 3.0, ts * 4.6), ts * 5.4, t);
+            let right = vec2(field.x / 2.0 + ts * 4.5, ts * 4.6);
+            if solved {
+                text_fit(&format!("{n}"), right, ts * 4.0, 120.0, GREEN);
+            } else {
+                text_fit("?", right, ts * 4.0, 120.0, WHITE);
+            }
+        }
+        Question::Season(season) => {
+            // «Выбери летний месяц», значок времени года; после ответа —
+            // какие месяцы летние.
+            title(&format!("Выбери {} месяц", SEASON_ADJ[season]), field, ts);
+            draw_season(season, vec2(field.x / 2.0, ts * 4.3), ts * 4.6, t);
+            if solved {
+                let months: Vec<&str> = (0..12).filter(|m| season_of(*m) == season).map(|m| MONTHS[m]).collect();
+                text_fit(&months.join(", "), vec2(field.x / 2.0, ts * 7.4), field.x * 0.9, 48.0, GREEN);
+            }
+        }
     }
+}
+
+/// Вопрос сверху (по-русски).
+fn title(q: &str, field: Vec2, ts: f32) {
+    text_fit(q, vec2(field.x / 2.0, ts * 1.0), field.x * 0.92, 48.0, WHITE);
 }
 
 /// Подсказка для взрослого сверху (пока не ответили) и перевод снизу
@@ -408,6 +484,7 @@ pub fn draw_view(v: &View, c: Vec2, r: f32, alpha: f32, ts: f32, t: f32) {
             draw_counters(obj, &bubble_items(n, c, ts), ts * BUBBLE_ITEM, alpha);
         }
         View::Word(it) => text_fit(it.word(), c, r * 1.7, 64.0, Color::new(1.0, 1.0, 1.0, alpha)),
+        View::Month(m) => text_fit(MONTHS[m], c, r * 1.75, 56.0, Color::new(1.0, 1.0, 1.0, alpha)),
         View::Picture(it) => {
             if alpha >= 0.99 {
                 draw_item(it, c, r * 1.35, t);
