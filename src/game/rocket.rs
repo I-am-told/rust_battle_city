@@ -7,12 +7,14 @@
 //! 1. Взлёт: карта темнеет, ракета с ребёнком улетает за край поля по
 //!    случайной дуге. Вся игра стоит.
 //! 2. Полёт в космосе и задача: на экране пример (`a + b = ?`, все числа
-//!    не больше 10, под слагаемыми — точки для счёта) и 4 ответа-пузыря.
-//!    Ребёнок танком заезжает в ответ. Время не ограничено; неверный ответ
-//!    лопается, верный — летим дальше.
+//!    не больше 10, под слагаемыми — точки для счёта) и 4 ответа-пузыря;
+//!    звёзды летят навстречу. Ребёнок заезжает танком в ответ и стреляет
+//!    (просто наехать мало — вдруг случайно). Время не ограничено; неверный
+//!    ответ лопается, верный становится чёрной дырой и затягивает ракету.
 //! 3. Планета: всё поле — одна планета Солнечной системы целиком (случайная,
 //!    без подписи). На ней только танк ребёнка и `planet_bonuses` бонусов
-//!    (звёзд за всё время — `planet_stars`, остальные — обычные бонусы).
+//!    (звёзд за всё время — `planet_stars`, остальные — обычные бонусы;
+//!    граната, лопата и часы — не больше одной за полёт).
 //!    Взял бонус — в случайном месте появляется следующий. На каменистых
 //!    планетах мешают кратеры, на газовых — ураганы (сдувают танк).
 //!    Бонусы действуют как обычно (звезда — +1 звезда ребёнку).
@@ -34,8 +36,10 @@ use super::state::{player_color, Game};
 /// Взлёт и посадка, секунд.
 const LAUNCH: f32 = 2.0;
 const LAND: f32 = 1.6;
-/// После верного ответа — порадоваться, потом на планету.
-const SOLVED_PAUSE: f32 = 1.2;
+/// После верного ответа: чёрная дыра затягивает танк, потом — планета.
+const SOLVED_PAUSE: f32 = 2.2;
+/// За сколько секунд танк затягивает в дыру.
+const SUCK: f32 = 1.6;
 /// Насколько темнеет основная карта при взлёте.
 const DARK: f32 = 0.85;
 
@@ -52,10 +56,12 @@ pub struct Trip {
     tank: Tank,
     /// Карта текущей сцены (для движения танка), не рисуется.
     map: GameMap,
-    /// Звёзды фона: позиция (доли поля), скорость, размер.
+    /// Звёзды фона на планете: позиция (доли поля), яркость, размер.
     sky: Vec<(Vec2, f32, f32)>,
-    /// Пролетающая мимо планета в космосе: позиция, радиус, цвет.
-    flyby: (Vec2, f32, Color),
+    /// Звёзды в полёте — летят навстречу: (x, y) от −1 до 1, z — даль.
+    warp: Vec<Vec3>,
+    /// Пролетающая мимо планета: место (x, y, даль), радиус, цвет.
+    flyby: (Vec3, f32, Color),
 }
 
 enum Phase {
@@ -72,6 +78,11 @@ struct Task {
     answers: Vec<Answer>,
     /// Сколько прошло после верного ответа.
     solved: Option<f32>,
+    /// Чёрная дыра (на месте верного ответа) и откуда в неё затянуло танк.
+    hole: Vec2,
+    from: Vec2,
+    /// На каком пузыре стоит танк (подсветка: «теперь стреляй»).
+    over: Option<usize>,
 }
 
 struct Answer {
@@ -186,7 +197,8 @@ impl Game {
             tank,
             map: open_map(self.map.width, self.map.height),
             sky,
-            flyby: new_flyby(field),
+            warp: (0..160).map(|_| new_warp_star(rand::gen_range(0.05, 1.0))).collect(),
+            flyby: new_flyby(),
         });
         self.sfx.push(Sfx::LevelStart);
     }
@@ -209,24 +221,25 @@ impl Game {
         trip.t += dt;
         let ts = self.tile_size;
         let field = vec2(self.map.width as f32, self.map.height as f32) * ts;
-        // Звёзды летят вниз — мы летим вверх (на планете стоят).
+        // Звёзды летят навстречу (на планете стоят).
         let flying = matches!(trip.phase, Phase::Task(_));
         if flying {
-            for s in trip.sky.iter_mut() {
-                s.0.y += s.1 * dt * 0.9;
-                if s.0.y > 1.0 {
-                    s.0 = vec2(rand::gen_range(0.0, 1.0), 0.0);
+            for s in trip.warp.iter_mut() {
+                s.z -= dt * 0.45;
+                let p = warp_project(*s, field);
+                if s.z < 0.04 || p.x < -20.0 || p.y < -20.0 || p.x > field.x + 20.0 || p.y > field.y + 20.0 {
+                    *s = new_warp_star(1.0);
                 }
             }
-            trip.flyby.0.y += dt * 60.0;
-            if trip.flyby.0.y - trip.flyby.1 > field.y {
-                trip.flyby = new_flyby(field);
+            trip.flyby.0.z -= dt * 0.22;
+            if trip.flyby.0.z < 0.12 {
+                trip.flyby = new_flyby();
             }
         }
         let child = self.child;
-        let desired = match self.players.get_mut(child) {
-            Some(p) => p.dir_input.update(&p.keys),
-            None => None,
+        let (desired, fire) = match self.players.get_mut(child) {
+            Some(p) => (p.dir_input.update(&p.keys), p.keys.fire_pressed()),
+            None => (None, false),
         };
         let mut next: Option<Phase> = None;
         let mut to_planet = false;
@@ -239,31 +252,38 @@ impl Game {
                 }
             }
             Phase::Task(task) => {
-                trip.tank.update(dt, desired, &trip.map, &[], ts);
-                let tc = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
-                let bubble = ts * 2.2;
+                for ans in task.answers.iter_mut() {
+                    if let Some(p) = &mut ans.popped {
+                        *p += dt;
+                    }
+                }
                 if let Some(s) = &mut task.solved {
+                    // Танк затягивает в чёрную дыру — он больше не едет.
                     *s += dt;
                     if *s >= SOLVED_PAUSE {
                         to_planet = true;
                     }
                 } else {
-                    let right = task.a + task.b;
-                    for ans in task.answers.iter_mut() {
-                        if let Some(p) = &mut ans.popped {
-                            *p += dt;
-                            continue;
+                    trip.tank.update(dt, desired, &trip.map, &[], ts);
+                    let tc = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
+                    let bubble = ts * 2.2;
+                    task.over = task
+                        .answers
+                        .iter()
+                        .position(|a| a.popped.is_none() && (a.pos - tc).length() < bubble + trip.tank.size * 0.3);
+                    // Ответ — только выстрелом, стоя на пузыре.
+                    if let (Some(i), true) = (task.over, fire) {
+                        let ans = &mut task.answers[i];
+                        if ans.value == task.a + task.b {
+                            task.solved = Some(0.0);
+                            task.hole = ans.pos;
+                            task.from = tc;
+                            self.sfx.push(Sfx::LifeUp);
+                        } else {
+                            ans.popped = Some(0.0);
+                            self.sfx.push(Sfx::HitArmor);
                         }
-                        if (ans.pos - tc).length() < bubble + trip.tank.size * 0.3 {
-                            if ans.value == right {
-                                task.solved = Some(0.0);
-                                self.sfx.push(Sfx::LifeUp);
-                            } else {
-                                ans.popped = Some(0.0);
-                                self.sfx.push(Sfx::HitArmor);
-                            }
-                            break;
-                        }
+                        task.over = None;
                     }
                 }
             }
@@ -355,7 +375,7 @@ impl Game {
             .zip(spots)
             .map(|(value, s)| Answer { value, pos: s * ts, popped: None })
             .collect();
-        Task { a, b, answers, solved: None }
+        Task { a, b, answers, solved: None, hole: Vec2::ZERO, from: Vec2::ZERO, over: None }
     }
 
     /// Новая планета: вид, кратеры/ураганы, узор, бонусы.
@@ -409,13 +429,12 @@ impl Game {
         trip.map = map;
         place_tank_center(&mut trip.tank, field);
         let spots = surface(kind, c, r, ts);
-        // Звёзды и другие бонусы вперемешку.
+        // Звёзды и другие бонусы вперемешку. Граната, лопата и часы — по
+        // одной: взял — больше не будет. Жизни и каски могут повторяться.
         let stars = self.tuning.planet_stars as usize;
-        let others = [BonusKind::Life, BonusKind::Grenade, BonusKind::Timer, BonusKind::Shovel, BonusKind::Helmet];
         let mut queue: Vec<BonusKind> = vec![BonusKind::Star; stars];
-        for _ in 0..(stars + 4) {
-            queue.push(others[rand::gen_range(0, others.len())]);
-        }
+        queue.extend([BonusKind::Grenade, BonusKind::Shovel, BonusKind::Timer]);
+        queue.extend([BonusKind::Life, BonusKind::Life, BonusKind::Helmet, BonusKind::Helmet]);
         for i in (1..queue.len()).rev() {
             queue.swap(i, rand::gen_range(0, i + 1));
         }
@@ -442,17 +461,29 @@ impl Game {
         match &trip.phase {
             Phase::Task(task) => {
                 draw_rectangle(0.0, 0.0, field.x, field.y, Color::new(0.02, 0.02, 0.08, 1.0));
+                // Планета вдали растёт и уходит в сторону — пролетаем мимо.
                 let (fp, fr, fc) = trip.flyby;
-                draw_circle(fp.x, fp.y, fr, fc);
-                draw_circle(fp.x - fr * 0.3, fp.y - fr * 0.3, fr * 0.6, Color::new(1.0, 1.0, 1.0, 0.12));
-                for (p, sp, sz) in &trip.sky {
-                    let q = *p * field;
-                    let len = sp * ts * 0.6;
-                    draw_line(q.x, q.y - len, q.x, q.y, *sz * 0.7, Color::new(0.85, 0.9, 1.0, 0.15 + sp * 0.3));
-                    draw_circle(q.x, q.y, *sz * 0.7, Color::new(1.0, 1.0, 1.0, 0.5 + sp * 0.5));
+                if fp.z < 1.6 {
+                    let c = warp_project(fp, field);
+                    let rr = fr / fp.z * field.x * 0.15;
+                    let a = ((1.6 - fp.z) / 0.4).min(1.0);
+                    draw_circle(c.x, c.y, rr, Color::new(fc.r, fc.g, fc.b, a));
+                    draw_circle(c.x - rr * 0.3, c.y - rr * 0.3, rr * 0.6, Color::new(1.0, 1.0, 1.0, 0.12 * a));
+                }
+                // Звёзды летят навстречу: из глубины к краям, ближе — крупнее.
+                for st in &trip.warp {
+                    let p = warp_project(*st, field);
+                    let tail = warp_project(vec3(st.x, st.y, st.z + 0.06), field);
+                    let b = (1.2 - st.z).clamp(0.0, 1.0);
+                    let sz = (1.0 / st.z).clamp(0.8, 4.0);
+                    draw_line(tail.x, tail.y, p.x, p.y, sz * 0.8, Color::new(0.8, 0.88, 1.0, 0.5 * b));
+                    draw_circle(p.x, p.y, sz * 0.6, Color::new(1.0, 1.0, 1.0, b));
                 }
                 draw_task(task, trip.t, field, ts);
-                trip.tank.draw();
+                match task.solved {
+                    None => trip.tank.draw(),
+                    Some(s) => draw_black_hole(task, &trip.tank, s, field, ts),
+                }
                 true
             }
             Phase::Planet(pl) => {
@@ -547,16 +578,67 @@ fn bezier(p: [Vec2; 3], u: f32) -> Vec2 {
     a.lerp(b, u)
 }
 
-fn new_flyby(field: Vec2) -> (Vec2, f32, Color) {
+/// Звезда полёта: случайное направление, даль `z`.
+fn new_warp_star(z: f32) -> Vec3 {
+    vec3(rand::gen_range(-1.0, 1.0), rand::gen_range(-1.0, 1.0), z)
+}
+
+/// Перспектива: из центра поля, чем ближе (меньше z), тем дальше от центра.
+fn warp_project(p: Vec3, field: Vec2) -> Vec2 {
+    field / 2.0 + vec2(p.x, p.y) / p.z.max(0.01) * field.x * 0.15
+}
+
+/// Планета, мимо которой пролетаем: сбоку от курса, далеко впереди.
+fn new_flyby() -> (Vec3, f32, Color) {
     let colors = [
         Color::new(0.8, 0.4, 0.3, 1.0),
         Color::new(0.4, 0.6, 0.9, 1.0),
         Color::new(0.85, 0.75, 0.5, 1.0),
         Color::new(0.5, 0.8, 0.6, 1.0),
     ];
-    let r = rand::gen_range(0.05, 0.12) * field.x;
-    let x = if rand::gen_range(0, 2) == 0 { rand::gen_range(0.05, 0.25) } else { rand::gen_range(0.75, 0.95) } * field.x;
-    (vec2(x, -r - rand::gen_range(0.0, 0.8) * field.y), r, colors[rand::gen_range(0, colors.len())])
+    let side = if rand::gen_range(0, 2) == 0 { -1.0 } else { 1.0 };
+    let pos = vec3(side * rand::gen_range(0.5, 0.9), rand::gen_range(-0.6, 0.6), rand::gen_range(1.8, 3.0));
+    (pos, rand::gen_range(0.12, 0.25), colors[rand::gen_range(0, colors.len())])
+}
+
+/// Чёрная дыра на месте верного ответа: растёт, вокруг крутится светящийся
+/// диск, танк по спирали уменьшается и исчезает в ней, потом всё темнеет.
+fn draw_black_hole(task: &Task, tank: &Tank, s: f32, field: Vec2, ts: f32) {
+    let grow = (s / 0.5).min(1.0);
+    // Дыра сползает к середине — чтобы диск не вылезал за край.
+    let h = task.hole.lerp(field / 2.0, 0.5 * (s / SUCK).min(1.0));
+    let r = ts * 2.0 * grow;
+    // Светящийся диск — кольца из точек, крутятся быстрее к центру.
+    for ring in 0..5 {
+        let rr = r * (1.3 + ring as f32 * 0.25);
+        let n = 28;
+        for j in 0..n {
+            let a = j as f32 / n as f32 * std::f32::consts::TAU + s * (6.0 - ring as f32);
+            let p = h + vec2(a.cos(), a.sin() * 0.45) * rr;
+            let col = if ring % 2 == 0 { Color::new(1.0, 0.6, 0.2, 0.7) } else { Color::new(0.8, 0.4, 1.0, 0.6) };
+            draw_circle(p.x, p.y, ts * 0.12 * (1.0 + ring as f32 * 0.2), col);
+        }
+    }
+    draw_circle(h.x, h.y, r * 1.12, Color::new(1.0, 0.75, 0.4, 0.5));
+    draw_circle(h.x, h.y, r, BLACK);
+    // Танк — по спирали внутрь, уменьшаясь.
+    let u = (s / SUCK).min(1.0);
+    if u < 1.0 {
+        let off = task.from - h;
+        let a0 = off.y.atan2(off.x);
+        let d = off.length() * (1.0 - u).powf(1.3);
+        let a = a0 + u * 7.0;
+        let mut t = tank.clone();
+        t.size = tank.size * (1.0 - u * 0.9);
+        let c = h + vec2(a.cos(), a.sin()) * d;
+        t.pos = c - vec2(t.size, t.size) / 2.0;
+        t.draw();
+    }
+    // В конце — темнота (и сразу планета).
+    let dark = ((s - SUCK) / (SOLVED_PAUSE - SUCK)).clamp(0.0, 1.0);
+    if dark > 0.0 {
+        draw_rectangle(0.0, 0.0, field.x, field.y, Color::new(0.0, 0.0, 0.0, dark));
+    }
 }
 
 /// Свободное место для бонуса на планете (левый верхний угол, по сетке).
@@ -784,13 +866,21 @@ fn draw_task(task: &Task, t: f32, field: Vec2, ts: f32) {
                 let k = (p / 0.4).min(1.0);
                 (1.0 + k * 0.4, 1.0 - k, Color::new(0.9, 0.2, 0.2, 1.0))
             }
-            (None, Some(s)) if ans.value == task.a + task.b => (1.0 + 0.15 * (s * 12.0).sin().abs(), 1.0, Color::new(0.2, 0.8, 0.3, 1.0)),
+            // Верный стал чёрной дырой, остальные тают.
+            (None, Some(_)) if ans.value == task.a + task.b => (1.0, 0.0, WHITE),
+            (None, Some(s)) => (1.0, 1.0 - (s / 0.4).min(1.0), Color::new(0.2, 0.3, 0.75, 1.0)),
             _ => (1.0 + 0.04 * (t * 3.0 + ans.pos.x).sin(), 1.0, Color::new(0.2, 0.3, 0.75, 1.0)),
         };
         if alpha <= 0.0 {
             continue;
         }
         let rr = r * scale;
+        // Танк на пузыре — пузырь светится ярче: «теперь стреляй».
+        let i = task.answers.iter().position(|a| std::ptr::eq(a, ans));
+        if i.is_some() && i == task.over {
+            let pulse = 0.5 + 0.5 * (t * 8.0).sin();
+            draw_circle(ans.pos.x, ans.pos.y, rr + ts * (0.35 + 0.15 * pulse), Color::new(1.0, 1.0, 0.6, 0.55));
+        }
         draw_circle(ans.pos.x, ans.pos.y, rr + ts * 0.15, Color::new(0.6, 0.8, 1.0, 0.35 * alpha));
         draw_circle(ans.pos.x, ans.pos.y, rr, Color::new(col.r, col.g, col.b, 0.9 * alpha));
         draw_circle(ans.pos.x - rr * 0.35, ans.pos.y - rr * 0.35, rr * 0.25, Color::new(1.0, 1.0, 1.0, 0.25 * alpha));
