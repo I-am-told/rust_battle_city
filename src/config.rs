@@ -169,9 +169,10 @@ pub struct Gameplay {
     pub build_time: f32,
     /// «Стройка» начинает выпадать, когда хоть у одного игрока столько звёзд.
     pub show_min_stars: u8,
-    /// «Бегун»: скорость (тайлов в секунду) и сколько раз пробегает поле.
+    /// «Бегун»: средняя скорость (тайлов в секунду) и через сколько
+    /// случайных точек он петляет.
     pub run_speed: f32,
-    pub run_laps: u32,
+    pub run_waypoints: u32,
     /// Бонус «Ракета» (только для ребёнка): выпадает первым после гибели
     /// ребёнка, если у него было больше `rocket_rank` звёзд (и случайно,
     /// как другие бонусы).
@@ -212,10 +213,10 @@ impl Default for Gameplay {
             build_time: 5.0,
             show_min_stars: 5,
             run_speed: 3.5,
-            run_laps: 2,
+            run_waypoints: 6,
             rocket_rank: 8,
             math_max: 5,
-            planet_time: 10.0,
+            planet_time: 15.0,
             planet_bonuses: 5,
             planet_stars: 5,
             rocket_thaw_time: 4.0,

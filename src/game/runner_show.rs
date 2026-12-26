@@ -1,8 +1,10 @@
 //! Бонус «Бегун» — мишень для ребёнка (лёгкий режим).
 //!
-//! Герой (выбор в меню — RUNNER) пробегает карту слева направо, обходя
-//! стены (путь ищется по тайлам), `run_laps` раз — каждый раз по другой
-//! дороге. Ребёнок должен в него попасть.
+//! Герой (выбор в меню — RUNNER) выбегает с любого края (слева, справа
+//! или сверху), петляет по карте через `run_waypoints` случайных точек в
+//! обход стен (путь ищется по тайлам) — то быстрее, то медленнее, иногда
+//! останавливается оглядеться — и убегает за случайный край. Заранее не
+//! угадать, где он будет. Ребёнок должен в него попасть.
 //!
 //! Пока бегун на поле:
 //! - враги стоят и не стреляют, их пули гаснут;
@@ -29,17 +31,20 @@ const SIZE: f32 = 2.0;
 /// После попадания — сколько ещё секунд длится представление (салют).
 const AFTER_HIT: f32 = 1.0;
 
+/// Кусок пути: откуда, куда, сколько секунд (пауза — откуда = куда).
+#[derive(Clone, Copy)]
+struct Leg {
+    a: Vec2,
+    b: Vec2,
+    dur: f32,
+}
+
 /// Идущий забег.
 pub struct RunShow {
     pub kind: RunnerKind,
     /// Прошло реальных секунд.
     pub t: f32,
-    /// Точки пути текущего круга (центры тайлов, пиксели).
-    path: Vec<Vec2>,
-    /// Сколько пройдено по пути, пиксели.
-    dist: f32,
-    /// Осталось кругов после текущего.
-    laps_left: u32,
+    legs: Vec<Leg>,
     /// Попали: сколько прошло после.
     hit: Option<f32>,
     /// Где был бегун при попадании.
@@ -47,21 +52,25 @@ pub struct RunShow {
 }
 
 impl RunShow {
-    /// Где бегун сейчас (центр, пиксели).
-    fn pos(&self) -> Vec2 {
-        let mut d = self.dist;
-        for w in self.path.windows(2) {
-            let len = (w[1] - w[0]).length();
-            if d <= len {
-                return w[0].lerp(w[1], if len > 0.0 { d / len } else { 1.0 });
+    /// Где бегун сейчас (центр, пиксели) и куда смотрит (влево — true).
+    fn pos(&self) -> (Vec2, bool) {
+        let mut t = self.t;
+        let mut left = false;
+        for l in &self.legs {
+            if l.b.x != l.a.x {
+                left = l.b.x < l.a.x;
             }
-            d -= len;
+            if t <= l.dur {
+                let u = if l.dur > 0.0 { t / l.dur } else { 1.0 };
+                return (l.a.lerp(l.b, u), left);
+            }
+            t -= l.dur;
         }
-        self.path.last().copied().unwrap_or_default()
+        (self.legs.last().map(|l| l.b).unwrap_or_default(), left)
     }
 
-    fn length(&self) -> f32 {
-        self.path.windows(2).map(|w| (w[1] - w[0]).length()).sum()
+    fn total(&self) -> f32 {
+        self.legs.iter().map(|l| l.dur).sum()
     }
 }
 
@@ -74,77 +83,144 @@ impl Game {
     /// Бонус «Бегун»: выпустить героя.
     pub(crate) fn start_run_show(&mut self) {
         let kind = self.runner.pick();
-        let path = self.runner_path();
-        let laps = self.tuning.run_laps.max(1);
+        let legs = self.runner_route();
         self.quiet_enemy_bullets();
-        self.show = Some(Show::Run(RunShow { kind, t: 0.0, path, dist: 0.0, laps_left: laps - 1, hit: None, hit_at: Vec2::ZERO }));
+        self.show = Some(Show::Run(RunShow { kind, t: 0.0, legs, hit: None, hit_at: Vec2::ZERO }));
     }
 
-    /// Путь слева направо в обход стен: поиск в ширину по тайлам от
-    /// случайного свободного тайла левого края до случайного достижимого
-    /// тайла правого края. Не нашлось — бежит прямо (перепрыгивая стены).
-    fn runner_path(&self) -> Vec<Vec2> {
+    /// Можно ли бегуну в тайл (стены, вода и штаб — нет; нижние ряды со
+    /// штабом и стартами игроков — тоже нет).
+    fn runner_free(&self, t: IVec2) -> bool {
+        let (w, h) = (self.map.width, self.map.height);
+        t.x >= 0 && t.y >= 0 && t.x < w && t.y < h - 5 && !matches!(self.map.get_tile(t.x, t.y), Tile::Brick | Tile::Steel | Tile::Water | Tile::Eagle)
+    }
+
+    /// Кратчайший путь по тайлам от `from` до любой из `goals` (поиск в
+    /// ширину; порядок соседей перемешан — пути разнообразнее).
+    fn runner_bfs(&self, from: IVec2, goal: impl Fn(IVec2) -> bool) -> Option<Vec<IVec2>> {
+        let (w, h) = (self.map.width, self.map.height);
+        let idx = |t: IVec2| (t.x + t.y * w) as usize;
+        let mut prev: Vec<i32> = vec![-2; (w * h) as usize];
+        let mut q = VecDeque::new();
+        prev[idx(from)] = -1;
+        q.push_back(from);
+        let mut ends = Vec::new();
+        while let Some(c) = q.pop_front() {
+            if goal(c) {
+                ends.push(c);
+            }
+            let mut dirs = [ivec2(1, 0), ivec2(0, 1), ivec2(0, -1), ivec2(-1, 0)];
+            for i in (1..4).rev() {
+                dirs.swap(i, rand::gen_range(0, i + 1));
+            }
+            for d in dirs {
+                let n = c + d;
+                if self.runner_free(n) && prev[idx(n)] == -2 {
+                    prev[idx(n)] = idx(c) as i32;
+                    q.push_back(n);
+                }
+            }
+        }
+        if ends.is_empty() {
+            return None;
+        }
+        // Из подходящих — случайная (а не ближайшая) цель.
+        let mut cur = ends[rand::gen_range(0, ends.len())];
+        let mut tiles = vec![cur];
+        while prev[idx(cur)] >= 0 {
+            let p = prev[idx(cur)];
+            cur = ivec2(p % w, p / w);
+            tiles.push(cur);
+        }
+        tiles.reverse();
+        Some(tiles)
+    }
+
+    /// Маршрут на 10–22 секунды: если с выбранного края далеко не убежать
+    /// (закуток), пробуем другой край.
+    fn runner_route(&self) -> Vec<Leg> {
+        let mut best = self.runner_route_once();
+        for _ in 0..12 {
+            let t: f32 = best.iter().map(|l| l.dur).sum();
+            if t >= 10.0 {
+                break;
+            }
+            best = self.runner_route_once();
+        }
+        best
+    }
+
+    /// Маршрут: с края поля через несколько случайных точек (недалеко друг
+    /// от друга) за край, со случайной скоростью на каждом отрезке и
+    /// паузами. Точки добавляются, пока бег не займёт ~14 секунд.
+    fn runner_route_once(&self) -> Vec<Leg> {
         let (w, h) = (self.map.width, self.map.height);
         let ts = self.tile_size;
-        let free = |x: i32, y: i32| {
-            x >= 0 && y >= 0 && x < w && y < h && !matches!(self.map.get_tile(x, y), Tile::Brick | Tile::Steel | Tile::Water | Tile::Eagle)
-        };
         let center = |t: IVec2| (t.as_vec2() + vec2(0.5, 0.5)) * ts;
-        // Нижние ряды (штаб, старты игроков) — не для бегуна.
-        let max_row = h - 5;
-        for _ in 0..30 {
-            let sy = rand::gen_range(1, max_row);
-            if !free(0, sy) {
-                continue;
+        let edge = |t: IVec2| t.x == 0 || t.x == w - 1 || t.y == 0;
+        // Шаг за край — снаружи поля.
+        let outside = |t: IVec2| {
+            let c = center(t);
+            if t.y == 0 && t.x != 0 && t.x != w - 1 {
+                c - vec2(0.0, ts * 1.5)
+            } else if t.x == 0 {
+                c - vec2(ts * 1.5, 0.0)
+            } else {
+                c + vec2(ts * 1.5, 0.0)
             }
-            let idx = |x: i32, y: i32| (x + y * w) as usize;
-            let mut prev: Vec<i32> = vec![-2; (w * h) as usize];
-            let mut q = VecDeque::new();
-            prev[idx(0, sy)] = -1;
-            q.push_back(ivec2(0, sy));
-            let mut ends = Vec::new();
-            while let Some(c) = q.pop_front() {
-                if c.x == w - 1 {
-                    ends.push(c);
-                }
-                // Чуть перемешать порядок соседей — пути разнообразнее.
-                let mut dirs = [ivec2(1, 0), ivec2(0, 1), ivec2(0, -1), ivec2(-1, 0)];
-                if rand::gen_range(0, 2) == 0 {
-                    dirs.swap(1, 2);
-                }
-                for d in dirs {
-                    let n = c + d;
-                    if n.y < max_row && free(n.x, n.y) && prev[idx(n.x, n.y)] == -2 {
-                        prev[idx(n.x, n.y)] = idx(c.x, c.y) as i32;
-                        q.push_back(n);
-                    }
-                }
+        };
+        let avg = self.tuning.run_speed.max(0.5);
+        let mut legs: Vec<Leg> = Vec::new();
+        let add_path = |legs: &mut Vec<Leg>, tiles: &[IVec2], speed: f32| {
+            for w2 in tiles.windows(2) {
+                legs.push(Leg { a: center(w2[0]), b: center(w2[1]), dur: 1.0 / (speed) });
             }
-            if ends.is_empty() {
-                continue;
-            }
-            let mut cur = ends[rand::gen_range(0, ends.len())];
-            let mut tiles = vec![cur];
-            while prev[idx(cur.x, cur.y)] >= 0 {
-                let p = prev[idx(cur.x, cur.y)] as usize;
-                cur = ivec2(p as i32 % w, p as i32 / w);
-                tiles.push(cur);
-            }
-            tiles.reverse();
-            // Выбегает из-за левого края и убегает за правый.
-            let mut path = vec![center(tiles[0]) - vec2(ts * 1.5, 0.0)];
-            path.extend(tiles.iter().map(|t| center(*t)));
-            path.push(center(*tiles.last().unwrap()) + vec2(ts * 1.5, 0.0));
-            return path;
+        };
+        // Откуда выбегает: случайная свободная клетка на краю.
+        let edges: Vec<IVec2> = (0..w)
+            .flat_map(|x| (0..h).map(move |y| ivec2(x, y)))
+            .filter(|t| edge(*t) && self.runner_free(*t))
+            .collect();
+        if edges.is_empty() {
+            let y = (h as f32 / 3.0) * ts;
+            return vec![Leg { a: vec2(-ts, y), b: vec2(w as f32 * ts + ts, y), dur: (w as f32 + 2.0) / avg }];
         }
-        let y = (rand::gen_range(2, max_row) as f32 + 0.5) * ts;
-        vec![vec2(-ts * 1.5, y), vec2(w as f32 * ts + ts * 1.5, y)]
+        let start = edges[rand::gen_range(0, edges.len())];
+        legs.push(Leg { a: outside(start), b: center(start), dur: 1.5 / avg });
+        let mut cur = start;
+        let points = self.tuning.run_waypoints.max(1);
+        for _ in 0..points {
+            let so_far: f32 = legs.iter().map(|l| l.dur).sum();
+            if so_far > 14.0 {
+                break;
+            }
+            // Следующая точка — в 5–10 клетках (не рядом и не через всю карту).
+            let near = |t: IVec2| {
+                let d = (t - cur).abs();
+                (5..=10).contains(&d.max_element()) && d.x + d.y <= 14
+            };
+            let Some(path) = self.runner_bfs(cur, near) else { break };
+            let speed = avg * rand::gen_range(0.6, 1.4);
+            add_path(&mut legs, &path, speed);
+            cur = *path.last().unwrap();
+            // Иногда — остановиться и оглядеться.
+            if rand::gen_range(0, 10) < 3 {
+                let c = center(cur);
+                legs.push(Leg { a: c, b: c, dur: rand::gen_range(0.4, 1.0) });
+            }
+        }
+        // И убежать за случайный край.
+        if let Some(path) = self.runner_bfs(cur, edge) {
+            add_path(&mut legs, &path, avg * rand::gen_range(0.8, 1.3));
+            let last = *path.last().unwrap();
+            legs.push(Leg { a: center(last), b: outside(last), dur: 1.5 / avg });
+        }
+        legs
     }
 
-    /// Кадр забега: бег по пути, проверка попаданий, конец.
+    /// Кадр забега: бег по маршруту, проверка попаданий, конец.
     pub(crate) fn run_tick(&mut self, dt: f32) {
         let ts = self.tile_size;
-        let speed = self.tuning.run_speed.max(0.5) * ts;
         let child_id = self.players.get(self.child).map(|p| p.tank.id);
         let Some(Show::Run(r)) = &mut self.show else { return };
         r.t += dt;
@@ -155,26 +231,13 @@ impl Game {
             }
             return;
         }
-        r.dist += speed * dt;
-        if r.dist >= r.length() {
-            if r.laps_left == 0 {
-                // Убежал.
-                self.show = None;
-                return;
-            }
-            r.laps_left -= 1;
-            r.dist = 0.0;
-            r.path = Vec::new();
+        if r.t >= r.total() {
+            // Убежал.
+            self.show = None;
+            return;
         }
-        let need_path = r.path.is_empty();
-        if need_path {
-            let path = self.runner_path();
-            let Some(Show::Run(r)) = &mut self.show else { return };
-            r.path = path;
-        }
-        let Some(Show::Run(r)) = &mut self.show else { return };
         // Попадание: волшебная пуля ребёнка в бегуна.
-        let c = r.pos();
+        let (c, _) = r.pos();
         let (hw, hh) = (ts * 0.7, ts * 0.9);
         let mut hit = false;
         for b in self.bullets.iter_mut().filter(|b| b.alive && b.ghost && Some(b.owner_id) == child_id) {
@@ -218,10 +281,22 @@ impl Game {
             }
             return;
         }
-        let c = r.pos();
+        let (c, left) = r.pos();
         // Мишень вокруг — видно, куда стрелять.
         let pulse = 0.5 + 0.5 * (r.t * 6.0).sin();
         draw_circle_lines(c.x, c.y, ts * (1.1 + 0.1 * pulse), 2.0, Color::new(1.0, 0.3, 0.3, 0.7));
-        draw_runner(r.kind, c, s, r.t, RunPose::Run);
+        if left {
+            // Бежит влево — рисуем отражённым: камера, зеркальная по x
+            // относительно бегуна.
+            let cam = super::hud::game_camera(ts, self.map.width, self.map.height);
+            let mut m = super::hud::game_camera(ts, self.map.width, self.map.height);
+            m.target.x = 2.0 * c.x - cam.target.x;
+            m.zoom.x = -cam.zoom.x;
+            set_camera(&m);
+            draw_runner(r.kind, c, s, r.t, RunPose::Run);
+            set_camera(&cam);
+        } else {
+            draw_runner(r.kind, c, s, r.t, RunPose::Run);
+        }
     }
 }
