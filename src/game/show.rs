@@ -4,9 +4,11 @@
 //! Стройка длится `build_time` секунд (по умолчанию 5).
 //!
 //! Представления:
-//! 1. «Стройка»: строители перестраивают карту — ставят фигуры из кирпича
-//!    и бетона (от половинки тайла до фигур на несколько тайлов) и ломают
-//!    куски кирпичных стен. Пока идёт стройка, места будущих фигур заняты
+//! 1. «Стройка»: строители кардинально перестраивают карту — ставят фигуры
+//!    из кирпича и бетона (от половинки тайла до фигур на несколько тайлов),
+//!    ломают куски кирпичных стен, проводят реки (с бродами), кладут лёд,
+//!    сажают лес, насыпают песок и убирают старые воду, лес, лёд и песок.
+//!    Карта всегда остаётся проходимой. Пока идёт стройка, места будущих фигур заняты
 //!    (`GameMap::reserved`): танки туда не заезжают.
 //! 2. «Бегун» — мишень для ребёнка, см. runner_show.rs.
 
@@ -61,9 +63,13 @@ pub struct Cell {
 // Расписание одного строителя (секунды от его выхода).
 const WALK: f32 = 1.3;
 const HAMMER: f32 = 0.6;
-/// Сколько фигур строят и сколько раз ломают за одну стройку.
-const BUILD_JOBS: usize = 5;
-const BREAK_JOBS: usize = 3;
+/// Сколько за одну стройку: фигур из кирпича и бетона, сломанных кусков
+/// стен, новых участков земли (река, лёд, лес, песок) и убранных (осушить,
+/// вырубить, расчистить).
+const BUILD_JOBS: usize = 7;
+const BREAK_JOBS: usize = 5;
+const TERRAIN_JOBS: usize = 4;
+const CLEAR_JOBS: usize = 2;
 
 /// Фигуры для стройки (тайлы от угла). Поворачиваются и отражаются.
 const SHAPES: &[&[(i32, i32)]] = &[
@@ -79,6 +85,11 @@ const SHAPES: &[&[(i32, i32)]] = &[
     &[(0, 0), (1, 0), (1, 1), (2, 1), (2, 2)],
     &[(0, 0), (2, 0), (1, 1), (0, 2), (2, 2)],
     &[(0, 0), (1, 0), (2, 0), (3, 0), (0, 1), (3, 1)],
+    &[(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)],
+    &[(0, 0), (1, 0), (2, 0), (0, 1), (2, 1), (0, 2), (1, 2), (2, 2)],
+    &[(0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2)],
+    &[(2, 0), (2, 1), (0, 2), (1, 2), (2, 2), (3, 2), (4, 2), (2, 3), (2, 4)],
+    &[(0, 0), (1, 0), (2, 0), (3, 0), (3, 1), (3, 2), (2, 2), (1, 2)],
 ];
 
 /// Половинки и три четверти кирпичного тайла (биты четвертинок).
@@ -195,7 +206,124 @@ impl Game {
         None
     }
 
-    /// Что сломать: кусок существующей кирпичной стены (2–6 соседних
+    /// Новый участок земли: река (извилистая полоса в 2 тайла с бродами —
+    /// чтобы не перегородить карту) или пятно льда, леса или песка.
+    fn plan_terrain(&self, what: Tile, taken: &[IVec2]) -> Option<Vec<Cell>> {
+        let (w, h) = (self.map.width, self.map.height);
+        let free = |t: IVec2| self.buildable(t) && !taken.iter().any(|q| (q.x - t.x).abs() <= 1 && (q.y - t.y).abs() <= 1);
+        for _ in 0..40 {
+            let mut tiles: Vec<IVec2> = Vec::new();
+            if what == Tile::Water {
+                let horizontal = rand::gen_range(0, 2) == 0;
+                let mut p = ivec2(rand::gen_range(2, w - 2), rand::gen_range(2, h - 8));
+                let len = rand::gen_range(8, 15);
+                let ford = rand::gen_range(5, 8);
+                for k in 0..len {
+                    // Брод — два тайла суши через каждые несколько.
+                    if k % ford < ford - 2 {
+                        let side = if horizontal { ivec2(0, 1) } else { ivec2(1, 0) };
+                        tiles.push(p);
+                        tiles.push(p + side);
+                    }
+                    let along = if horizontal { ivec2(1, 0) } else { ivec2(0, 1) };
+                    let across = if horizontal { ivec2(0, 1) } else { ivec2(1, 0) };
+                    p += along;
+                    if rand::gen_range(0, 4) == 0 {
+                        p += if rand::gen_range(0, 2) == 0 { across } else { -across };
+                    }
+                }
+            } else {
+                let c = vec2(rand::gen_range(2.0, w as f32 - 2.0), rand::gen_range(2.0, h as f32 - 6.0));
+                let (rx, ry) = (rand::gen_range(1.5, 3.2), rand::gen_range(1.5, 3.2));
+                for y in (c.y - ry) as i32..=(c.y + ry) as i32 + 1 {
+                    for x in (c.x - rx) as i32..=(c.x + rx) as i32 + 1 {
+                        let d = (vec2(x as f32 + 0.5, y as f32 + 0.5) - c) / vec2(rx, ry);
+                        if d.length() <= 1.0 {
+                            tiles.push(ivec2(x, y));
+                        }
+                    }
+                }
+            }
+            tiles.retain(|t| free(*t));
+            tiles.dedup();
+            if tiles.len() >= 5 {
+                return Some(tiles.into_iter().map(|tile| Cell { tile, what, mask: 0 }).collect());
+            }
+        }
+        None
+    }
+
+    /// Что убрать из земли: кусок воды, леса, льда или песка (осушить,
+    /// вырубить, расчистить) — 4–10 соседних тайлов одного вида.
+    fn plan_clear(&self, taken: &[IVec2]) -> Option<Vec<Cell>> {
+        let (w, h) = (self.map.width, self.map.height);
+        for _ in 0..80 {
+            let start = ivec2(rand::gen_range(0, w), rand::gen_range(0, h));
+            let kind = self.map.get_tile(start.x, start.y);
+            if !matches!(kind, Tile::Water | Tile::Forest | Tile::Ice | Tile::Sand) {
+                continue;
+            }
+            let ok = |t: IVec2| self.map.get_tile(t.x, t.y) == kind && !taken.iter().any(|q| (q.x - t.x).abs() <= 1 && (q.y - t.y).abs() <= 1);
+            if !ok(start) {
+                continue;
+            }
+            let want = rand::gen_range(4, 11);
+            let mut got = vec![start];
+            let mut i = 0;
+            while got.len() < want && i < got.len() {
+                let c = got[i];
+                for d in [ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)] {
+                    let n = c + d;
+                    if got.len() < want && !got.contains(&n) && ok(n) {
+                        got.push(n);
+                    }
+                }
+                i += 1;
+            }
+            return Some(got.into_iter().map(|tile| Cell { tile, what: Tile::Empty, mask: 0 }).collect());
+        }
+        None
+    }
+
+    /// Проходима ли карта после стройки: танк (2x2) может доехать от старта
+    /// игрока до остальных стартов и до всех точек появления врагов.
+    /// Кирпич считается проходимым (его можно прострелить), бетон и вода —
+    /// нет.
+    fn still_connected(&self, plans: &[(bool, Vec<Cell>)]) -> bool {
+        let (w, h) = (self.map.width, self.map.height);
+        let mut tiles = self.map.tiles.clone();
+        for (build, cells) in plans {
+            for c in cells {
+                let idx = (c.tile.x + c.tile.y * w) as usize;
+                let cur = tiles[idx];
+                let ok = if *build { open_ground(cur) || (c.what != Tile::Brick && c.what != Tile::Steel && c.what != Tile::Water) } else { cur != Tile::Steel && cur != Tile::Eagle };
+                if ok {
+                    tiles[idx] = c.what;
+                }
+            }
+        }
+        let solid = |x: i32, y: i32| x < 0 || y < 0 || x >= w || y >= h || matches!(tiles[(x + y * w) as usize], Tile::Steel | Tile::Water | Tile::Eagle);
+        let open = |p: IVec2| !(solid(p.x, p.y) || solid(p.x + 1, p.y) || solid(p.x, p.y + 1) || solid(p.x + 1, p.y + 1));
+        let Some(start) = self.players.first().map(|p| p.spawn_tile) else { return true };
+        let mut seen = vec![false; (w * h) as usize];
+        let mut q = std::collections::VecDeque::new();
+        seen[(start.x + start.y * w) as usize] = true;
+        q.push_back(start);
+        while let Some(c) = q.pop_front() {
+            for d in [ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)] {
+                let n = c + d;
+                if n.x >= 0 && n.y >= 0 && n.x < w - 1 && n.y < h - 1 && !seen[(n.x + n.y * w) as usize] && open(n) {
+                    seen[(n.x + n.y * w) as usize] = true;
+                    q.push_back(n);
+                }
+            }
+        }
+        let mut targets: Vec<IVec2> = self.spawner.spawn_points().to_vec();
+        targets.extend(self.players.iter().map(|p| p.spawn_tile));
+        targets.iter().all(|t| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && seen[(t.x + t.y * w) as usize])
+    }
+
+    /// Что сломать: кусок существующей кирпичной стены (4–10 соседних
     /// тайлов), иногда не целиком — по половинке тайла. Стены штаба, бетон
     /// (в т.ч. домики) и стены у точек появления не трогаем.
     fn plan_break(&self, taken: &[IVec2]) -> Option<Vec<Cell>> {
@@ -212,7 +340,7 @@ impl Game {
             if !ok(start) {
                 continue;
             }
-            let want = rand::gen_range(2, 7);
+            let want = rand::gen_range(4, 11);
             let mut got = vec![start];
             let mut i = 0;
             while got.len() < want && i < got.len() {
@@ -237,21 +365,49 @@ impl Game {
         None
     }
 
-    /// Бонус «Стройка»: строители ставят фигуры из кирпича и бетона и ломают
-    /// часть стен — карта заметно меняется. Места будущих фигур сразу
-    /// заняты для танков.
+    /// Бонус «Стройка»: строители перестраивают карту — ставят фигуры из
+    /// кирпича и бетона, ломают стены, проводят реки, кладут лёд, сажают лес,
+    /// насыпают песок и убирают старые воду, лес, лёд, песок. Карта
+    /// остаётся проходимой (см. `still_connected`). Места будущих стен и
+    /// воды сразу заняты для танков.
     pub(crate) fn start_build_show(&mut self) {
         let kind = self.builders.pick();
         let ts = self.tile_size;
         let field_w = self.map.width as f32 * ts;
         let mut taken: Vec<IVec2> = Vec::new();
         let mut plans: Vec<(bool, Vec<Cell>)> = Vec::new();
-        for i in 0..(BUILD_JOBS + BREAK_JOBS) {
-            let build = i < BUILD_JOBS;
-            let plan = if build { self.plan_build(&taken) } else { self.plan_break(&taken) };
+        // Что строить (true — ставить, false — убирать) и как.
+        let mut todo: Vec<(bool, Option<Tile>)> = Vec::new();
+        todo.extend((0..BUILD_JOBS).map(|_| (true, None)));
+        todo.extend((0..BREAK_JOBS).map(|_| (false, None)));
+        for k in 0..TERRAIN_JOBS {
+            // Река — в каждой стройке почти всегда одна.
+            let what = if k == 0 && rand::gen_range(0, 10) < 8 {
+                Tile::Water
+            } else {
+                [Tile::Ice, Tile::Forest, Tile::Sand][rand::gen_range(0, 3)]
+            };
+            todo.push((true, Some(what)));
+        }
+        todo.extend((0..CLEAR_JOBS).map(|_| (false, Some(Tile::Empty))));
+        for (build, terrain) in todo {
+            let plan = match (build, terrain) {
+                (true, None) => self.plan_build(&taken),
+                (true, Some(t)) => self.plan_terrain(t, &taken),
+                (false, None) => self.plan_break(&taken),
+                (false, Some(_)) => self.plan_clear(&taken),
+            };
             if let Some(cells) = plan {
                 taken.extend(cells.iter().map(|c| c.tile));
                 plans.push((build, cells));
+            }
+        }
+        // Не перегородить карту: если стало непроходимо — убираем бетон и
+        // реки с конца, пока не станет проходимо.
+        if self.still_connected(&[]) {
+            while !self.still_connected(&plans) {
+                let Some(i) = plans.iter().rposition(|(b, c)| *b && c.iter().any(|c| matches!(c.what, Tile::Steel | Tile::Water))) else { break };
+                plans.remove(i);
             }
         }
         let n = plans.len();
@@ -272,7 +428,7 @@ impl Game {
             let half_w = (hi.x - lo.x + 1) as f32 * ts / 2.0;
             let from_x = if center.x < field_w / 2.0 { ts * 0.6 } else { field_w - ts * 0.6 };
             if build {
-                for c in &cells {
+                for c in cells.iter().filter(|c| matches!(c.what, Tile::Brick | Tile::Steel | Tile::Water)) {
                     self.map.set_reserved(c.tile.x, c.tile.y, true);
                 }
             }
@@ -346,7 +502,7 @@ impl Game {
                 if !open_ground(self.map.get_tile(x, y)) {
                     continue;
                 }
-            } else if self.map.get_tile(x, y) != Tile::Brick {
+            } else if !matches!(self.map.get_tile(x, y), Tile::Brick | Tile::Water | Tile::Forest | Tile::Ice | Tile::Sand) {
                 continue;
             }
             self.map.set_tile(x, y, c.what);
@@ -404,8 +560,15 @@ impl Game {
                         for c in &j.cells {
                             let p = c.tile.as_vec2() * ts;
                             if j.build {
-                                // Растёт снизу вверх: кирпич — рыжий, бетон — серый.
-                                let col = if c.what == Tile::Steel { Color::new(0.75, 0.75, 0.8, 0.85) } else { Color::new(0.8, 0.38, 0.12, 0.85) };
+                                // Растёт снизу вверх, своим цветом.
+                                let col = match c.what {
+                                    Tile::Steel => Color::new(0.75, 0.75, 0.8, 0.85),
+                                    Tile::Water => Color::new(0.2, 0.45, 0.95, 0.85),
+                                    Tile::Ice => Color::new(0.8, 0.95, 1.0, 0.85),
+                                    Tile::Forest => Color::new(0.2, 0.65, 0.2, 0.85),
+                                    Tile::Sand => Color::new(0.9, 0.8, 0.5, 0.85),
+                                    _ => Color::new(0.8, 0.38, 0.12, 0.85),
+                                };
                                 draw_rectangle(p.x, p.y + ts * (1.0 - k), ts, ts * k, col);
                             } else {
                                 // Трещины по ломаемым кирпичам.
