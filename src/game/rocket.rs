@@ -26,6 +26,10 @@
 //!    мешают — ребёнок торопится и не должен упираться). Бонусы действуют
 //!    как обычно (звезда — +1 звезда ребёнку).
 //!    Через `planet_time` секунд — домой.
+//!    Вместо планеты ракета может привезти в небо (танк — самолёт, внизу
+//!    кроны деревьев, облака и ветер; обитатели — птички) или под воду
+//!    (танк — батискаф; водоросли, рачки, осьминог, скаты, вдалеке акула
+//!    или кит; обитатели — рыбки). Правила бонусов те же. См. worlds.rs.
 //! 4. Посадка: ракета прилетает на то же место, затемнение уходит.
 //! 5. Разморозка: игра плавно разгоняется от полной остановки до обычной
 //!    скорости за `rocket_thaw_time` секунд — чтобы ребёнок успел найти
@@ -38,6 +42,7 @@ use crate::entities::tank::{Tank, MAX_RANK};
 use crate::map::{GameMap, Tile};
 use crate::sound::Sfx;
 use super::quiz::{self, Question, View};
+use super::worlds::{self, Decor, Place};
 use super::state::{player_color, Game};
 
 /// Взлёт и посадка, секунд.
@@ -152,6 +157,12 @@ impl PlanetKind {
 /// Сцена на планете.
 struct Planet {
     kind: PlanetKind,
+    /// Планета, небо или море.
+    place: Place,
+    /// Размер поля, пиксели.
+    field: Vec2,
+    /// Облака, ветер, пузыри, рачки… (только для красоты).
+    decor: Vec<Decor>,
     /// Центр и радиус планеты, пиксели (по ней можно ездить).
     c: Vec2,
     r: f32,
@@ -347,6 +358,7 @@ impl Game {
             }
             Phase::Planet(pl) => {
                 pl.left -= dt;
+                worlds::move_decor(&mut pl.decor, field, ts, dt);
                 trip.tank.update(dt, desired, &trip.map, &[], ts);
                 // Ураганы дрейфуют (просто для красоты — танку не мешают).
                 for s in pl.storms.iter_mut() {
@@ -378,12 +390,7 @@ impl Game {
                         a.turn = rand::gen_range(0.8, 2.2);
                     }
                     a.pos += a.vel * dt;
-                    let off = a.pos - pl.c;
-                    if off.length() > pl.r - ts * 1.2 {
-                        let n = off.normalize_or_zero();
-                        a.vel -= 2.0 * a.vel.dot(n).max(0.0) * n;
-                        a.pos = pl.c + n * (pl.r - ts * 1.2);
-                    }
+                    keep_inside(pl.place, pl.c, pl.r, pl.field, a, ts);
                 }
                 // Попадания: инопланетянин хлопает, на его месте — бонус
                 // (если ещё есть что дать), прилетает новый.
@@ -469,12 +476,15 @@ impl Game {
     fn new_planet(&self, trip: &mut Trip, field: Vec2) -> Planet {
         let ts = self.tile_size;
         let kind = PlanetKind::ALL[rand::gen_range(0, PlanetKind::ALL.len())];
+        let place = [Place::Space, Place::Sky, Place::Sea][rand::gen_range(0, 3)];
         let c = field / 2.0;
         // Сатурн поменьше — вокруг кольца.
         let r = if kind == PlanetKind::Saturn { field.x * 0.36 } else { field.x * 0.48 };
         let mut craters: Vec<(Vec2, f32)> = Vec::new();
         let mut storms: Vec<Storm> = Vec::new();
-        if kind.gas() {
+        if place != Place::Space {
+            // Небо и море: ни кратеров, ни ураганов.
+        } else if kind.gas() {
             for _ in 0..4 {
                 let a = rand::gen_range(0.0, std::f32::consts::TAU);
                 let d = rand::gen_range(0.35, 0.75) * r;
@@ -509,7 +519,7 @@ impl Game {
                 let outside = (p - c).length() > r - ts * 0.3;
                 // Кратеры — только рисунок: ребёнок торопится, и упираться
                 // в них обидно. Не проехать только за край планеты.
-                if outside {
+                if outside && place == Place::Space {
                     map.set_tile(x, y, Tile::Water);
                 }
             }
@@ -520,6 +530,9 @@ impl Game {
         // Бонусов со старта нет — только инопланетяне.
         let mut pl = Planet {
             kind,
+            place,
+            field,
+            decor: worlds::make_decor(place, field, ts),
             c,
             r,
             left: self.tuning.planet_time,
@@ -603,12 +616,21 @@ impl Game {
                 true
             }
             Phase::Planet(pl) => {
-                draw_rectangle(0.0, 0.0, field.x, field.y, Color::new(0.01, 0.01, 0.04, 1.0));
-                for (p, sp, sz) in &trip.sky {
-                    let q = *p * field;
-                    draw_circle(q.x, q.y, sz * 0.6, Color::new(1.0, 1.0, 1.0, 0.3 + sp * 0.5));
+                let now = get_time() as f32;
+                let cam = super::hud::game_camera(ts, self.map.width, self.map.height);
+                worlds::clip_to_field(&cam, field);
+                match pl.place {
+                    Place::Space => {
+                        draw_rectangle(0.0, 0.0, field.x, field.y, Color::new(0.01, 0.01, 0.04, 1.0));
+                        for (p, sp, sz) in &trip.sky {
+                            let q = *p * field;
+                            draw_circle(q.x, q.y, sz * 0.6, Color::new(1.0, 1.0, 1.0, 0.3 + sp * 0.5));
+                        }
+                        draw_planet(pl, ts);
+                    }
+                    Place::Sky => worlds::draw_sky(&pl.decor, field, ts, now),
+                    Place::Sea => worlds::draw_sea(&pl.decor, field, ts, now),
                 }
-                draw_planet(pl, ts);
                 for (k, p) in &pl.bonuses {
                     let s = self.tank_size;
                     let blink = 0.75 + 0.25 * (get_time() as f32 * 6.0).sin();
@@ -617,25 +639,48 @@ impl Game {
                     draw_rectangle_lines(p.x + 1.0, p.y + 1.0, s - 2.0, s - 2.0, s * 0.05, Color::new(ac.r, ac.g, ac.b, blink));
                     draw_bonus_icon(*k, p.x + s * 0.12, p.y + s * 0.12, s * 0.76);
                 }
-                let now = get_time() as f32;
+                let tank = &trip.tank;
+                let tc = tank.pos + vec2(tank.size, tank.size) / 2.0;
+                let body = player_color(tank.player_slot as usize);
                 for a in &pl.aliens {
-                    draw_alien(a, ts, now);
+                    let left = a.vel.x < 0.0;
+                    match pl.place {
+                        Place::Space => draw_alien(a, ts, now),
+                        Place::Sky => worlds::draw_bird(a.pos, ts * 2.0, a.seed, now, left),
+                        Place::Sea => worlds::draw_fish(a.pos, ts * 2.0, a.seed, now, left),
+                    }
                 }
-                trip.tank.draw();
+                match pl.place {
+                    Place::Space => tank.draw(),
+                    Place::Sky => worlds::draw_plane(tc, tank.size * 1.15, tank.direction, body, now),
+                    Place::Sea => worlds::draw_sub(tc, tank.size * 1.1, tank.direction, body, now),
+                }
                 for (p, _) in &pl.shots {
                     draw_circle(p.x, p.y, ts * 0.16, Color::new(1.0, 1.0, 0.6, 1.0));
                 }
+                // Хлопок: зелёные искры, белые пёрышки или пузыри.
+                let pop = match pl.place {
+                    Place::Space => Color::new(0.6, 1.0, 0.4, 1.0),
+                    Place::Sky => Color::new(1.0, 1.0, 1.0, 1.0),
+                    Place::Sea => Color::new(0.7, 0.9, 1.0, 1.0),
+                };
                 for (p, t) in &pl.pops {
                     let k = t / 0.6;
                     for j in 0..8 {
                         let ang = j as f32 / 8.0 * std::f32::consts::TAU;
                         let q = *p + vec2(ang.cos(), ang.sin()) * ts * 1.5 * k;
-                        draw_circle(q.x, q.y, ts * 0.18 * (1.0 - k), Color::new(0.6, 1.0, 0.4, 1.0 - k));
+                        let c = Color::new(pop.r, pop.g, pop.b, 1.0 - k);
+                        if pl.place == Place::Sea {
+                            draw_circle_lines(q.x, q.y, ts * 0.25 * (0.5 + k), 2.0, c);
+                        } else {
+                            draw_circle(q.x, q.y, ts * 0.18 * (1.0 - k), c);
+                        }
                     }
                 }
                 for s in &pl.storms {
                     draw_storm(s, now);
                 }
+                worlds::unclip();
                 // Сколько времени осталось — полоска сверху (без цифр).
                 let k = (pl.left / self.tuning.planet_time.max(0.01)).clamp(0.0, 1.0);
                 let col = if k > 0.3 { Color::new(0.4, 0.9, 1.0, 0.9) } else { Color::new(1.0, 0.4, 0.3, 0.9) };
@@ -826,15 +871,52 @@ fn draw_stretched_tank(tank: &Tank, c: Vec2, len: f32, width: f32, angle: f32, f
 fn new_alien(pl: &Planet, tank: Vec2, ts: f32) -> Alien {
     let tc = tank + vec2(ts, ts);
     let mut pos = pl.c;
+    let (lo, hi) = area(pl.place, pl.field, ts);
     for _ in 0..50 {
-        let ang = rand::gen_range(0.0, std::f32::consts::TAU);
-        let d = rand::gen_range(0.2, 1.0) * (pl.r - ts * 1.5);
-        pos = pl.c + vec2(ang.cos(), ang.sin()) * d;
+        pos = if pl.place == Place::Space {
+            let ang = rand::gen_range(0.0, std::f32::consts::TAU);
+            let d = rand::gen_range(0.2, 1.0) * (pl.r - ts * 1.5);
+            pl.c + vec2(ang.cos(), ang.sin()) * d
+        } else {
+            vec2(rand::gen_range(lo.x, hi.x), rand::gen_range(lo.y, hi.y))
+        };
         if (pos - tc).length() > ts * 4.0 {
             break;
         }
     }
     Alien { pos, vel: Vec2::ZERO, turn: 0.0, seed: rand::gen_range(0.0, 100.0) }
+}
+
+/// Где летают птички и плавают рыбки: не у самого края, птички — над
+/// кронами, рыбки — над песком.
+fn area(place: Place, field: Vec2, ts: f32) -> (Vec2, Vec2) {
+    let bottom = match place {
+        Place::Sky => ts * 3.0,
+        Place::Sea => ts * 2.5,
+        Place::Space => ts * 1.2,
+    };
+    (vec2(ts * 1.2, ts * 1.6), vec2(field.x - ts * 1.2, field.y - bottom))
+}
+
+/// Обитатель не уходит с планеты (с поля) — отскакивает от края.
+fn keep_inside(place: Place, c: Vec2, r: f32, field: Vec2, a: &mut Alien, ts: f32) {
+    if place == Place::Space {
+        let off = a.pos - c;
+        if off.length() > r - ts * 1.2 {
+            let n = off.normalize_or_zero();
+            a.vel -= 2.0 * a.vel.dot(n).max(0.0) * n;
+            a.pos = c + n * (r - ts * 1.2);
+        }
+        return;
+    }
+    let (lo, hi) = area(place, field, ts);
+    if (a.pos.x < lo.x && a.vel.x < 0.0) || (a.pos.x > hi.x && a.vel.x > 0.0) {
+        a.vel.x = -a.vel.x;
+    }
+    if (a.pos.y < lo.y && a.vel.y < 0.0) || (a.pos.y > hi.y && a.vel.y > 0.0) {
+        a.vel.y = -a.vel.y;
+    }
+    a.pos = a.pos.clamp(lo, hi);
 }
 
 /// Инопланетянин: зелёный (или сиреневый) малыш с антеннами и большими
