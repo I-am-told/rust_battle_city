@@ -15,13 +15,16 @@
 //!    (просто наехать мало — вдруг случайно). Время не ограничено; неверный
 //!    ответ лопается, верный становится чёрной дырой и затягивает ракету.
 //! 3. Планета: всё поле — одна планета Солнечной системы целиком (случайная,
-//!    без подписи). На ней только танк ребёнка и `planet_bonuses` бонусов
-//!    (звёзд за всё время — `planet_stars`, остальные — обычные бонусы;
-//!    граната, лопата и часы — не больше одной за полёт).
-//!    Взял бонус — в случайном месте появляется следующий. На каменистых
-//!    планетах кратеры, на газовых — ураганы (только для красоты: движению
-//!    не мешают — ребёнок торопится и не должен упираться).
-//!    Бонусы действуют как обычно (звезда — +1 звезда ребёнку).
+//!    без подписи). На ней танк ребёнка и `planet_aliens` инопланетян —
+//!    бродят и никому не вредят. Ребёнок в них стреляет; попал — на месте
+//!    инопланетянина выпадает бонус и прилетает новый инопланетянин.
+//!    Бонусов со старта нет. Какие выпадают (см. `planet_drop`): граната,
+//!    лопата, часы и щит — по одному разу за полёт; звезда — пока у ребёнка
+//!    не максимум звёзд; жизнь — пока жизней меньше `planet_max_lives`.
+//!    Кончились — инопланетяне просто для стрельбы. На каменистых планетах
+//!    кратеры, на газовых — ураганы (только для красоты: движению не
+//!    мешают — ребёнок торопится и не должен упираться). Бонусы действуют
+//!    как обычно (звезда — +1 звезда ребёнку).
 //!    Через `planet_time` секунд — домой.
 //! 4. Посадка: ракета прилетает на то же место, затемнение уходит.
 //! 5. Разморозка: игра плавно разгоняется от полной остановки до обычной
@@ -31,7 +34,7 @@
 use macroquad::prelude::*;
 use crate::entities::bonus::{draw_bonus_icon, BonusKind};
 use crate::entities::direction::Direction;
-use crate::entities::tank::Tank;
+use crate::entities::tank::{Tank, MAX_RANK};
 use crate::map::{GameMap, Tile};
 use crate::sound::Sfx;
 use super::quiz::{self, Question, View};
@@ -159,13 +162,29 @@ struct Planet {
     storms: Vec<Storm>,
     /// Бонусы на планете: вид и левый верхний угол (пиксели).
     bonuses: Vec<(BonusKind, Vec2)>,
-    /// Следующие бонусы по очереди.
-    queue: Vec<BonusKind>,
+    /// Какие одноразовые бонусы уже выпадали (граната, лопата, часы, щит).
+    dropped: Vec<BonusKind>,
+    /// Инопланетяне.
+    aliens: Vec<Alien>,
+    /// Пули ребёнка: место, скорость (пиксели).
+    shots: Vec<(Vec2, Vec2)>,
+    /// Хлопки от попаданий: место, сколько прошло.
+    pops: Vec<(Vec2, f32)>,
     /// Узор поверхности (пятна, материки, облака): центр, радиус, цвет.
     spots: Vec<(Vec2, f32, Color)>,
 }
 
-/// Ураган на газовой планете: дрейфует и сдувает танк.
+/// Инопланетянин: бродит по планете, никому не вредит.
+struct Alien {
+    pos: Vec2,
+    vel: Vec2,
+    /// Когда сменить направление, секунд.
+    turn: f32,
+    /// Для покачивания и цвета.
+    seed: f32,
+}
+
+/// Ураган на газовой планете: дрейфует (для красоты).
 struct Storm {
     pos: Vec2,
     vel: Vec2,
@@ -339,7 +358,62 @@ impl Game {
                         s.pos = pl.c + n * (pl.r - s.r * 0.6);
                     }
                 }
-                // Бонусы: взял — действует, на его место (в другом месте) — следующий.
+                // Выстрел ребёнка (не больше двух пуль сразу).
+                if fire && pl.shots.len() < 2 {
+                    let d = trip.tank.direction.vector().as_vec2();
+                    let c = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
+                    pl.shots.push((c + d * trip.tank.size * 0.55, d * ts * 12.0));
+                    self.sfx.push(Sfx::Shot);
+                }
+                for sh in pl.shots.iter_mut() {
+                    sh.0 += sh.1 * dt;
+                }
+                pl.shots.retain(|(p, _)| p.x > -ts && p.y > -ts && p.x < field.x + ts && p.y < field.y + ts);
+                // Инопланетяне бродят по планете.
+                for a in pl.aliens.iter_mut() {
+                    a.turn -= dt;
+                    if a.turn <= 0.0 {
+                        let ang = rand::gen_range(0.0, std::f32::consts::TAU);
+                        a.vel = vec2(ang.cos(), ang.sin()) * ts * rand::gen_range(1.2, 2.6);
+                        a.turn = rand::gen_range(0.8, 2.2);
+                    }
+                    a.pos += a.vel * dt;
+                    let off = a.pos - pl.c;
+                    if off.length() > pl.r - ts * 1.2 {
+                        let n = off.normalize_or_zero();
+                        a.vel -= 2.0 * a.vel.dot(n).max(0.0) * n;
+                        a.pos = pl.c + n * (pl.r - ts * 1.2);
+                    }
+                }
+                // Попадания: инопланетянин хлопает, на его месте — бонус
+                // (если ещё есть что дать), прилетает новый.
+                let hit_r = ts * 1.1;
+                let mut hits: Vec<Vec2> = Vec::new();
+                pl.shots.retain(|(p, _)| {
+                    if let Some(i) = pl.aliens.iter().position(|a| (a.pos - *p).length() < hit_r) {
+                        hits.push(pl.aliens[i].pos);
+                        pl.aliens.swap_remove(i);
+                        false
+                    } else {
+                        true
+                    }
+                });
+                for at in hits {
+                    pl.pops.push((at, 0.0));
+                    self.sfx.push(Sfx::EnemyBoom);
+                    if let Some(k) = self.planet_drop(pl) {
+                        let size = self.tank_size;
+                        let p = (at - vec2(size, size) / 2.0).clamp(vec2(0.0, 0.0), field - vec2(size, size));
+                        pl.bonuses.push((k, p));
+                    }
+                    let a = new_alien(pl, trip.tank.pos, ts);
+                    pl.aliens.push(a);
+                }
+                for pop in pl.pops.iter_mut() {
+                    pop.1 += dt;
+                }
+                pl.pops.retain(|p| p.1 < 0.6);
+                // Бонусы: взял — действует.
                 let (tp, tsz) = (trip.tank.pos, trip.tank.size);
                 let mut got: Vec<BonusKind> = Vec::new();
                 pl.bonuses.retain(|(k, p)| {
@@ -352,12 +426,6 @@ impl Game {
                 for k in got {
                     self.sfx.push(if k == BonusKind::Life { Sfx::LifeUp } else { Sfx::BonusPickup });
                     self.apply_bonus(child, k);
-                    if !pl.queue.is_empty() {
-                        let k = pl.queue.remove(0);
-                        if let Some(p) = planet_spot(pl, &trip.map, tp, ts) {
-                            pl.bonuses.push((k, p));
-                        }
-                    }
                 }
                 if pl.left <= 0.0 {
                     next = Some(Phase::Land);
@@ -449,27 +517,55 @@ impl Game {
         trip.map = map;
         place_tank_center(&mut trip.tank, field);
         let spots = surface(kind, c, r, ts);
-        // Звёзды и другие бонусы вперемешку. Граната, лопата и часы — по
-        // одной: взял — больше не будет. Жизни и каски могут повторяться.
-        let stars = self.tuning.planet_stars as usize;
-        let mut queue: Vec<BonusKind> = vec![BonusKind::Star; stars];
-        queue.extend([BonusKind::Grenade, BonusKind::Shovel, BonusKind::Timer]);
-        queue.extend([BonusKind::Life, BonusKind::Life, BonusKind::Helmet, BonusKind::Helmet]);
-        for i in (1..queue.len()).rev() {
-            queue.swap(i, rand::gen_range(0, i + 1));
-        }
-        let mut pl = Planet { kind, c, r, left: self.tuning.planet_time, craters, storms, bonuses: Vec::new(), queue, spots };
+        // Бонусов со старта нет — только инопланетяне.
+        let mut pl = Planet {
+            kind,
+            c,
+            r,
+            left: self.tuning.planet_time,
+            craters,
+            storms,
+            bonuses: Vec::new(),
+            dropped: Vec::new(),
+            aliens: Vec::new(),
+            shots: Vec::new(),
+            pops: Vec::new(),
+            spots,
+        };
         let tp = trip.tank.pos;
-        for _ in 0..self.tuning.planet_bonuses {
-            if pl.queue.is_empty() {
-                break;
-            }
-            if let Some(p) = planet_spot(&pl, &trip.map, tp, ts) {
-                let k = pl.queue.remove(0);
-                pl.bonuses.push((k, p));
-            }
+        for _ in 0..self.tuning.planet_aliens.max(1) {
+            let a = new_alien(&pl, tp, ts);
+            pl.aliens.push(a);
         }
         pl
+    }
+
+    /// Какой бонус выпадет из сбитого инопланетянина (None — нечего дать):
+    /// граната, лопата, часы и щит — по одному разу за полёт; звезда — пока
+    /// у ребёнка (с учётом лежащих звёзд) не максимум; жизнь — пока жизней
+    /// (с лежащими) меньше `planet_max_lives`.
+    fn planet_drop(&self, pl: &mut Planet) -> Option<BonusKind> {
+        let lying = |k: BonusKind| pl.bonuses.iter().filter(|(b, _)| *b == k).count() as u32;
+        let mut can: Vec<BonusKind> = [BonusKind::Grenade, BonusKind::Shovel, BonusKind::Timer, BonusKind::Helmet]
+            .into_iter()
+            .filter(|k| !pl.dropped.contains(k))
+            .collect();
+        let rank = self.players.get(self.child).map(|p| p.tank.rank as u32).unwrap_or(MAX_RANK as u32);
+        if rank + lying(BonusKind::Star) < MAX_RANK as u32 {
+            can.push(BonusKind::Star);
+            can.push(BonusKind::Star);
+        }
+        if self.lives + lying(BonusKind::Life) < self.tuning.planet_max_lives {
+            can.push(BonusKind::Life);
+        }
+        if can.is_empty() {
+            return None;
+        }
+        let k = can[rand::gen_range(0, can.len())];
+        if !matches!(k, BonusKind::Star | BonusKind::Life) {
+            pl.dropped.push(k);
+        }
+        Some(k)
     }
 
     /// Нарисовать сцену космоса или планеты вместо карты. true — нарисовали
@@ -521,9 +617,24 @@ impl Game {
                     draw_rectangle_lines(p.x + 1.0, p.y + 1.0, s - 2.0, s - 2.0, s * 0.05, Color::new(ac.r, ac.g, ac.b, blink));
                     draw_bonus_icon(*k, p.x + s * 0.12, p.y + s * 0.12, s * 0.76);
                 }
+                let now = get_time() as f32;
+                for a in &pl.aliens {
+                    draw_alien(a, ts, now);
+                }
                 trip.tank.draw();
+                for (p, _) in &pl.shots {
+                    draw_circle(p.x, p.y, ts * 0.16, Color::new(1.0, 1.0, 0.6, 1.0));
+                }
+                for (p, t) in &pl.pops {
+                    let k = t / 0.6;
+                    for j in 0..8 {
+                        let ang = j as f32 / 8.0 * std::f32::consts::TAU;
+                        let q = *p + vec2(ang.cos(), ang.sin()) * ts * 1.5 * k;
+                        draw_circle(q.x, q.y, ts * 0.18 * (1.0 - k), Color::new(0.6, 1.0, 0.4, 1.0 - k));
+                    }
+                }
                 for s in &pl.storms {
-                    draw_storm(s, get_time() as f32);
+                    draw_storm(s, now);
                 }
                 // Сколько времени осталось — полоска сверху (без цифр).
                 let k = (pl.left / self.tuning.planet_time.max(0.01)).clamp(0.0, 1.0);
@@ -711,32 +822,50 @@ fn draw_stretched_tank(tank: &Tank, c: Vec2, len: f32, width: f32, angle: f32, f
     );
 }
 
-/// Свободное место для бонуса на планете (левый верхний угол, по сетке).
-fn planet_spot(pl: &Planet, map: &GameMap, tank: Vec2, ts: f32) -> Option<Vec2> {
-    for _ in 0..300 {
-        let t = ivec2(rand::gen_range(1, map.width - 2), rand::gen_range(1, map.height - 2));
-        let p = t.as_vec2() * ts;
-        let size = vec2(ts * 2.0, ts * 2.0);
-        if map.rect_blocked(p, size, ts, false) {
-            continue;
+/// Новый инопланетянин: в случайном месте планеты, не рядом с танком.
+fn new_alien(pl: &Planet, tank: Vec2, ts: f32) -> Alien {
+    let tc = tank + vec2(ts, ts);
+    let mut pos = pl.c;
+    for _ in 0..50 {
+        let ang = rand::gen_range(0.0, std::f32::consts::TAU);
+        let d = rand::gen_range(0.2, 1.0) * (pl.r - ts * 1.5);
+        pos = pl.c + vec2(ang.cos(), ang.sin()) * d;
+        if (pos - tc).length() > ts * 4.0 {
+            break;
         }
-        let c = p + size / 2.0;
-        if (c - pl.c).length() > pl.r - ts * 1.6 {
-            continue;
-        }
-        if (c - (tank + size / 2.0)).length() < ts * 3.0 {
-            continue;
-        }
-        if pl.bonuses.iter().any(|(_, q)| (*q - p).length() < ts * 2.6) {
-            continue;
-        }
-        if pl.storms.iter().any(|s| (s.pos - c).length() < s.r + ts) {
-            continue;
-        }
-        return Some(p);
     }
-    None
+    Alien { pos, vel: Vec2::ZERO, turn: 0.0, seed: rand::gen_range(0.0, 100.0) }
 }
+
+/// Инопланетянин: зелёный (или сиреневый) малыш с антеннами и большими
+/// глазами, подпрыгивает.
+fn draw_alien(a: &Alien, ts: f32, t: f32) {
+    let s = ts * 2.0;
+    let bob = (t * 6.0 + a.seed).sin().abs() * s * 0.08;
+    let c = a.pos - vec2(0.0, bob);
+    let body = if a.seed % 2.0 < 1.0 { Color::new(0.45, 0.9, 0.35, 1.0) } else { Color::new(0.75, 0.5, 1.0, 1.0) };
+    // Тень.
+    draw_ellipse(a.pos.x, a.pos.y + s * 0.4, s * 0.28, s * 0.07, 0.0, Color::new(0.0, 0.0, 0.0, 0.3));
+    // Антенны.
+    for k in [-1.0f32, 1.0] {
+        let tip = c + vec2(k * s * 0.2, -s * 0.45);
+        draw_line(c.x + k * s * 0.08, c.y - s * 0.2, tip.x, tip.y, s * 0.03, body);
+        draw_circle(tip.x, tip.y, s * 0.06, Color::new(1.0, 0.9, 0.3, 1.0));
+    }
+    // Ножки и тело.
+    for k in [-1.0f32, 1.0] {
+        draw_line(c.x + k * s * 0.1, c.y + s * 0.15, c.x + k * s * 0.16, c.y + s * 0.38, s * 0.06, body);
+    }
+    draw_ellipse(c.x, c.y, s * 0.26, s * 0.3, 0.0, body);
+    // Большие глаза.
+    for k in [-1.0f32, 1.0] {
+        let e = c + vec2(k * s * 0.1, -s * 0.05);
+        draw_circle(e.x, e.y, s * 0.09, WHITE);
+        draw_circle(e.x + s * 0.02, e.y + s * 0.01, s * 0.05, BLACK);
+    }
+    draw_line(c.x - s * 0.06, c.y + s * 0.13, c.x + s * 0.06, c.y + s * 0.13, s * 0.025, Color::new(0.1, 0.3, 0.1, 1.0));
+}
+
 
 /// Узор поверхности: пятна, материки, облака — для каждой планеты свой.
 fn surface(kind: PlanetKind, c: Vec2, r: f32, ts: f32) -> Vec<(Vec2, f32, Color)> {

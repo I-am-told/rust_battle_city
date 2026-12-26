@@ -181,8 +181,10 @@ pub struct Gameplay {
     pub math_max: u32,
     /// На планете: секунд, бонусов на поле сразу, звёзд за всё время.
     pub planet_time: f32,
-    pub planet_bonuses: u32,
-    pub planet_stars: u32,
+    /// Сколько инопланетян на планете (бонусы — только за попадание в них)
+    /// и до скольких жизней там могут выпадать жизни.
+    pub planet_aliens: u32,
+    pub planet_max_lives: u32,
     /// После возвращения игра разгоняется от остановки за столько секунд.
     pub rocket_thaw_time: f32,
 }
@@ -217,8 +219,8 @@ impl Default for Gameplay {
             rocket_rank: 8,
             math_max: 5,
             planet_time: 15.0,
-            planet_bonuses: 5,
-            planet_stars: 5,
+            planet_aliens: 4,
+            planet_max_lives: 5,
             rocket_thaw_time: 4.0,
             mama_time: 10.0,
             monkey_fire_interval: 0.6,
