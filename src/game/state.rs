@@ -46,8 +46,6 @@ pub struct Progress {
     pub builders: BuilderChoice,
     /// Кто бежит в бонусе «Бегун».
     pub runner: RunnerChoice,
-    /// Какие вопросы ракеты уже были в этой игре (не повторять).
-    pub quiz_seen: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -86,6 +84,8 @@ pub struct Game {
     pub clouds: Vec<Cloud>,
     /// Медальки в полёте: откуда и сколько прошло (см. rocket.rs).
     pub medal_fx: Vec<(Vec2, f32)>,
+    /// Какой бонус появился последним (чтобы не повторять подряд).
+    pub last_bonus: Option<BonusKind>,
     /// Бонус «вертолёт»: летит и его ракеты.
     pub heli: Option<super::heli::Heli>,
     /// Сколько бонусных врагов сбили ракеты вертолёта (бонусы выпадут).
@@ -121,8 +121,6 @@ pub struct Game {
     pub child: usize,
     /// Подсказка в примерах ракеты (пункт меню HINT).
     pub hint: bool,
-    /// Вопросы ракеты, которые уже были в этой игре.
-    pub quiz_seen: Vec<String>,
     /// Кто строит в бонусе «Стройка» (выбор в меню).
     pub builders: BuilderChoice,
     /// Кто бежит в бонусе «Бегун» (выбор в меню).
@@ -172,7 +170,6 @@ impl Game {
             helper,
             child,
             hint,
-            quiz_seen: Vec::new(),
             builders,
             runner,
         };
@@ -187,7 +184,7 @@ impl Game {
         levels: Rc<LevelSet>,
         progress: Progress,
     ) -> Self {
-        let Progress { level, lives, ranks, scores, hiscore, difficulty, helper, child, builders, runner, hint, quiz_seen } = progress;
+        let Progress { level, lives, ranks, scores, hiscore, difficulty, helper, child, builders, runner, hint } = progress;
         let layout = levels.layout_for(level);
         let from_file = layout.is_some();
         let mut map = GameMap::with_layout(cfg.grid_width, cfg.grid_height, layout);
@@ -279,6 +276,7 @@ impl Game {
             monkey: None,
             clouds: Vec::new(),
             medal_fx: Vec::new(),
+            last_bonus: None,
             heli: None,
             heli_bonuses: 0,
             sfx: vec![Sfx::LevelStart],
@@ -298,7 +296,6 @@ impl Game {
             helper,
             child,
             hint,
-            quiz_seen,
             builders,
             runner,
             show: None,
@@ -736,7 +733,16 @@ impl Game {
                         if bonus.kind == BonusKind::Rocket {
                             self.rocket_owed = false;
                         }
+                        // Поездки — по кругу (колода в session.rs).
+                        if let Some(i) = trip_index(bonus.kind) {
+                            super::session::with(|s| s.trips.used(i));
+                        }
                     }
+                    // Жизней и так много — вместо жизни щит.
+                    if bonus.kind == BonusKind::Life && self.lives >= self.tuning.max_lives {
+                        bonus.kind = BonusKind::Helmet;
+                    }
+                    self.last_bonus = Some(bonus.kind);
                     self.bonuses.push(bonus);
                     self.sfx.push(Sfx::BonusAppear);
                     forbidden.push(tile);
@@ -863,9 +869,15 @@ impl Game {
             && self.show_cooldown <= 0.0
             && self.players.iter().any(|p| p.tank.rank >= self.tuning.show_min_stars);
         let p1_max = self.players.get(self.child).is_some_and(|p| p.tank.rank >= MAX_RANK);
+        // Поездки (ракета, врач, пожарный, полицейский) — по кругу: в этот
+        // раз может выпасть только следующая из колоды, и только если никто
+        // не в пути и другая поездка не лежит на карте.
+        let trip_lying = self.bonuses.iter().any(|b| trip_index(b.kind).is_some());
+        let next_trip = TRIPS[super::session::with(|s| s.trips.peek())];
+        let trip_w = if self.trip.is_none() && !trip_lying { 4 } else { 0 };
         let mut w: Vec<(BonusKind, u32)> = vec![
             (BonusKind::Star, if p1_max { 0 } else { 1 + 3 }),
-            (BonusKind::Life, if self.lives < 3 { 1 + 4 } else { 1 }),
+            (BonusKind::Life, if self.lives >= self.tuning.max_lives { 0 } else if self.lives < 3 { 1 + 4 } else { 1 }),
             (BonusKind::Grenade, 1),
             (BonusKind::Timer, 1),
             (BonusKind::Shovel, if wall <= 0.5 { 1 + 8 } else if wall <= 0.7 { 1 + 2 } else { 1 }),
@@ -877,13 +889,7 @@ impl Game {
                 let lying = self.bonuses.iter().any(|b| b.kind == BonusKind::Heli);
                 if alive >= self.tuning.heli_min_enemies && self.heli.is_none() && !lying { 6 } else { 0 }
             }),
-            // «Ракета» — как обычный бонус.
-            (BonusKind::Rocket, if self.trip.is_none() { 1 } else { 0 }),
-            // «Скорая» (врач) — тоже как обычный бонус, когда никто не в пути.
-            (BonusKind::Doctor, if self.trip.is_none() { 1 } else { 0 }),
-            // «Пожарная» — так же.
-            (BonusKind::Fire, if self.trip.is_none() { 1 } else { 0 }),
-            (BonusKind::Police, if self.trip.is_none() { 1 } else { 0 }),
+            (next_trip, trip_w),
             // «Стройка» и «Бегун» — с нужного числа звёзд, по одному за раз.
             (BonusKind::Build, if build_ok { 2 } else { 0 }),
             (BonusKind::Run, if build_ok { 2 } else { 0 }),
@@ -894,7 +900,21 @@ impl Game {
                 (if p1_max { 4 } else { 0 }) + if many { 2 } else { 0 } + if self.lives < 3 { 2 } else { 0 }
             }),
         ];
+        // Один и тот же бонус подряд — нет (кроме жизни, звезды и тех, что
+        // при повторе продлевают действие: щит, часы, лопата, мама).
+        if let Some(last) = self.last_bonus {
+            if !matches!(last, BonusKind::Life | BonusKind::Star | BonusKind::Helmet | BonusKind::Timer | BonusKind::Shovel | BonusKind::Mama) {
+                for (k, x) in w.iter_mut() {
+                    if *k == last {
+                        *x = 0;
+                    }
+                }
+            }
+        }
         w.retain(|(_, x)| *x > 0);
+        if w.is_empty() {
+            return BonusKind::Helmet;
+        }
         let total: u32 = w.iter().map(|(_, x)| x).sum();
         let mut r = rand::gen_range(0, total);
         for (k, x) in w {
@@ -1280,7 +1300,6 @@ impl Game {
             builders: self.builders,
             runner: self.runner,
             hint: self.hint,
-            quiz_seen: self.quiz_seen.clone(),
         };
         let keys: Vec<KeyBindings> = self.players.iter().map(|p| p.keys.clone()).collect();
         let levels = self.levels.clone();
@@ -1488,6 +1507,13 @@ impl Game {
 
         set_default_camera();
     }
+}
+
+/// Бонусы-поездки по порядку колоды `session.trips`.
+const TRIPS: [BonusKind; 4] = [BonusKind::Rocket, BonusKind::Doctor, BonusKind::Fire, BonusKind::Police];
+
+fn trip_index(k: BonusKind) -> Option<usize> {
+    TRIPS.iter().position(|t| *t == k)
 }
 
 /// Цвет игрока: P1 — жёлтый, P2 — зелёный. Только здесь — танки, значки

@@ -135,6 +135,9 @@ struct Answer {
     popped: Option<f32>,
 }
 
+/// Сколько видов планет (для колоды в session.rs).
+pub const PLANET_KINDS: usize = 8;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum PlanetKind {
     Mercury,
@@ -148,7 +151,7 @@ pub enum PlanetKind {
 }
 
 impl PlanetKind {
-    pub const ALL: [PlanetKind; 8] = [
+    pub const ALL: [PlanetKind; PLANET_KINDS] = [
         PlanetKind::Mercury,
         PlanetKind::Venus,
         PlanetKind::Earth,
@@ -630,13 +633,19 @@ impl Game {
     /// Новое задание (математика, английский… или врача) и 4 ответа по углам.
     fn new_task(&mut self, field: Vec2, job: Job) -> Task {
         // Вопросы за одну игру не повторяются.
-        let (question, options) = match job {
-            Job::Doctor => quiz::doctor_quiz(&self.quiz_seen),
-            Job::Fire => quiz::fire_quiz(&self.quiz_seen),
-            Job::Police => quiz::police_quiz(&self.quiz_seen),
-            Job::Rocket => quiz::new_quiz(self.tuning.math_max, &self.quiz_seen),
-        };
-        self.quiz_seen.push(quiz::key(&question));
+        // (пока игра запущена — и в новой игре тоже; см. session.rs).
+        let math_max = self.tuning.math_max;
+        let (question, options) = super::session::with(|s| {
+            let seen = &s.quiz_seen;
+            let (q, o) = match job {
+                Job::Doctor => quiz::doctor_quiz(seen),
+                Job::Fire => quiz::fire_quiz(seen),
+                Job::Police => quiz::police_quiz(seen),
+                Job::Rocket => quiz::new_quiz(math_max, seen),
+            };
+            s.quiz_seen.push(quiz::key(&q));
+            (q, o)
+        });
         self.task_from(question, options, field)
     }
 
@@ -671,8 +680,10 @@ impl Game {
     /// Новая планета: вид, кратеры/ураганы, узор, бонусы.
     fn new_planet(&self, trip: &mut Trip, field: Vec2) -> Planet {
         let ts = self.tile_size;
-        let kind = PlanetKind::ALL[rand::gen_range(0, PlanetKind::ALL.len())];
-        let place = [Place::Space, Place::Sky, Place::Sea, Place::Underground][rand::gen_range(0, 4)];
+        // Миры и планеты — по кругу, без повторов подряд.
+        let (kind, place) = super::session::with(|s| {
+            (PlanetKind::ALL[s.planets.take()], [Place::Space, Place::Sky, Place::Sea, Place::Underground][s.places.take()])
+        });
         let c = field / 2.0;
         // Сатурн поменьше — вокруг кольца.
         let r = if kind == PlanetKind::Saturn { field.x * 0.36 } else { field.x * 0.48 };
