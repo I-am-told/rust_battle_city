@@ -34,6 +34,9 @@ pub enum BonusKind {
     /// «Скорая» (лёгкий режим, только ребёнку): профессия «Врач» — едет к
     /// больному и отвечает на два вопроса (см. game/doctor.rs).
     Doctor,
+    /// «Пожарная» (лёгкий режим, только ребёнку): профессия «Пожарный» —
+    /// тушит городок и отвечает на вопрос (см. game/fire.rs).
+    Fire,
 }
 
 impl BonusKind {
@@ -63,6 +66,7 @@ impl BonusKind {
             BonusKind::Rocket  => VIOLET,
             BonusKind::Heli    => RED,
             BonusKind::Doctor  => WHITE,
+            BonusKind::Fire    => ORANGE,
         }
     }
 }
@@ -200,6 +204,9 @@ pub fn draw_bonus_icon(kind: BonusKind, x: f32, y: f32, s: f32) {
         BonusKind::Mama => {
             draw_rectangle(x, y, s, s, PINK);
             draw_mama_word(x + s * 0.05, y + s * 0.3, s * 0.9, s * 0.4, WHITE);
+        }
+        BonusKind::Fire => {
+            crate::game::fire::draw_fire_icon(p(0.5, 0.45), s * 0.9, get_time() as f32);
         }
         BonusKind::Doctor => {
             crate::game::doctor::draw_red_cross(p(0.5, 0.5), s * 0.95);

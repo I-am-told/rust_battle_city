@@ -189,6 +189,8 @@ pub struct Gameplay {
     pub planet_max_lives: u32,
     /// После возвращения игра разгоняется от остановки за столько секунд.
     pub rocket_thaw_time: f32,
+    /// «Пожарная»: сколько секунд можно тушить городок.
+    pub fire_time: f32,
     /// Бонус «вертолёт» (лёгкий режим) выпадает, когда врагов на поле
     /// столько или больше.
     pub heli_min_enemies: u32,
@@ -229,6 +231,7 @@ impl Default for Gameplay {
             planet_aliens: 4,
             planet_max_lives: 5,
             rocket_thaw_time: 4.0,
+            fire_time: 25.0,
             heli_min_enemies: 6,
             mama_time: 10.0,
             monkey_fire_interval: 0.6,

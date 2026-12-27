@@ -54,6 +54,11 @@ impl KeyBindings {
         any_pressed(&self.fire)
     }
 
+    /// Выстрел зажат (струя воды у пожарного).
+    pub fn fire_down(&self) -> bool {
+        any_down(&self.fire)
+    }
+
     /// Клавиши действия по номеру (0..5, см. ACTIONS).
     pub fn action(&self, i: usize) -> &Vec<KeyCode> {
         match i {

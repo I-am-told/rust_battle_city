@@ -27,6 +27,7 @@ use crate::ui_text::{draw_text_nice as draw_text, measure_text_nice as measure_t
 use super::quiz_more::{draw_count, draw_season, season_of, COUNT, FLOWER, MONTHS, SEASON_ADJ};
 use super::quiz_learn::{draw_pic, pick_one_of, Pic, ANIMALS, FOODS, READ};
 use super::doctor::{self, Aid, Part, CASES};
+use super::fire::{self, Icon};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Topic {
@@ -123,6 +124,8 @@ pub enum Question {
     /// Врач (бонус «Скорая»): случай из `doctor::CASES`; шаг 0 — «Где
     /// болит?», шаг 1 — «Что делать?».
     Doctor { case: usize, step: u8 },
+    /// Пожарный (бонус «Пожарная»): номер вопроса из `fire::QUESTIONS`.
+    Fire(usize),
 }
 
 /// Что нарисовано в пузыре-ответе.
@@ -138,6 +141,8 @@ pub enum View {
     /// Врач: человечек с подсвеченной частью тела / что делать.
     Part(Part),
     Aid(Aid),
+    /// Пожарный: картинка-ответ.
+    Fire(Icon),
 }
 
 /// Чем вопрос отличается от других (для «не повторять за игру»).
@@ -151,6 +156,7 @@ pub fn key(q: &Question) -> String {
         Question::Diet { right, .. } => format!("d{right}"),
         Question::Food { right, .. } => format!("f{right}"),
         Question::Doctor { case, .. } => format!("doc{case}"),
+        Question::Fire(i) => format!("fire{i}"),
     }
 }
 
@@ -179,6 +185,20 @@ pub fn doctor_quiz(seen: &[String]) -> (Question, Vec<(View, bool)>) {
     }
     let step = if CASES[case].part.is_some() { 0 } else { 1 };
     doctor_step(case, step)
+}
+
+/// Пожарный: вопрос, которого ещё не было в `seen`.
+pub fn fire_quiz(seen: &[String]) -> (Question, Vec<(View, bool)>) {
+    let mut i = rand::gen_range(0, fire::QUESTIONS.len());
+    for _ in 0..40 {
+        if !seen.contains(&key(&Question::Fire(i))) {
+            break;
+        }
+        i = rand::gen_range(0, fire::QUESTIONS.len());
+    }
+    let mut answers: Vec<(View, bool)> = fire::QUESTIONS[i].1.iter().enumerate().map(|(k, ic)| (View::Fire(*ic), k == 0)).collect();
+    shuffle(&mut answers);
+    (Question::Fire(i), answers)
 }
 
 /// Врач: вопрос шага `step` для случая `case`.
@@ -547,6 +567,18 @@ pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f3
                 text_fit(if step == 0 { "Где болит?" } else { "Что делать?" }, right, ts * 10.0, 72.0, YELLOW);
             }
         }
+        Question::Fire(i) => {
+            // Вопрос, пожарный слева; справа «?» (после ответа — ответ).
+            let (text, icons) = fire::QUESTIONS[i];
+            title(text, field, ts);
+            fire::draw_fireman(vec2(field.x / 2.0 - ts * 3.5, ts * 5.4), ts * 7.5, solved);
+            let right = vec2(field.x / 2.0 + ts * 4.5, ts * 4.8);
+            if solved {
+                text_fit(icons[0].word(), right, ts * 10.0, 72.0, GREEN);
+            } else {
+                text_fit("?", right, ts * 4.0, 120.0, YELLOW);
+            }
+        }
         Question::Food { fruit, right } => {
             title(if fruit { "Выбери фрукт" } else { "Выбери овощ" }, field, ts);
             if solved {
@@ -613,7 +645,7 @@ fn join_phase(t: f32) -> f32 {
 /// Пузырь с картинкой — тёмный (на синем не видно синий цвет), остальные — синие.
 pub fn bubble_color(v: &View) -> Color {
     match v {
-        View::Picture(_) | View::Pic(_) | View::Part(_) | View::Aid(_) => Color::new(0.08, 0.1, 0.22, 1.0),
+        View::Picture(_) | View::Pic(_) | View::Part(_) | View::Aid(_) | View::Fire(_) => Color::new(0.08, 0.1, 0.22, 1.0),
         _ => Color::new(0.2, 0.3, 0.75, 1.0),
     }
 }
@@ -652,6 +684,12 @@ pub fn draw_view(v: &View, c: Vec2, r: f32, alpha: f32, ts: f32, t: f32) {
                 doctor::draw_aid(a, c, r * 1.7, t);
             }
             doctor::caption(a.word(), c + vec2(0.0, r * 0.8), r * 1.8, alpha);
+        }
+        View::Fire(ic) => {
+            if alpha >= 0.99 {
+                fire::draw_icon(ic, c, r * 1.7, t);
+            }
+            fire::icon_caption(ic, c + vec2(0.0, r * 0.8), r * 1.8, alpha);
         }
     }
 }

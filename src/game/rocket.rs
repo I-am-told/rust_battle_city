@@ -46,6 +46,7 @@ use crate::sound::Sfx;
 use super::quiz::{self, Question, View};
 use super::worlds::{self, Decor, Place};
 use super::doctor;
+use super::fire::{self, Town, HOUSE};
 use super::state::{player_color, Game};
 
 /// Взлёт и посадка, секунд.
@@ -67,12 +68,20 @@ const BUBBLE: f32 = 2.7;
 /// Насколько темнеет основная карта при взлёте.
 const DARK: f32 = 0.85;
 
+/// Кто едет: ракета (планета), врач (скорая, больница, два вопроса) или
+/// пожарный (пожарная, тушим городок, вопрос).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Job {
+    Rocket,
+    Doctor,
+    Fire,
+}
+
 /// Путешествие на планету (пока оно идёт, основная игра стоит).
-/// Или выезд скорой (бонус «Скорая», `doctor`): вместо ракеты — скорая,
-/// вместо космоса — больница, два вопроса врача и сразу домой.
+/// Или выезд скорой / пожарной (бонусы-профессии, см. `Job`).
 pub struct Trip {
     phase: Phase,
-    doctor: bool,
+    job: Job,
     /// Время с начала фазы, секунд.
     t: f32,
     /// Дуга взлёта: старт, «тянущая» точка, точка за краем поля.
@@ -95,6 +104,8 @@ enum Phase {
     Launch,
     Task(Task),
     Planet(Box<Planet>),
+    /// Пожарный тушит городок.
+    Fire(Box<Town>),
     Land,
 }
 
@@ -224,6 +235,7 @@ impl Game {
             Some(Phase::Launch) => "launch",
             Some(Phase::Task(_)) => "task",
             Some(Phase::Planet(_)) => "planet",
+            Some(Phase::Fire(_)) => "fire",
             Some(Phase::Land) => "land",
         }
     }
@@ -242,15 +254,20 @@ impl Game {
 
     /// Ребёнок взял ракету: взлёт.
     pub(crate) fn start_trip(&mut self, pi: usize) {
-        self.start_trip_as(pi, false);
+        self.start_trip_as(pi, Job::Rocket);
     }
 
     /// Ребёнок взял «Скорую»: выезд к больному.
     pub(crate) fn start_doctor(&mut self, pi: usize) {
-        self.start_trip_as(pi, true);
+        self.start_trip_as(pi, Job::Doctor);
     }
 
-    fn start_trip_as(&mut self, pi: usize, doctor: bool) {
+    /// Ребёнок взял «Пожарную»: выезд на пожар.
+    pub(crate) fn start_fire(&mut self, pi: usize) {
+        self.start_trip_as(pi, Job::Fire);
+    }
+
+    fn start_trip_as(&mut self, pi: usize, job: Job) {
         if self.trip.is_some() {
             return;
         }
@@ -271,7 +288,7 @@ impl Game {
         tank.direction = Direction::Up;
         self.trip = Some(Trip {
             phase: Phase::Launch,
-            doctor,
+            job,
             t: 0.0,
             up,
             down,
@@ -303,7 +320,7 @@ impl Game {
         let ts = self.tile_size;
         let field = vec2(self.map.width as f32, self.map.height as f32) * ts;
         // Звёзды летят навстречу (на планете стоят).
-        let flying = matches!(trip.phase, Phase::Task(_)) && !trip.doctor;
+        let flying = matches!(trip.phase, Phase::Task(_)) && trip.job == Job::Rocket;
         if flying {
             for s in trip.warp.iter_mut() {
                 s.z -= dt * 0.45;
@@ -318,9 +335,9 @@ impl Game {
             }
         }
         let child = self.child;
-        let (desired, fire) = match self.players.get_mut(child) {
-            Some(p) => (p.dir_input.update(&p.keys), p.keys.fire_pressed()),
-            None => (None, false),
+        let (desired, fire, fire_held) = match self.players.get_mut(child) {
+            Some(p) => (p.dir_input.update(&p.keys), p.keys.fire_pressed(), p.keys.fire_down()),
+            None => (None, false, false),
         };
         // Выстрел родителя (второй игрок) — «прочитано» в задании на чтение.
         let parent_fire = match self.players.get(1 - child.min(1)) {
@@ -332,8 +349,21 @@ impl Game {
         match &mut trip.phase {
             Phase::Launch => {
                 if trip.t >= LAUNCH {
-                    next = Some(Phase::Task(self.new_task(field, trip.doctor)));
                     trip.map = open_map(self.map.width, self.map.height);
+                    if trip.job == Job::Fire {
+                        // Городок: домики — препятствия для машины.
+                        let town = Town::new(self.tuning.fire_time);
+                        for h in &town.houses {
+                            for y in 0..HOUSE {
+                                for x in 0..HOUSE {
+                                    trip.map.set_tile(h.tile.x + x, h.tile.y + y, Tile::Steel);
+                                }
+                            }
+                        }
+                        next = Some(Phase::Fire(Box::new(town)));
+                    } else {
+                        next = Some(Phase::Task(self.new_task(field, trip.job)));
+                    }
                     place_tank_center(&mut trip.tank, field);
                 }
             }
@@ -346,7 +376,7 @@ impl Game {
                 if let Some(s) = &mut task.solved {
                     // Танк затягивает в чёрную дыру — он больше не едет.
                     *s += dt;
-                    let pause = if trip.doctor { DOCTOR_PAUSE } else { SOLVED_PAUSE };
+                    let pause = if trip.job == Job::Rocket { SOLVED_PAUSE } else { DOCTOR_PAUSE };
                     if *s >= pause {
                         to_planet = true;
                     }
@@ -478,6 +508,26 @@ impl Game {
                     next = Some(Phase::Land);
                 }
             }
+            Phase::Fire(town) => {
+                trip.tank.update(dt, desired, &trip.map, &[], ts);
+                if fire_held && town.done.is_none() {
+                    let d = trip.tank.direction.vector().as_vec2();
+                    let c = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
+                    town.spray(c + d * trip.tank.size * 0.6, d, dt, ts);
+                }
+                let burning = town.houses.iter().filter(|h| h.fire > 0.0).count();
+                town.step(dt, ts);
+                if town.houses.iter().filter(|h| h.fire > 0.0).count() < burning {
+                    self.sfx.push(Sfx::BonusPickup);
+                }
+                town.left -= dt;
+                // Всё потушили (полюбовались) или вышло время — вопрос.
+                if town.done.is_some_and(|d| d > 1.8) || town.left <= 0.0 {
+                    next = Some(Phase::Task(self.new_task(field, Job::Fire)));
+                    trip.map = open_map(self.map.width, self.map.height);
+                    place_tank_center(&mut trip.tank, field);
+                }
+            }
             Phase::Land => {
                 if trip.t >= LAND {
                     // Дома: игра разгоняется из полной остановки.
@@ -486,7 +536,10 @@ impl Game {
                 }
             }
         }
-        if to_planet && trip.doctor {
+        if to_planet && trip.job == Job::Fire {
+            self.doctor_reward();
+            next = Some(Phase::Land);
+        } else if to_planet && trip.job == Job::Doctor {
             // Врач: после «Где болит?» — «Что делать?»; после него — больной
             // здоров, награда и домой.
             if let Phase::Task(Task { question: Question::Doctor { case, step: 0 }, .. }) = trip.phase {
@@ -509,18 +562,18 @@ impl Game {
     }
 
     /// Новое задание (математика, английский… или врача) и 4 ответа по углам.
-    fn new_task(&mut self, field: Vec2, doctor: bool) -> Task {
+    fn new_task(&mut self, field: Vec2, job: Job) -> Task {
         // Вопросы за одну игру не повторяются.
-        let (question, options) = if doctor {
-            quiz::doctor_quiz(&self.quiz_seen)
-        } else {
-            quiz::new_quiz(self.tuning.math_max, &self.quiz_seen)
+        let (question, options) = match job {
+            Job::Doctor => quiz::doctor_quiz(&self.quiz_seen),
+            Job::Fire => quiz::fire_quiz(&self.quiz_seen),
+            Job::Rocket => quiz::new_quiz(self.tuning.math_max, &self.quiz_seen),
         };
         self.quiz_seen.push(quiz::key(&question));
         self.task_from(question, options, field)
     }
 
-    /// Врач вылечил больного: щит, +1 жизнь (пока их меньше
+    /// Врач вылечил больного (пожарный ответил): щит, +1 жизнь (пока их меньше
     /// `planet_max_lives`) и очки.
     fn doctor_reward(&mut self) {
         let child = self.child;
@@ -666,20 +719,37 @@ impl Game {
         let ts = self.tile_size;
         let field = vec2(self.map.width as f32, self.map.height as f32) * ts;
         match &trip.phase {
-            Phase::Task(task) if trip.doctor => {
-                // Больница: вопрос, ответы, скорая (верный ответ светится
-                // зелёным, больной на картинке выздоравливает).
-                doctor::draw_hospital(field, ts);
+            Phase::Fire(town) => {
+                let now = get_time() as f32;
+                let cam = super::hud::game_camera(ts, self.map.width, self.map.height);
+                worlds::clip_to_field(&cam, field);
+                fire::draw_town(town, field, ts, now);
+                let tank = &trip.tank;
+                let c = tank.pos + vec2(tank.size, tank.size) / 2.0;
+                fire::draw_firetruck(c, tank.size * 1.1, dir_angle(tank.direction), now);
+                worlds::unclip();
+                let k = (town.left / self.tuning.fire_time.max(0.01)).clamp(0.0, 1.0);
+                draw_rectangle(ts, ts * 0.4, (field.x - 2.0 * ts) * k, ts * 0.35, Color::new(1.0, 0.6, 0.2, 0.9));
+                true
+            }
+            Phase::Task(task) if trip.job != Job::Rocket => {
+                // Больница (врач) или пожарная часть: вопрос, ответы, машина
+                // (верный ответ светится зелёным).
+                let truck = trip.job == Job::Fire;
+                if truck {
+                    fire::draw_station(field, ts);
+                } else {
+                    doctor::draw_hospital(field, ts);
+                }
                 draw_task(task, trip.t, field, ts, self.hint, true);
                 let tank = &trip.tank;
                 let c = tank.pos + vec2(tank.size, tank.size) / 2.0;
-                let angle = match tank.direction {
-                    Direction::Up => 0.0,
-                    Direction::Right => std::f32::consts::FRAC_PI_2,
-                    Direction::Down => std::f32::consts::PI,
-                    Direction::Left => -std::f32::consts::FRAC_PI_2,
-                };
-                doctor::draw_ambulance(c, tank.size * 1.1, angle, get_time() as f32);
+                let angle = dir_angle(tank.direction);
+                if truck {
+                    fire::draw_firetruck(c, tank.size * 1.1, angle, get_time() as f32);
+                } else {
+                    doctor::draw_ambulance(c, tank.size * 1.1, angle, get_time() as f32);
+                }
                 if let Some(s) = task.solved {
                     let a = (s / 0.4).min(1.0);
                     let msg = "Молодец!";
@@ -823,11 +893,21 @@ impl Game {
         let p = bezier(path, u);
         let ahead = bezier(path, (u + 0.02).min(1.0)) - bezier(path, (u - 0.02).max(0.0));
         let angle = ahead.y.atan2(ahead.x) + std::f32::consts::FRAC_PI_2;
-        if trip.doctor {
-            doctor::draw_ambulance(p, self.tank_size * 1.3, angle, trip.t);
-        } else {
-            draw_rocket(p, self.tank_size * 1.4, angle, player_color(self.child), trip.t);
+        match trip.job {
+            Job::Doctor => doctor::draw_ambulance(p, self.tank_size * 1.3, angle, trip.t),
+            Job::Fire => fire::draw_firetruck(p, self.tank_size * 1.3, angle, trip.t),
+            Job::Rocket => draw_rocket(p, self.tank_size * 1.4, angle, player_color(self.child), trip.t),
         }
+    }
+}
+
+/// Поворот машины по направлению (0 — носом вверх).
+fn dir_angle(d: Direction) -> f32 {
+    match d {
+        Direction::Up => 0.0,
+        Direction::Right => std::f32::consts::FRAC_PI_2,
+        Direction::Down => std::f32::consts::PI,
+        Direction::Left => -std::f32::consts::FRAC_PI_2,
     }
 }
 

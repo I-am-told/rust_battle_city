@@ -13,4 +13,5 @@ pub mod quiz_learn;
 pub mod worlds;
 pub mod heli;
 pub mod doctor;
+pub mod fire;
 pub mod state;
