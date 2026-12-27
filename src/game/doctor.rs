@@ -1,8 +1,10 @@
 //! Профессия «Врач» (бонус «Скорая», лёгкий режим): танк ребёнка
 //! становится скорой и едет к больному. Два вопроса (читает родитель):
-//! 1. «Где болит?» — на картинке ребёнок с бедой (порезал палец, шишка…),
+//! 1. «Что болит у мальчика/девочки?» — большой человечек, больное место
+//!    обведено красным кружком (в тексте — ни слова, что именно болит);
 //!    ответы — человечки с подсвеченной частью тела;
-//! 2. «Что делать?» — ответы-картинки: пластырь, холод, вода, пинцет…
+//! 2. «<что случилось>. Что делать?» — ответы-картинки с действием:
+//!    «промыть и заклеить пластырем», «достать занозу пинцетом»…
 //!
 //! Правильный ответ — всегда один. «Позвать взрослого», «позвонить 112» и
 //! «к врачу» никогда не бывают неверными ответами: так поступить можно
@@ -77,6 +79,7 @@ pub enum Aid {
     Dentist,
     Shade,
     Forward,
+    RinseEye,
     // Неверные «ловушки».
     HeadBack,
     Oil,
@@ -90,27 +93,28 @@ pub enum Aid {
 
 impl Aid {
     /// Из этих выбираются неверные ответы.
-    const POOL: [Aid; 12] = [
-        Aid::Plaster, Aid::Cold, Aid::Water, Aid::Tweezers, Aid::Bed, Aid::Dentist, Aid::Shade, Aid::Forward, Aid::HeadBack, Aid::Oil, Aid::Play, Aid::Candy,
+    const POOL: [Aid; 13] = [
+        Aid::Plaster, Aid::Cold, Aid::Water, Aid::Tweezers, Aid::Bed, Aid::Dentist, Aid::Shade, Aid::Forward, Aid::RinseEye, Aid::HeadBack, Aid::Oil, Aid::Play, Aid::Candy,
     ];
 
     pub fn word(self) -> &'static str {
         match self {
-            Aid::Plaster => "пластырь",
-            Aid::Cold => "холод",
-            Aid::Water => "холодная вода",
-            Aid::Tweezers => "пинцет",
-            Aid::Bed => "лечь в кровать",
-            Aid::Dentist => "к зубному врачу",
-            Aid::Shade => "в тень и попить",
-            Aid::Forward => "голову вперёд",
-            Aid::HeadBack => "голову назад",
-            Aid::Oil => "масло",
+            Aid::Plaster => "промыть и заклеить пластырем",
+            Aid::Cold => "приложить холодное",
+            Aid::Water => "подержать под холодной водой",
+            Aid::Tweezers => "достать занозу пинцетом",
+            Aid::Bed => "измерить температуру и лечь",
+            Aid::Dentist => "пойти к зубному врачу",
+            Aid::Shade => "уйти в тень и попить",
+            Aid::Forward => "наклонить голову вперёд",
+            Aid::RinseEye => "промыть глаз водой",
+            Aid::HeadBack => "запрокинуть голову назад",
+            Aid::Oil => "намазать маслом",
             Aid::Play => "играть дальше",
-            Aid::Candy => "конфету",
+            Aid::Candy => "съесть конфету",
             Aid::Adult => "позвать взрослого",
-            Aid::Call112 => "звонить 112",
-            Aid::Doctor => "к врачу",
+            Aid::Call112 => "позвонить 112",
+            Aid::Doctor => "пойти к врачу",
         }
     }
 }
@@ -134,15 +138,16 @@ pub const CASES: [Case; 15] = [
     Case { text: "У девочки кровь из носа", girl: true, part: Some(Part::Nose), ok: &[Aid::Forward, Aid::Cold], trap: Some(Aid::HeadBack), near: &[Part::Head] },
     Case { text: "Мальчик занозил ногу", girl: false, part: Some(Part::Leg), ok: &[Aid::Tweezers], trap: None, near: &[] },
     Case { text: "У девочки болит зуб", girl: true, part: Some(Part::Tooth), ok: &[Aid::Dentist], trap: Some(Aid::Candy), near: &[Part::Head] },
-    Case { text: "У мальчика температура", girl: false, part: Some(Part::Head), ok: &[Aid::Bed], trap: Some(Aid::Play), near: &[] },
-    Case { text: "Девочку ужалила пчела", girl: true, part: Some(Part::Arm), ok: &[Aid::Adult, Aid::Cold], trap: None, near: &[] },
+    // Температура — не «болит», поэтому сразу «Что делать?».
+    Case { text: "У мальчика температура", girl: false, part: None, ok: &[Aid::Bed], trap: Some(Aid::Play), near: &[] },
+    Case { text: "Девочку ужалила пчела в руку", girl: true, part: Some(Part::Arm), ok: &[Aid::Adult, Aid::Cold], trap: None, near: &[] },
     Case { text: "Мальчик съел незнакомые ягоды", girl: false, part: Some(Part::Belly), ok: &[Aid::Adult], trap: Some(Aid::Candy), near: &[] },
     Case { text: "Девочка разбила коленку", girl: true, part: Some(Part::Leg), ok: &[Aid::Plaster, Aid::Water], trap: None, near: &[] },
     Case { text: "Человек упал и не отвечает", girl: false, part: None, ok: &[Aid::Call112, Aid::Adult], trap: Some(Aid::Play), near: &[] },
     Case { text: "Человек не дышит", girl: true, part: None, ok: &[Aid::Call112, Aid::Adult], trap: Some(Aid::Candy), near: &[] },
     Case { text: "Мальчик перегрелся на солнце", girl: false, part: Some(Part::Head), ok: &[Aid::Shade], trap: Some(Aid::Play), near: &[] },
     Case { text: "У девочки болит ухо", girl: true, part: Some(Part::Ear), ok: &[Aid::Doctor], trap: None, near: &[Part::Head] },
-    Case { text: "Мальчику в глаз попала соринка", girl: false, part: Some(Part::Eye), ok: &[Aid::Water], trap: None, near: &[Part::Head] },
+    Case { text: "Мальчику в глаз попала соринка", girl: false, part: Some(Part::Eye), ok: &[Aid::RinseEye, Aid::Water], trap: None, near: &[Part::Head] },
 ];
 
 /// Перемешать (Фишер — Йейтс).
@@ -183,15 +188,35 @@ pub fn aid_answers(case: usize) -> Vec<(Aid, bool)> {
 
 const SKIN: Color = Color::new(0.98, 0.8, 0.65, 1.0);
 
-/// Подпись снизу в пузыре.
+/// Подпись снизу в пузыре: по словам в одну–три строки (`width` — ширина
+/// строки), если не влезает — шрифт меньше.
 pub fn caption(text: &str, c: Vec2, width: f32, alpha: f32) {
-    let mut fs = 34.0;
-    let mut d = measure_text_nice(text, None, fs as u16, 1.0);
-    if d.width > width {
-        fs *= width / d.width;
-        d = measure_text_nice(text, None, fs as u16, 1.0);
+    let col = Color::new(1.0, 1.0, 1.0, alpha);
+    let mut fs = 28.0;
+    let wrap = |fs: f32| -> Vec<String> {
+        let mut lines: Vec<String> = Vec::new();
+        for word in text.split(' ') {
+            match lines.last_mut() {
+                Some(l) if measure_text_nice(format!("{l} {word}"), None, fs as u16, 1.0).width <= width => {
+                    l.push(' ');
+                    l.push_str(word);
+                }
+                _ => lines.push(word.to_string()),
+            }
+        }
+        lines
+    };
+    let mut lines = wrap(fs);
+    while fs > 18.0 && (lines.len() > 3 || lines.iter().any(|l| measure_text_nice(l, None, fs as u16, 1.0).width > width)) {
+        fs -= 2.0;
+        lines = wrap(fs);
     }
-    draw_text_nice(text, c.x - d.width / 2.0, c.y, fs, Color::new(1.0, 1.0, 1.0, alpha));
+    let n = lines.len() as f32;
+    for (i, l) in lines.iter().enumerate() {
+        let d = measure_text_nice(l, None, fs as u16, 1.0);
+        let y = c.y - (n - 1.0) * fs * 0.5 + i as f32 * fs;
+        draw_text_nice(l, c.x - d.width / 2.0, y, fs, col);
+    }
 }
 
 /// Человечек: `c` — центр, `s` — размер; `ang` — наклон (лежит —
@@ -272,8 +297,18 @@ pub fn draw_part(part: Part, c: Vec2, s: f32, t: f32) {
     draw_circle_lines(sp.x, sp.y, ks * (part.glow() + 0.04), 2.5, Color::new(1.0, 0.85, 0.1, 1.0));
 }
 
-/// Больной (картинка сверху): человечек и что с ним случилось.
-pub fn draw_patient(case: usize, c: Vec2, s: f32, healed: bool, t: f32) {
+/// Больной (картинка сверху): человечек и что с ним случилось; `ring` —
+/// обвести больное место красным кружком (вопрос «Что болит?»).
+pub fn draw_patient(case: usize, c: Vec2, s: f32, healed: bool, ring: bool, t: f32) {
+    draw_patient_body(case, c, s, healed, t);
+    if let (true, Some(part)) = (ring, CASES[case].part) {
+        let sp = c + part.spot() * s;
+        let r = s * (part.glow() + 0.05) * (1.0 + 0.08 * (t * 5.0).sin());
+        draw_circle_lines(sp.x, sp.y, r, s * 0.018, Color::new(1.0, 0.1, 0.1, 1.0));
+    }
+}
+
+fn draw_patient_body(case: usize, c: Vec2, s: f32, healed: bool, t: f32) {
     let cs = &CASES[case];
     let shirt = if cs.girl { Color::new(0.95, 0.45, 0.6, 1.0) } else { Color::new(0.35, 0.55, 0.95, 1.0) };
     let mood = if healed { 1 } else { -1 };
@@ -473,6 +508,18 @@ pub fn draw_aid(aid: Aid, c: Vec2, s: f32, t: f32) {
             draw_line(c.x - s * 0.1, c.y - s * 0.05, c.x - s * 0.1, c.y + s * 0.22, s * 0.02, grey);
             draw_rectangle(c.x + s * 0.12, c.y + s * 0.02, s * 0.13, s * 0.2, Color::new(0.8, 0.9, 1.0, 0.7));
             draw_rectangle(c.x + s * 0.13, c.y + s * 0.08, s * 0.11, s * 0.13, Color::new(0.4, 0.7, 1.0, 0.9));
+        }
+        Aid::RinseEye => {
+            // Глаз и капли воды из крана.
+            draw_ellipse(c.x, c.y + s * 0.08, s * 0.22, s * 0.12, 0.0, WHITE);
+            draw_circle(c.x, c.y + s * 0.08, s * 0.08, Color::new(0.35, 0.6, 0.3, 1.0));
+            draw_circle(c.x, c.y + s * 0.08, s * 0.04, BLACK);
+            draw_rectangle(c.x - s * 0.2, c.y - s * 0.32, s * 0.24, s * 0.06, grey);
+            draw_rectangle(c.x - s * 0.0, c.y - s * 0.32, s * 0.06, s * 0.1, grey);
+            for k in 0..2 {
+                let y = ((t * 1.2 + k as f32 / 2.0) % 1.0) * s * 0.18;
+                draw_circle(c.x + s * 0.03, c.y - s * 0.2 + y, s * 0.025, Color::new(0.45, 0.75, 1.0, 1.0));
+            }
         }
         Aid::Forward | Aid::HeadBack => {
             // Голова сбоку: наклонена вперёд или запрокинута, стрелка.

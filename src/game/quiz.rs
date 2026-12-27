@@ -574,17 +574,27 @@ pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f3
                 text_fit(&line, vec2(field.x / 2.0, ts * 4.5), field.x * 0.9, 64.0, GREEN);
             }
         }
-        Question::Doctor { case, step } => {
-            // Что случилось; больной; справа вопрос (после ответа — ответ).
+        Question::Doctor { case, step: 0 } => {
+            // «Что болит у мальчика?»: большой больной, больное место в
+            // красном кружке; что именно болит — не пишем.
+            let c = &CASES[case];
+            title(if c.girl { "Что болит у девочки?" } else { "Что болит у мальчика?" }, field, ts);
+            doctor::draw_patient(case, vec2(field.x / 2.0, ts * 6.6), ts * 10.0, false, !solved, t);
+            if solved {
+                let w = c.part.map(|p| p.word()).unwrap_or("");
+                text_fit(w, vec2(field.x / 2.0 + ts * 7.5, ts * 4.8), ts * 6.0, 72.0, GREEN);
+            }
+        }
+        Question::Doctor { case, .. } => {
+            // «<что случилось>. Что делать?»; после ответа — что сделали.
             let c = &CASES[case];
             title(c.text, field, ts);
-            doctor::draw_patient(case, vec2(field.x / 2.0 - ts * 3.5, ts * 5.4), ts * 7.5, solved && step == 1, t);
+            doctor::draw_patient(case, vec2(field.x / 2.0 - ts * 3.5, ts * 5.4), ts * 7.5, solved, false, t);
             let right = vec2(field.x / 2.0 + ts * 4.5, ts * 4.8);
             if solved {
-                let w = if step == 0 { c.part.map(|p| p.word()).unwrap_or("") } else { c.ok[0].word() };
-                text_fit(w, right, ts * 10.0, 72.0, GREEN);
+                text_fit(c.ok[0].word(), right, ts * 10.0, 60.0, GREEN);
             } else {
-                text_fit(if step == 0 { "Где болит?" } else { "Что делать?" }, right, ts * 10.0, 72.0, YELLOW);
+                text_fit("Что делать?", right, ts * 10.0, 72.0, YELLOW);
             }
         }
         Question::Fire(i) => {
@@ -708,25 +718,25 @@ pub fn draw_view(v: &View, c: Vec2, r: f32, alpha: f32, ts: f32, t: f32) {
             if alpha >= 0.99 {
                 doctor::draw_part(p, c, r * 1.3, t);
             }
-            doctor::caption(p.word(), c + vec2(0.0, r * 0.8), r * 1.8, alpha);
+            doctor::caption(p.word(), c + vec2(0.0, r * 0.8), r * 2.1, alpha);
         }
         View::Aid(a) => {
             if alpha >= 0.99 {
                 doctor::draw_aid(a, c, r * 1.7, t);
             }
-            doctor::caption(a.word(), c + vec2(0.0, r * 0.8), r * 1.8, alpha);
+            doctor::caption(a.word(), c + vec2(0.0, r * 0.8), r * 2.1, alpha);
         }
         View::Fire(ic) => {
             if alpha >= 0.99 {
                 fire::draw_icon(ic, c, r * 1.7, t);
             }
-            fire::icon_caption(ic, c + vec2(0.0, r * 0.8), r * 1.8, alpha);
+            fire::icon_caption(ic, c + vec2(0.0, r * 0.8), r * 2.1, alpha);
         }
         View::Police(p) => {
             if alpha >= 0.99 {
                 police::draw_pic(p, c, r * 1.7, t);
             }
-            police::pic_caption(p, c + vec2(0.0, r * 0.8), r * 1.8, alpha);
+            police::pic_caption(p, c + vec2(0.0, r * 0.8), r * 2.1, alpha);
         }
     }
 }
