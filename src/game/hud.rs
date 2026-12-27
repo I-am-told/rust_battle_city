@@ -4,8 +4,55 @@
 //! Все размеры — в тайлах поля (тайл = половина танка), поэтому
 //! картинка одинаковая при любом tile_size.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use macroquad::prelude::*;
 use crate::ui_text::draw_text;
+
+/// Золотые медальки ребёнка: за верный ответ с первой попытки (ракета и
+/// профессии). Копятся, пока игра запущена (и между уровнями, и в новой
+/// игре), после выхода — с нуля.
+pub static MEDALS: AtomicU32 = AtomicU32::new(0);
+
+pub fn medals() -> u32 {
+    MEDALS.load(Ordering::Relaxed)
+}
+
+pub fn add_medal() {
+    MEDALS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Где на рамке (слева от поля) лежат медальки — туда прилетает новая.
+pub fn medal_spot(ts: f32) -> Vec2 {
+    vec2(-FRAME_LEFT * ts / 2.0, ts * 2.4)
+}
+
+/// Медальки — на рамке слева от поля: медалька и число под ней.
+pub fn draw_medals(ts: f32, n: u32) {
+    if n == 0 {
+        return;
+    }
+    let m = medal_spot(ts);
+    draw_medal(m, ts * 1.6);
+    let t = n.to_string();
+    let d = measure_text(&t, None, (ts * 1.6) as u16, 1.0);
+    draw_text(t, m.x - d.width / 2.0, m.y + ts * 2.4, ts * 1.6, INK);
+}
+
+/// Золотая медалька на ленточке (`c` — центр медали, `s` — диаметр).
+pub fn draw_medal(c: Vec2, s: f32) {
+    let r = s / 2.0;
+    draw_triangle(c + vec2(-r * 0.9, -r * 2.0), c + vec2(-r * 0.1, -r * 2.0), c + vec2(r * 0.25, -r * 0.4), Color::new(0.85, 0.15, 0.15, 1.0));
+    draw_triangle(c + vec2(r * 0.9, -r * 2.0), c + vec2(r * 0.1, -r * 2.0), c + vec2(-r * 0.25, -r * 0.4), Color::new(0.2, 0.4, 0.9, 1.0));
+    draw_circle(c.x, c.y, r, Color::new(0.85, 0.6, 0.1, 1.0));
+    draw_circle(c.x, c.y, r * 0.82, Color::new(1.0, 0.82, 0.2, 1.0));
+    let gold = Color::new(0.85, 0.6, 0.1, 1.0);
+    for k in 0..5 {
+        let a = -std::f32::consts::FRAC_PI_2 + k as f32 / 5.0 * std::f32::consts::TAU;
+        let tip = c + Vec2::from_angle(a) * r * 0.62;
+        draw_triangle(tip, c + Vec2::from_angle(a - 0.63) * r * 0.25, c + Vec2::from_angle(a + 0.63) * r * 0.25, gold);
+    }
+    draw_circle(c.x - r * 0.35, c.y - r * 0.35, r * 0.15, Color::new(1.0, 1.0, 0.85, 0.8));
+}
 
 /// Поля рамки вокруг игрового поля, в тайлах (как в оригинале:
 /// слева 2, сверху и снизу по 1, справа — панель шириной 4).
@@ -87,6 +134,8 @@ pub struct PanelInfo<'a> {
     pub shovel_timer: f32,
     /// Сколько ещё действует «мама» (обезьянка).
     pub mama_timer: f32,
+    /// Золотые медальки ребёнка.
+    pub medals: u32,
 }
 
 /// Сетка значков запаса врагов: (шаг клетки, столбцов, отступ слева от
@@ -119,6 +168,8 @@ pub fn draw_panel(tile_size: f32, grid_w: i32, grid_h: i32, info: &PanelInfo) {
     let ts = tile_size;
     let x0 = grid_w as f32 * ts; // левый край панели
     let gh = grid_h as f32;
+
+    draw_medals(ts, info.medals);
 
     // Значки врагов, которые ещё не вышли, сверху вниз. Обычно — 2 столбца
     // по тайлу; если врагов больше, чем помещается (на уровне их много),

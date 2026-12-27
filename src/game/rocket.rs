@@ -414,6 +414,10 @@ impl Game {
                             task.hole = ans.pos;
                             task.from = tc;
                             self.sfx.push(Sfx::LifeUp);
+                            // С первой попытки — золотая медалька.
+                            if tries(task) == 1 {
+                                self.medal_fx.push((vec2(field.x / 2.0, field.y * 0.55), 0.0));
+                            }
                         } else {
                             ans.popped = Some(0.0);
                             self.sfx.push(Sfx::HitArmor);
@@ -426,6 +430,7 @@ impl Game {
                         task.hole = field / 2.0;
                         task.from = tc;
                         self.sfx.push(Sfx::LifeUp);
+                        self.medal_fx.push((vec2(field.x / 2.0, field.y * 0.55), 0.0));
                     }
                 }
             }
@@ -833,10 +838,7 @@ impl Game {
                     _ => doctor::draw_ambulance(c, tank.size * 1.1, angle, get_time() as f32),
                 }
                 if let Some(s) = task.solved {
-                    let a = (s / 0.4).min(1.0);
-                    let msg = "Молодец!";
-                    let d = crate::ui_text::measure_text_nice(msg, None, 90, 1.0);
-                    crate::ui_text::draw_text_nice(msg, field.x / 2.0 - d.width / 2.0, field.y * 0.62, 90.0, Color::new(0.4, 1.0, 0.5, a));
+                    draw_grade(task, s, field, ts);
                 }
                 true
             }
@@ -863,7 +865,12 @@ impl Game {
                 draw_task(task, trip.t, field, ts, self.hint, false);
                 match task.solved {
                     None => trip.tank.draw(),
-                    Some(s) => draw_black_hole(task, &trip.tank, s, field, ts),
+                    Some(s) => {
+                        draw_black_hole(task, &trip.tank, s, field, ts);
+                        if s < SUCK {
+                            draw_grade(task, s, field, ts);
+                        }
+                    }
                 }
                 true
             }
@@ -1058,6 +1065,89 @@ fn new_flyby() -> (Vec3, f32, Color) {
 
 /// Чёрная дыра на месте верного ответа: растёт, вокруг крутится светящийся
 /// диск, танк по спирали уменьшается и исчезает в ней, потом всё темнеет.
+/// С какой попытки ответили (1 — с первой): лопнувшие неверные + 1.
+fn tries(task: &Task) -> usize {
+    task.answers.iter().filter(|a| !a.correct && a.popped.is_some()).count() + 1
+}
+
+/// Похвала по попытке: с первой — «Молодец!», со второй — «Хорошо!», с
+/// третьей — «Можешь лучше!», дальше — «В следующий раз получится с
+/// первого раза!».
+fn draw_grade(task: &Task, s: f32, field: Vec2, ts: f32) {
+    let (msg, col) = match tries(task) {
+        1 => ("Молодец!", Color::new(0.4, 1.0, 0.5, 1.0)),
+        2 => ("Хорошо!", Color::new(0.6, 0.9, 1.0, 1.0)),
+        3 => ("Можешь лучше!", Color::new(1.0, 0.85, 0.3, 1.0)),
+        _ => ("В следующий раз получится с первого раза!", Color::new(1.0, 0.75, 0.4, 1.0)),
+    };
+    let a = (s / 0.4).min(1.0);
+    let room = field.x - ts * 2.0;
+    // Длинная — в две строки.
+    let w = |t: &str, f: f32| crate::ui_text::measure_text_nice(t, None, f as u16, 1.0).width;
+    let lines: Vec<&str> = if w(msg, 90.0) > room && msg.contains(' ') {
+        let spaces: Vec<usize> = msg.char_indices().filter(|(_, c)| *c == ' ').map(|(i, _)| i).collect();
+        let cut = *spaces.iter().min_by(|x, y| w(&msg[..**x], 80.0).max(w(&msg[**x + 1..], 80.0)).total_cmp(&w(&msg[..**y], 80.0).max(w(&msg[**y + 1..], 80.0)))).unwrap_or(&spaces[0]);
+        vec![&msg[..cut], &msg[cut + 1..]]
+    } else {
+        vec![msg]
+    };
+    let widest = lines.iter().map(|l| w(l, 90.0)).fold(0.0, f32::max);
+    let fs = 90.0 * (room / widest).min(1.0);
+    let n = lines.len() as f32;
+    let y0 = field.y * 0.62 - (n - 1.0) * fs * 0.55;
+    let bw = widest * fs / 90.0;
+    draw_rectangle(field.x / 2.0 - bw / 2.0 - ts * 0.5, y0 - fs * 0.85, bw + ts, fs * (n * 1.1) + ts * 0.3, Color::new(0.0, 0.0, 0.0, 0.45 * a));
+    for (i, l) in lines.iter().enumerate() {
+        let lw = w(l, fs);
+        crate::ui_text::draw_text_nice(l, field.x / 2.0 - lw / 2.0, y0 + i as f32 * fs * 1.1, fs, Color::new(col.r, col.g, col.b, a));
+    }
+}
+
+/// Медалька: 0.8 с крутится над полем, потом за 1 с летит на рамку.
+const MEDAL_SHOW: f32 = 0.8;
+const MEDAL_FLY: f32 = 1.0;
+
+impl Game {
+    /// Медальки в полёте; долетела — +1 на рамке.
+    pub(crate) fn medal_step(&mut self, dt: f32) {
+        let mut landed = 0;
+        for m in self.medal_fx.iter_mut() {
+            m.1 += dt;
+            if m.1 >= MEDAL_SHOW + MEDAL_FLY {
+                landed += 1;
+            }
+        }
+        self.medal_fx.retain(|m| m.1 < MEDAL_SHOW + MEDAL_FLY);
+        for _ in 0..landed {
+            super::hud::add_medal();
+            self.sfx.push(Sfx::BonusPickup);
+        }
+    }
+
+    pub(crate) fn draw_medal_fx(&self) {
+        let ts = self.tile_size;
+        let to = super::hud::medal_spot(ts);
+        for (from, t) in &self.medal_fx {
+            let (p, s) = if *t < MEDAL_SHOW {
+                let k = (*t / 0.3).min(1.0);
+                (*from, ts * 4.0 * k)
+            } else {
+                let u = ((t - MEDAL_SHOW) / MEDAL_FLY).min(1.0);
+                let e = u * u * (3.0 - 2.0 * u);
+                let arc = vec2(0.0, -ts * 6.0 * (u * (1.0 - u)) * 4.0);
+                (from.lerp(to, e) + arc, ts * (4.0 - 2.7 * e))
+            };
+            // Блеск вокруг.
+            for k in 0..8 {
+                let a = k as f32 / 8.0 * std::f32::consts::TAU + t * 3.0;
+                let q = p + Vec2::from_angle(a) * s * 0.75;
+                draw_circle(q.x, q.y, s * 0.05, Color::new(1.0, 1.0, 0.6, 0.8));
+            }
+            super::hud::draw_medal(p, s);
+        }
+    }
+}
+
 fn draw_black_hole(task: &Task, tank: &Tank, s: f32, field: Vec2, ts: f32) {
     let appear = (s / 0.5).min(1.0);
     // Дыра сползает к середине.

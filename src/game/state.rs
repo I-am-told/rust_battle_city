@@ -84,6 +84,8 @@ pub struct Game {
     pub monkey: Option<Monkey>,
     /// Облачки обезьянки в полёте.
     pub clouds: Vec<Cloud>,
+    /// Медальки в полёте: откуда и сколько прошло (см. rocket.rs).
+    pub medal_fx: Vec<(Vec2, f32)>,
     /// Бонус «вертолёт»: летит и его ракеты.
     pub heli: Option<super::heli::Heli>,
     /// Сколько бонусных врагов сбили ракеты вертолёта (бонусы выпадут).
@@ -276,6 +278,7 @@ impl Game {
             effects: Vec::new(),
             monkey: None,
             clouds: Vec::new(),
+            medal_fx: Vec::new(),
             heli: None,
             heli_bonuses: 0,
             sfx: vec![Sfx::LevelStart],
@@ -313,6 +316,8 @@ impl Game {
         if self.paused {
             return;
         }
+        // Медальки долетают и во время поездки, и после неё.
+        self.medal_step(dt);
         // Ребёнок в ракете — вся игра стоит.
         if self.trip.is_some() {
             self.trip_update(dt);
@@ -1347,6 +1352,8 @@ impl Game {
                 let d = measure_text("PAUSE", None, 64, 1.0);
                 draw_text("PAUSE", pw / 2.0 - d.width / 2.0, ph / 2.0, 64.0, RED);
             }
+            hud::draw_medals(self.tile_size, hud::medals());
+            self.draw_medal_fx();
             set_default_camera();
             return;
         }
@@ -1473,8 +1480,11 @@ impl Game {
                 freeze_timer: self.freeze_timer,
                 shovel_timer: self.shovel_timer,
                 mama_timer: self.monkey.as_ref().map_or(0.0, |m| m.time_left),
+                medals: hud::medals(),
             },
         );
+        // Новые медальки летят на своё место на рамке.
+        self.draw_medal_fx();
 
         set_default_camera();
     }
