@@ -48,6 +48,13 @@ pub enum Sfx {
     Magic,
     /// Щенок лает.
     Bark,
+    /// Ребёнок взял ракету: гул взлёта.
+    RocketLaunch,
+    /// Сирены профессий: скорая («уи-уу»), пожарная (протяжный вой),
+    /// полиция (быстрые «уи-уи-уи»).
+    SirenAmbulance,
+    SirenFire,
+    SirenPolice,
 }
 
 const RATE: u32 = 22_050;
@@ -248,6 +255,31 @@ fn samples(s: Sfx) -> Vec<f32> {
             ]),
             tones(&[t(Noise, 1800.0, 700.0, 0.16, 0.22, 1.0)]),
         ),
+        // Взлёт: нарастающий рёв (шум всё выше) и гул двигателя вверх.
+        Sfx::RocketLaunch => mix(
+            tones(&[t(Noise, 300.0, 3000.0, 1.8, 0.4, 0.4)]),
+            tones(&[t(Triangle, 70.0, 260.0, 1.8, 0.35, 0.5)]),
+        ),
+        // Скорая: два тона по очереди.
+        Sfx::SirenAmbulance => {
+            let mut v = Vec::new();
+            for _ in 0..4 {
+                v.push(t(Square(0.5), 960.0, 960.0, 0.25, 0.14, 0.0));
+                v.push(t(Square(0.5), 770.0, 770.0, 0.25, 0.14, 0.0));
+            }
+            tones(&v)
+        }
+        // Пожарная: протяжный вой вверх-вниз.
+        Sfx::SirenFire => tones(&[
+            t(Triangle, 450.0, 1100.0, 0.7, 0.4, 0.0),
+            t(Triangle, 1100.0, 450.0, 0.7, 0.4, 0.0),
+            t(Triangle, 450.0, 1100.0, 0.6, 0.4, 1.0),
+        ]),
+        // Полиция: быстрые взвизги.
+        Sfx::SirenPolice => {
+            let v: Vec<Tone> = (0..9).map(|i| t(Triangle, 650.0, 1400.0, 0.17, 0.4, if i == 8 { 1.0 } else { 0.0 })).collect();
+            tones(&v)
+        }
         // Грустный спуск.
         Sfx::GameOver => mix(
             tones(&melody(&[(G5, 0.22), (E5, 0.22), (D5, 0.22), (C5, 0.6)], 0.5, 0.22)),
@@ -297,11 +329,12 @@ pub fn wav_bytes(samples: &[f32]) -> Vec<u8> {
     b
 }
 
-pub const ALL_SFX: [Sfx; 18] = [
+pub const ALL_SFX: [Sfx; 22] = [
     Sfx::Shot, Sfx::HitBrick, Sfx::HitSteel, Sfx::HitArmor, Sfx::EnemyBoom,
     Sfx::PlayerBoom, Sfx::BaseBoom, Sfx::BonusAppear, Sfx::BonusPickup,
     Sfx::LifeUp, Sfx::Pause, Sfx::LevelStart, Sfx::GameOver, Sfx::Teleport,
     Sfx::Fart, Sfx::Splash, Sfx::Magic, Sfx::Bark,
+    Sfx::RocketLaunch, Sfx::SirenAmbulance, Sfx::SirenFire, Sfx::SirenPolice,
 ];
 
 // ---------- воспроизведение ----------

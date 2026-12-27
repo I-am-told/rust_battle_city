@@ -311,7 +311,13 @@ impl Game {
             warp: (0..160).map(|_| new_warp_star(rand::gen_range(0.05, 1.0))).collect(),
             flyby: new_flyby(),
         });
-        self.sfx.push(Sfx::LevelStart);
+        // Ракета — гул взлёта, профессии — своя сирена.
+        self.sfx.push(match job {
+            Job::Rocket => Sfx::RocketLaunch,
+            Job::Doctor => Sfx::SirenAmbulance,
+            Job::Fire => Sfx::SirenFire,
+            Job::Police => Sfx::SirenPolice,
+        });
     }
 
     /// Разморозка после возвращения: множитель скорости игры (0 → 1).
