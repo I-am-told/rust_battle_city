@@ -1,9 +1,16 @@
 //! Профессия «Пожарный» (бонус «Пожарная», лёгкий режим): танк ребёнка
 //! становится пожарной машиной и едет в городок, где горят домики.
-//! Выстрел (можно держать) — струя воды; вода гасит огонь, а огонь
-//! понемногу разгорается и перекидывается на соседние домики. Домики не
-//! сгорают — это игра. Потушили всё (или вышло время — приехала подмога) —
-//! вопрос пожарного (читает родитель), верно — награда и домой.
+//! Выстрел (можно держать) — струя воды. Чтобы ребёнок видел, что
+//! справляется:
+//! - огонь от воды только уменьшается и сам не разгорается обратно;
+//! - потушенный домик больше никогда не загорается;
+//! - пожаров всего `FIRES`: сначала три, потом ещё по одному, но только
+//!   пока горит меньше трёх;
+//! - сверху ряд значков: потушенные — зелёные, горящие — красные, ещё
+//!   не начавшиеся — серые; от машины стрелка к ближайшему пожару.
+//!
+//! Потушили всё — «Потушили!»; вышло время — «Приехала подмога!» и огонь
+//! гаснет. Потом вопрос пожарного (читает родитель), верно — награда и домой.
 //!
 //! Сама поездка — в rocket.rs.
 
@@ -105,9 +112,15 @@ pub struct House {
     pub tile: IVec2,
     pub fire: f32,
     pub color: Color,
-    /// Сколько прошло после того, как потушили (искорки).
+    /// Потушили: сколько прошло (искорки). Потушенный больше не горит.
     pub out: Option<f32>,
 }
+
+/// Сколько всего пожаров за выезд и сколько горят сразу.
+pub const FIRES: u32 = 5;
+const START_FIRES: usize = 3;
+/// Новый пожар — не раньше, чем через столько секунд после прошлого.
+const NEW_FIRE_EVERY: f32 = 5.0;
 
 pub const HOUSE: i32 = 4;
 
@@ -129,6 +142,12 @@ pub struct Town {
     pub done: Option<f32>,
     /// Капли выпускаются чаще, чем кадры — копим время.
     pub spray: f32,
+    /// Сколько пожаров ещё начнётся.
+    pub pending: u32,
+    /// Через сколько секунд можно начать новый.
+    pub next_fire: f32,
+    /// Время вышло — приехала подмога.
+    pub helped: bool,
 }
 
 impl Town {
@@ -144,10 +163,39 @@ impl Town {
         for i in (1..idx.len()).rev() {
             idx.swap(i, rand::gen_range(0, i + 1));
         }
-        for &i in idx.iter().take(3) {
+        for &i in idx.iter().take(START_FIRES) {
             houses[i].fire = 0.6;
         }
-        Self { houses, drops: Vec::new(), steam: Vec::new(), left: time, done: None, spray: 0.0 }
+        Self {
+            houses,
+            drops: Vec::new(),
+            steam: Vec::new(),
+            left: time,
+            done: None,
+            spray: 0.0,
+            pending: FIRES - START_FIRES as u32,
+            next_fire: NEW_FIRE_EVERY,
+            helped: false,
+        }
+    }
+
+    pub fn burning(&self) -> usize {
+        self.houses.iter().filter(|h| h.fire > 0.0).count()
+    }
+
+    /// Время вышло: приехала подмога, всё гаснет.
+    pub fn help(&mut self) {
+        for h in self.houses.iter_mut() {
+            if h.fire > 0.0 {
+                h.fire = 0.0;
+                h.out = Some(0.0);
+            }
+        }
+        self.pending = 0;
+        self.helped = true;
+        if self.done.is_none() {
+            self.done = Some(0.0);
+        }
     }
 
     /// Городок без пожара (для полицейского).
@@ -156,12 +204,13 @@ impl Town {
         for h in t.houses.iter_mut() {
             h.fire = 0.0;
         }
+        t.pending = 0;
         t
     }
 
-    /// Шаг: огонь разгорается и перекидывается, капли летят и гасят.
-    pub fn step(&mut self, dt: f32, ts: f32) -> u32 {
-        let mut hits = 0;
+    /// Шаг: капли летят и гасят; иногда начинается новый пожар.
+    /// Возвращает, начался ли новый пожар.
+    pub fn step(&mut self, dt: f32, ts: f32) -> bool {
         let rect = |h: &House| Rect::new(h.tile.x as f32 * ts, h.tile.y as f32 * ts, HOUSE as f32 * ts, HOUSE as f32 * ts);
         for d in self.drops.iter_mut() {
             d.pos += d.vel * dt;
@@ -170,7 +219,6 @@ impl Town {
                 d.life = 0.0;
                 if h.fire > 0.0 {
                     h.fire = (h.fire - 0.02).max(0.0);
-                    hits += 1;
                     self.steam.push((d.pos, 0.0));
                     if h.fire <= 0.0 {
                         h.out = Some(0.0);
@@ -183,35 +231,39 @@ impl Town {
             s.1 += dt;
         }
         self.steam.retain(|s| s.1 < 0.6);
-        // Огонь: горит — медленно разгорается; сильный — может перекинуться
-        // на соседний (по сетке) домик.
-        let n = self.houses.len();
-        for i in 0..n {
-            if let Some(o) = &mut self.houses[i].out {
+        for h in self.houses.iter_mut() {
+            if let Some(o) = &mut h.out {
                 *o += dt;
             }
-            if self.houses[i].fire <= 0.0 || self.done.is_some() {
-                continue;
+        }
+        // Новый пожар — только в ещё не горевшем домике и только пока
+        // горит меньше трёх.
+        let mut started = false;
+        if self.done.is_none() {
+            self.next_fire -= dt;
+            // Всё горевшее потушено — следующий пожар не заставляет ждать.
+            if self.burning() == 0 {
+                self.next_fire = self.next_fire.min(1.5);
             }
-            self.houses[i].fire = (self.houses[i].fire + 0.04 * dt).min(1.0);
-            if self.houses[i].fire > 0.85 && rand::gen_range(0.0, 1.0) < 0.25 * dt {
-                let me = self.houses[i].tile;
-                let near: Vec<usize> = (0..n)
-                    .filter(|&j| j != i && self.houses[j].fire <= 0.0 && (self.houses[j].tile - me).abs().max_element() <= 8)
-                    .collect();
-                if !near.is_empty() {
-                    let j = near[rand::gen_range(0, near.len())];
-                    self.houses[j].fire = 0.3;
-                    self.houses[j].out = None;
+            if self.pending > 0 && self.next_fire <= 0.0 && self.burning() < START_FIRES {
+                let calm: Vec<usize> = (0..self.houses.len()).filter(|&i| self.houses[i].fire <= 0.0 && self.houses[i].out.is_none()).collect();
+                if calm.is_empty() {
+                    self.pending = 0;
+                } else {
+                    let i = calm[rand::gen_range(0, calm.len())];
+                    self.houses[i].fire = 0.45;
+                    self.pending -= 1;
+                    self.next_fire = NEW_FIRE_EVERY;
+                    started = true;
                 }
             }
         }
-        if self.done.is_none() && self.houses.iter().all(|h| h.fire <= 0.0) {
+        if self.done.is_none() && self.pending == 0 && self.burning() == 0 {
             self.done = Some(0.0);
         } else if let Some(d) = &mut self.done {
             *d += dt;
         }
-        hits
+        started
     }
 
     /// Струя: капли из носа машины (`from`) по направлению `dir`.
@@ -266,12 +318,72 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
     for (p, a) in &town.steam {
         draw_circle(p.x, p.y - a * ts, ts * 0.3 * (1.0 + a * 2.0), Color::new(1.0, 1.0, 1.0, 0.5 * (1.0 - a / 0.6)));
     }
+    // Ряд значков пожаров сверху.
+    draw_fire_row(town, field, ts, t);
     if town.done.is_some() {
-        let msg = "Потушили!";
-        let d = measure_text_nice(msg, None, 90, 1.0);
+        let msg = if town.helped { "Приехала подмога!" } else { "Потушили!" };
+        let full = measure_text_nice(msg, None, 90, 1.0).width;
+        let fs = 90.0 * ((field.x - ts * 4.0) / full).min(1.0);
+        let d = measure_text_nice(msg, None, fs as u16, 1.0);
         draw_rectangle(field.x / 2.0 - d.width / 2.0 - ts, field.y * 0.45 - d.offset_y - ts * 0.4, d.width + ts * 2.0, d.height + ts * 0.8, Color::new(0.0, 0.0, 0.0, 0.5));
-        draw_text_nice(msg, field.x / 2.0 - d.width / 2.0, field.y * 0.45, 90.0, Color::new(0.5, 0.9, 1.0, 1.0));
+        draw_text_nice(msg, field.x / 2.0 - d.width / 2.0, field.y * 0.45, fs, Color::new(0.5, 0.9, 1.0, 1.0));
     }
+}
+
+/// Сверху по центру: значок на каждый пожар — потушенный (зелёный домик
+/// с галочкой), горящий (красный домик с огоньком), ещё не начавшийся
+/// (серый домик).
+fn draw_fire_row(town: &Town, field: Vec2, ts: f32, t: f32) {
+    let saved = town.houses.iter().filter(|h| h.out.is_some()).count();
+    let burning = town.burning();
+    let total = saved + burning + town.pending as usize;
+    if total == 0 {
+        return;
+    }
+    let step = ts * 2.2;
+    let x0 = field.x / 2.0 - step * (total as f32 - 1.0) / 2.0;
+    let y = ts * 1.6;
+    draw_rectangle(x0 - step * 0.6, y - ts * 1.0, step * total as f32 + step * 0.2, ts * 2.0, Color::new(0.0, 0.0, 0.0, 0.45));
+    for i in 0..total {
+        let c = vec2(x0 + i as f32 * step, y);
+        let (body, roof) = if i < saved {
+            (Color::new(0.4, 0.85, 0.4, 1.0), Color::new(0.2, 0.6, 0.25, 1.0))
+        } else if i < saved + burning {
+            (Color::new(1.0, 0.45, 0.3, 1.0), Color::new(0.8, 0.15, 0.1, 1.0))
+        } else {
+            (Color::new(0.55, 0.55, 0.55, 1.0), Color::new(0.4, 0.4, 0.4, 1.0))
+        };
+        draw_rectangle(c.x - ts * 0.5, c.y - ts * 0.1, ts, ts * 0.7, body);
+        draw_triangle(c + vec2(-ts * 0.7, -ts * 0.05), c + vec2(ts * 0.7, -ts * 0.05), c + vec2(0.0, -ts * 0.7), roof);
+        if i < saved {
+            draw_line(c.x - ts * 0.3, c.y + ts * 0.2, c.x - ts * 0.05, c.y + ts * 0.45, ts * 0.15, WHITE);
+            draw_line(c.x - ts * 0.05, c.y + ts * 0.45, c.x + ts * 0.35, c.y - ts * 0.05, ts * 0.15, WHITE);
+        } else if i < saved + burning {
+            draw_fire(c + vec2(0.0, ts * 0.5), ts * 0.9, 1.0, t + i as f32);
+        }
+    }
+}
+
+/// Стрелка у машины (`from`) к ближайшему горящему домику.
+pub fn draw_hint_arrow(town: &Town, from: Vec2, ts: f32, t: f32) {
+    if town.done.is_some() {
+        return;
+    }
+    let centre = |h: &House| (h.tile.as_vec2() + HOUSE as f32 / 2.0) * ts;
+    let Some(h) = town.houses.iter().filter(|h| h.fire > 0.0).min_by(|a, b| (centre(a) - from).length().total_cmp(&(centre(b) - from).length())) else { return };
+    let d = centre(h) - from;
+    if d.length() < ts * 5.0 {
+        return;
+    }
+    let dir = d.normalize();
+    let n = vec2(-dir.y, dir.x);
+    let bob = (t * 6.0).sin() * ts * 0.3;
+    let tip = from + dir * (ts * 3.2 + bob);
+    let col = Color::new(1.0, 0.9, 0.2, 0.95);
+    let base = tip - dir * ts * 1.6;
+    let neck = tip - dir * ts * 0.4;
+    draw_line(base.x, base.y, neck.x, neck.y, ts * 0.35, col);
+    draw_triangle(tip, tip - dir * ts * 0.8 + n * ts * 0.6, tip - dir * ts * 0.8 - n * ts * 0.6, col);
 }
 
 /// Язычки пламени (`c` — низ огня, `s` — высота).

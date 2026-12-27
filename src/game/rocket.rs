@@ -547,14 +547,21 @@ impl Game {
                     let c = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
                     town.spray(c + d * trip.tank.size * 0.6, d, dt, ts);
                 }
-                let burning = town.houses.iter().filter(|h| h.fire > 0.0).count();
-                town.step(dt, ts);
-                if town.houses.iter().filter(|h| h.fire > 0.0).count() < burning {
+                let saved = town.houses.iter().filter(|h| h.out.is_some()).count();
+                if town.step(dt, ts) {
+                    // Новый пожар.
+                    self.sfx.push(Sfx::HitSteel);
+                }
+                if town.houses.iter().filter(|h| h.out.is_some()).count() > saved {
                     self.sfx.push(Sfx::BonusPickup);
                 }
                 town.left -= dt;
-                // Всё потушили (полюбовались) или вышло время — вопрос.
-                if town.done.is_some_and(|d| d > 1.8) || town.left <= 0.0 {
+                // Время вышло — приехала подмога, всё гаснет.
+                if town.left <= 0.0 && town.done.is_none() {
+                    town.help();
+                }
+                // Всё потушили (полюбовались) — вопрос.
+                if town.done.is_some_and(|d| d > 1.8) {
                     next = Some(Phase::Task(self.new_task(field, Job::Fire)));
                     trip.map = open_map(self.map.width, self.map.height);
                     place_tank_center(&mut trip.tank, field);
@@ -811,9 +818,10 @@ impl Game {
                 let tank = &trip.tank;
                 let c = tank.pos + vec2(tank.size, tank.size) / 2.0;
                 fire::draw_firetruck(c, tank.size * 1.1, dir_angle(tank.direction), now);
+                fire::draw_hint_arrow(town, c, ts, now);
                 worlds::unclip();
                 let k = (town.left / self.tuning.fire_time.max(0.01)).clamp(0.0, 1.0);
-                draw_rectangle(ts, ts * 0.4, (field.x - 2.0 * ts) * k, ts * 0.35, Color::new(1.0, 0.6, 0.2, 0.9));
+                draw_rectangle(ts, ts * 0.2, (field.x - 2.0 * ts) * k, ts * 0.3, Color::new(1.0, 0.6, 0.2, 0.9));
                 true
             }
             Phase::Police(ch) => {
