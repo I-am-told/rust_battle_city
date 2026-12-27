@@ -32,27 +32,28 @@ const READY: f32 = 1.5;
 const AFTER: f32 = 1.2;
 
 /// Бегун по клеткам: из клетки `from` в соседнюю `to`, пройдено `u` (0..1).
+/// Им же бегает воришка у полицейского (police.rs).
 #[derive(Clone, Copy)]
-struct Mover {
-    from: IVec2,
-    to: IVec2,
-    u: f32,
-    dir: Direction,
+pub(crate) struct Mover {
+    pub(crate) from: IVec2,
+    pub(crate) to: IVec2,
+    pub(crate) u: f32,
+    pub(crate) dir: Direction,
     /// Смотрит влево (для рисунка).
-    left: bool,
+    pub(crate) left: bool,
 }
 
 impl Mover {
-    fn new(at: IVec2) -> Self {
+    pub(crate) fn new(at: IVec2) -> Self {
         Self { from: at, to: at, u: 0.0, dir: Direction::Right, left: false }
     }
 
-    fn moving(&self) -> bool {
+    pub(crate) fn moving(&self) -> bool {
         self.from != self.to
     }
 
     /// Центр, пиксели.
-    fn pos(&self, ts: f32) -> Vec2 {
+    pub(crate) fn pos(&self, ts: f32) -> Vec2 {
         let a = (self.from.as_vec2() + 0.5) * ts;
         let b = (self.to.as_vec2() + 0.5) * ts;
         a.lerp(b, self.u)
@@ -60,7 +61,7 @@ impl Mover {
 
     /// Шаг: `want` — куда хотят (None — остановиться на клетке);
     /// `turn_back` — можно ли развернуться посреди клетки.
-    fn step(&mut self, want: Option<Direction>, speed: f32, dt: f32, turn_back: bool, free: &impl Fn(IVec2) -> bool) {
+    pub(crate) fn step(&mut self, want: Option<Direction>, speed: f32, dt: f32, turn_back: bool, free: &impl Fn(IVec2) -> bool) {
         if let Some(d) = want {
             if !self.moving() {
                 self.go(self.from, d, free);

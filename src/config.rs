@@ -191,6 +191,10 @@ pub struct Gameplay {
     pub rocket_thaw_time: f32,
     /// «Пожарная»: сколько секунд можно тушить городок.
     pub fire_time: f32,
+    /// «Полиция»: сколько секунд на погоню и скорость воришки (клеток в
+    /// секунду; машина — tank_speed).
+    pub police_time: f32,
+    pub thief_speed: f32,
     /// Бонус «вертолёт» (лёгкий режим) выпадает, когда врагов на поле
     /// столько или больше.
     pub heli_min_enemies: u32,
@@ -232,6 +236,8 @@ impl Default for Gameplay {
             planet_max_lives: 5,
             rocket_thaw_time: 4.0,
             fire_time: 25.0,
+            police_time: 25.0,
+            thief_speed: 2.8,
             heli_min_enemies: 6,
             mama_time: 10.0,
             monkey_fire_interval: 0.6,

@@ -47,6 +47,7 @@ use super::quiz::{self, Question, View};
 use super::worlds::{self, Decor, Place};
 use super::doctor;
 use super::fire::{self, Town, HOUSE};
+use super::police::{self, Chase};
 use super::state::{player_color, Game};
 
 /// Взлёт и посадка, секунд.
@@ -75,6 +76,7 @@ pub enum Job {
     Rocket,
     Doctor,
     Fire,
+    Police,
 }
 
 /// Путешествие на планету (пока оно идёт, основная игра стоит).
@@ -106,6 +108,8 @@ enum Phase {
     Planet(Box<Planet>),
     /// Пожарный тушит городок.
     Fire(Box<Town>),
+    /// Полицейский ловит воришку.
+    Police(Box<Chase>),
     Land,
 }
 
@@ -236,6 +240,7 @@ impl Game {
             Some(Phase::Task(_)) => "task",
             Some(Phase::Planet(_)) => "planet",
             Some(Phase::Fire(_)) => "fire",
+            Some(Phase::Police(_)) => "police",
             Some(Phase::Land) => "land",
         }
     }
@@ -265,6 +270,11 @@ impl Game {
     /// Ребёнок взял «Пожарную»: выезд на пожар.
     pub(crate) fn start_fire(&mut self, pi: usize) {
         self.start_trip_as(pi, Job::Fire);
+    }
+
+    /// Ребёнок взял «Полицию»: погоня за воришкой.
+    pub(crate) fn start_police(&mut self, pi: usize) {
+        self.start_trip_as(pi, Job::Police);
     }
 
     fn start_trip_as(&mut self, pi: usize, job: Job) {
@@ -350,8 +360,9 @@ impl Game {
             Phase::Launch => {
                 if trip.t >= LAUNCH {
                     trip.map = open_map(self.map.width, self.map.height);
-                    if trip.job == Job::Fire {
-                        // Городок: домики — препятствия для машины.
+                    place_tank_center(&mut trip.tank, field);
+                    if matches!(trip.job, Job::Fire | Job::Police) {
+                        // Городок: домики — препятствия для машины (и воришки).
                         let town = Town::new(self.tuning.fire_time);
                         for h in &town.houses {
                             for y in 0..HOUSE {
@@ -360,11 +371,18 @@ impl Game {
                                 }
                             }
                         }
-                        next = Some(Phase::Fire(Box::new(town)));
+                        if trip.job == Job::Fire {
+                            next = Some(Phase::Fire(Box::new(town)));
+                        } else {
+                            let (w, h) = (self.map.width, self.map.height);
+                            let map = &trip.map;
+                            let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && map.get_tile(t.x, t.y) == Tile::Empty;
+                            let car = ((trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0) / ts).floor().as_ivec2();
+                            next = Some(Phase::Police(Box::new(Chase::new(w, h, car, self.tuning.police_time, &free))));
+                        }
                     } else {
                         next = Some(Phase::Task(self.new_task(field, trip.job)));
                     }
-                    place_tank_center(&mut trip.tank, field);
                 }
             }
             Phase::Task(task) => {
@@ -528,6 +546,49 @@ impl Game {
                     place_tank_center(&mut trip.tank, field);
                 }
             }
+            Phase::Police(ch) => {
+                trip.tank.update(dt, desired, &trip.map, &[], ts);
+                let (w, h) = (self.map.width, self.map.height);
+                let map = &trip.map;
+                let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && map.get_tile(t.x, t.y) == Tile::Empty;
+                let cc = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
+                if ch.caught.is_none() {
+                    let car = (cc / ts).floor().as_ivec2();
+                    let want = ch.flee(w, h, car, &free);
+                    let speed = self.tuning.thief_speed;
+                    ch.thief.step(want, speed, dt, false, &free);
+                    // Сетка: одна за раз, летит недалеко.
+                    if fire && ch.nets.is_empty() {
+                        let d = trip.tank.direction.vector().as_vec2();
+                        ch.nets.push((cc + d * trip.tank.size * 0.6, d * ts * 12.0, 0.7));
+                        self.sfx.push(Sfx::Shot);
+                    }
+                    let tp = ch.thief.pos(ts);
+                    let mut hit = (tp - cc).length() < ts * 1.5;
+                    for n in ch.nets.iter_mut() {
+                        n.0 += n.1 * dt;
+                        n.2 -= dt;
+                        if (n.0 - tp).length() < ts * 1.1 {
+                            hit = true;
+                            n.2 = 0.0;
+                        }
+                    }
+                    ch.nets.retain(|n| n.2 > 0.0);
+                    if hit {
+                        ch.caught = Some(0.0);
+                        ch.nets.clear();
+                        self.sfx.push(Sfx::LifeUp);
+                    }
+                } else if let Some(c) = &mut ch.caught {
+                    *c += dt;
+                }
+                ch.left -= dt;
+                if ch.caught.is_some_and(|c| c > 1.8) || (ch.caught.is_none() && ch.left <= 0.0) {
+                    next = Some(Phase::Task(self.new_task(field, Job::Police)));
+                    trip.map = open_map(self.map.width, self.map.height);
+                    place_tank_center(&mut trip.tank, field);
+                }
+            }
             Phase::Land => {
                 if trip.t >= LAND {
                     // Дома: игра разгоняется из полной остановки.
@@ -536,7 +597,7 @@ impl Game {
                 }
             }
         }
-        if to_planet && trip.job == Job::Fire {
+        if to_planet && matches!(trip.job, Job::Fire | Job::Police) {
             self.doctor_reward();
             next = Some(Phase::Land);
         } else if to_planet && trip.job == Job::Doctor {
@@ -567,6 +628,7 @@ impl Game {
         let (question, options) = match job {
             Job::Doctor => quiz::doctor_quiz(&self.quiz_seen),
             Job::Fire => quiz::fire_quiz(&self.quiz_seen),
+            Job::Police => quiz::police_quiz(&self.quiz_seen),
             Job::Rocket => quiz::new_quiz(self.tuning.math_max, &self.quiz_seen),
         };
         self.quiz_seen.push(quiz::key(&question));
@@ -732,23 +794,43 @@ impl Game {
                 draw_rectangle(ts, ts * 0.4, (field.x - 2.0 * ts) * k, ts * 0.35, Color::new(1.0, 0.6, 0.2, 0.9));
                 true
             }
+            Phase::Police(ch) => {
+                let now = get_time() as f32;
+                let cam = super::hud::game_camera(ts, self.map.width, self.map.height);
+                worlds::clip_to_field(&cam, field);
+                fire::draw_town(&ch.town, field, ts, now);
+                police::draw_thief(ch.thief.pos(ts), ts * 2.6, now, ch.caught.is_some());
+                for n in &ch.nets {
+                    police::draw_net(n.0, ts);
+                }
+                let tank = &trip.tank;
+                let c = tank.pos + vec2(tank.size, tank.size) / 2.0;
+                police::draw_police_car(c, tank.size * 1.1, dir_angle(tank.direction), now);
+                worlds::unclip();
+                if ch.caught.is_some() {
+                    police::banner("Поймал!", field, ts, Color::new(0.5, 0.8, 1.0, 1.0));
+                } else {
+                    let k = (ch.left / self.tuning.police_time.max(0.01)).clamp(0.0, 1.0);
+                    draw_rectangle(ts, ts * 0.4, (field.x - 2.0 * ts) * k, ts * 0.35, Color::new(0.4, 0.6, 1.0, 0.9));
+                }
+                true
+            }
             Phase::Task(task) if trip.job != Job::Rocket => {
                 // Больница (врач) или пожарная часть: вопрос, ответы, машина
                 // (верный ответ светится зелёным).
-                let truck = trip.job == Job::Fire;
-                if truck {
-                    fire::draw_station(field, ts);
-                } else {
-                    doctor::draw_hospital(field, ts);
+                match trip.job {
+                    Job::Fire => fire::draw_station(field, ts),
+                    Job::Police => police::draw_station(field, ts),
+                    _ => doctor::draw_hospital(field, ts),
                 }
                 draw_task(task, trip.t, field, ts, self.hint, true);
                 let tank = &trip.tank;
                 let c = tank.pos + vec2(tank.size, tank.size) / 2.0;
                 let angle = dir_angle(tank.direction);
-                if truck {
-                    fire::draw_firetruck(c, tank.size * 1.1, angle, get_time() as f32);
-                } else {
-                    doctor::draw_ambulance(c, tank.size * 1.1, angle, get_time() as f32);
+                match trip.job {
+                    Job::Fire => fire::draw_firetruck(c, tank.size * 1.1, angle, get_time() as f32),
+                    Job::Police => police::draw_police_car(c, tank.size * 1.1, angle, get_time() as f32),
+                    _ => doctor::draw_ambulance(c, tank.size * 1.1, angle, get_time() as f32),
                 }
                 if let Some(s) = task.solved {
                     let a = (s / 0.4).min(1.0);
@@ -896,6 +978,7 @@ impl Game {
         match trip.job {
             Job::Doctor => doctor::draw_ambulance(p, self.tank_size * 1.3, angle, trip.t),
             Job::Fire => fire::draw_firetruck(p, self.tank_size * 1.3, angle, trip.t),
+            Job::Police => police::draw_police_car(p, self.tank_size * 1.3, angle, trip.t),
             Job::Rocket => draw_rocket(p, self.tank_size * 1.4, angle, player_color(self.child), trip.t),
         }
     }

@@ -150,6 +150,15 @@ impl Town {
         Self { houses, drops: Vec::new(), steam: Vec::new(), left: time, done: None, spray: 0.0 }
     }
 
+    /// Городок без пожара (для полицейского).
+    pub fn quiet() -> Self {
+        let mut t = Self::new(0.0);
+        for h in t.houses.iter_mut() {
+            h.fire = 0.0;
+        }
+        t
+    }
+
     /// Шаг: огонь разгорается и перекидывается, капли летят и гасят.
     pub fn step(&mut self, dt: f32, ts: f32) -> u32 {
         let mut hits = 0;

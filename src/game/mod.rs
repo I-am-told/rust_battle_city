@@ -14,4 +14,5 @@ pub mod worlds;
 pub mod heli;
 pub mod doctor;
 pub mod fire;
+pub mod police;
 pub mod state;

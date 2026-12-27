@@ -762,8 +762,8 @@ impl Game {
         let mut picked: Vec<(usize, BonusKind, Vec2)> = Vec::new();
         for b in self.bonuses.iter_mut() {
             for (pi, p) in self.players.iter().enumerate() {
-                // Ракету, «Скорую» и «Пожарную» берёт только ребёнок.
-                if matches!(b.kind, BonusKind::Rocket | BonusKind::Doctor | BonusKind::Fire) && pi != self.child {
+                // Ракету и профессии («Скорая», «Пожарная», «Полиция») берёт только ребёнок.
+                if matches!(b.kind, BonusKind::Rocket | BonusKind::Doctor | BonusKind::Fire | BonusKind::Police) && pi != self.child {
                     continue;
                 }
                 if p.tank.alive && b.try_pickup(p.tank.pos, p.tank.size) {
@@ -878,6 +878,7 @@ impl Game {
             (BonusKind::Doctor, if self.trip.is_none() { 1 } else { 0 }),
             // «Пожарная» — так же.
             (BonusKind::Fire, if self.trip.is_none() { 1 } else { 0 }),
+            (BonusKind::Police, if self.trip.is_none() { 1 } else { 0 }),
             // «Стройка» и «Бегун» — с нужного числа звёзд, по одному за раз.
             (BonusKind::Build, if build_ok { 2 } else { 0 }),
             (BonusKind::Run, if build_ok { 2 } else { 0 }),
