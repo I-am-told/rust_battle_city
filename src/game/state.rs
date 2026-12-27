@@ -463,8 +463,9 @@ impl Game {
 
         self.blackbox.next_frame();
         for i in 0..np {
-            // Танк в портале не ездит и не стреляет.
-            if self.in_portal(i) {
+            // Танк в портале не ездит и не стреляет; в салках («Бегун»)
+            // танки спрятаны и стоят — кнопки у кота и мышки.
+            if self.in_portal(i) || self.run_active() {
                 continue;
             }
             let p = &mut self.players[i];
@@ -1346,34 +1347,40 @@ impl Game {
         }
 
         self.map.draw(self.tile_size);
-        for b in self.bullets.iter() { b.draw(); }
-        for e in self.enemies.iter() { e.draw(); }
-        for (i, p) in self.players.iter().enumerate() {
-            if !self.in_portal(i) && !self.hidden_in_rocket(i) {
-                p.tank.draw();
+        // Салки («Бегун»): на поле только стены, кот и мышка.
+        let chase = self.run_active();
+        if !chase {
+            for b in self.bullets.iter() { b.draw(); }
+            for e in self.enemies.iter() { e.draw(); }
+            for (i, p) in self.players.iter().enumerate() {
+                if !self.in_portal(i) && !self.hidden_in_rocket(i) {
+                    p.tank.draw();
+                }
             }
         }
         // Лес поверх танков и пуль (как в оригинале), бонусы — поверх леса.
         self.map.draw_forest(self.tile_size);
-        // Танки игроков видны и в лесу (враги — прячутся, как в оригинале).
-        for (i, p) in self.players.iter().enumerate() {
-            if !self.in_portal(i) && !self.hidden_in_rocket(i) {
-                p.tank.draw();
+        if !chase {
+            // Танки игроков видны и в лесу (враги — прячутся, как в оригинале).
+            for (i, p) in self.players.iter().enumerate() {
+                if !self.in_portal(i) && !self.hidden_in_rocket(i) {
+                    p.tank.draw();
+                }
             }
-        }
-        for b in self.bonuses.iter() { b.draw(); }
-        // Звёздочки появления.
-        let half = vec2(self.tank_size, self.tank_size) / 2.0;
-        for (t, el) in self.pending.iter() {
-            draw_spawn_star(t.pos + half, self.tank_size, *el, self.tuning.spawn_star_time);
-        }
-        for p in self.players.iter() {
-            if let Some(el) = p.star {
-                draw_spawn_star(p.spawn + half, self.tank_size, el, self.tuning.spawn_star_time);
+            for b in self.bonuses.iter() { b.draw(); }
+            // Звёздочки появления.
+            let half = vec2(self.tank_size, self.tank_size) / 2.0;
+            for (t, el) in self.pending.iter() {
+                draw_spawn_star(t.pos + half, self.tank_size, *el, self.tuning.spawn_star_time);
             }
+            for p in self.players.iter() {
+                if let Some(el) = p.star {
+                    draw_spawn_star(p.spawn + half, self.tank_size, el, self.tuning.spawn_star_time);
+                }
+            }
+            for c in self.clouds.iter() { c.draw(); }
+            if let Some(m) = &self.monkey { m.draw(); }
         }
-        for c in self.clouds.iter() { c.draw(); }
-        if let Some(m) = &self.monkey { m.draw(); }
         for fx in self.effects.iter() { fx.draw(); }
         self.draw_heli();
         self.draw_portal_jump();

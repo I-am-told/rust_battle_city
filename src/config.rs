@@ -1,7 +1,6 @@
 use macroquad::prelude::KeyCode;
 use crate::entities::monkey::HelperKind;
 use crate::entities::builders::BuilderKind;
-use crate::entities::runners::RunnerKind;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -171,10 +170,11 @@ pub struct Gameplay {
     pub show_min_stars: u8,
     /// После «Стройки» или «Бегуна» столько секунд новые не выпадают.
     pub show_pause: f32,
-    /// «Бегун»: средняя скорость (тайлов в секунду) и через сколько
-    /// случайных точек он петляет.
-    pub run_speed: f32,
-    pub run_waypoints: u32,
+    /// «Бегун» (салки): скорость кота и мышки, клеток в секунду, и
+    /// сколько секунд есть, чтобы поймать.
+    pub cat_speed: f32,
+    pub mouse_speed: f32,
+    pub chase_time: f32,
     /// Бонус «Ракета» (только для ребёнка): выпадает первым после гибели
     /// ребёнка, если у него было больше `rocket_rank` звёзд (и случайно,
     /// как другие бонусы).
@@ -220,8 +220,9 @@ impl Default for Gameplay {
             build_time: 5.0,
             show_min_stars: 5,
             show_pause: 20.0,
-            run_speed: 3.5,
-            run_waypoints: 6,
+            cat_speed: 5.0,
+            mouse_speed: 4.0,
+            chase_time: 20.0,
             rocket_rank: 8,
             math_max: 5,
             planet_time: 15.0,
@@ -752,25 +753,24 @@ pub fn save_builders(path: &Path, b: BuilderChoice) {
     }
 }
 
-/// Бегущий герой бонуса «Бегун» — выбор в меню (RUNNER), запоминается в
-/// runner.txt. RANDOM или кто-то один.
+/// Кто управляет мышкой в салках бонуса «Бегун» — выбор в меню (MOUSE),
+/// запоминается в runner.txt. Родитель (по умолчанию) или компьютер;
+/// если играет один — всегда компьютер.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RunnerChoice {
-    Random,
-    Fixed(RunnerKind),
+    Parent,
+    Computer,
 }
 
 impl RunnerChoice {
     fn order() -> Vec<RunnerChoice> {
-        let mut v = vec![RunnerChoice::Random];
-        v.extend(RunnerKind::ALL.iter().map(|k| RunnerChoice::Fixed(*k)));
-        v
+        vec![RunnerChoice::Parent, RunnerChoice::Computer]
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            RunnerChoice::Random => "RANDOM",
-            RunnerChoice::Fixed(k) => k.label(),
+            RunnerChoice::Parent => "PARENT",
+            RunnerChoice::Computer => "COMPUTER",
         }
     }
 
@@ -780,13 +780,6 @@ impl RunnerChoice {
         let i = o.iter().position(|c| *c == self).unwrap_or(0) as i32;
         o[(i + delta).rem_euclid(n) as usize]
     }
-
-    pub fn pick(self) -> RunnerKind {
-        match self {
-            RunnerChoice::Random => RunnerKind::ALL[macroquad::rand::gen_range(0, RunnerKind::ALL.len())],
-            RunnerChoice::Fixed(k) => k,
-        }
-    }
 }
 
 pub fn runner_path(dir: &Path) -> PathBuf {
@@ -794,10 +787,10 @@ pub fn runner_path(dir: &Path) -> PathBuf {
     p.strip_prefix(".").map(|x| x.to_path_buf()).unwrap_or(p)
 }
 
-/// Бегун из файла; нет файла или непонятное значение — случайный.
+/// Кто мышка — из файла; нет файла или непонятное значение — родитель.
 pub fn load_runner(path: &Path) -> RunnerChoice {
     let t = fs::read_to_string(path).map(|t| t.trim().to_uppercase()).unwrap_or_default();
-    RunnerChoice::order().into_iter().find(|c| c.label() == t).unwrap_or(RunnerChoice::Random)
+    RunnerChoice::order().into_iter().find(|c| c.label() == t).unwrap_or(RunnerChoice::Parent)
 }
 
 pub fn save_runner(path: &Path, r: RunnerChoice) {

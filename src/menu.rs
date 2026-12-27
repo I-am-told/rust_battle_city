@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use macroquad::prelude::*;
 use crate::ui_text::{draw_text, measure_text};
 use crate::config::{BuilderChoice, Difficulty, HelperChoice, PlaySettings, RunnerChoice};
-use crate::entities::runners::{draw_runner, RunPose, RunnerKind};
+use crate::entities::runners::{draw_cat, draw_mouse};
 use crate::entities::builders::{draw_builder, BuilderKind, Pose};
 use crate::entities::monkey::{HelperKind, Monkey};
 use crate::controls::{ControlsResult, ControlsScreen};
@@ -15,7 +15,7 @@ pub enum MenuAction {
 }
 
 /// Пункты меню (в порядке отображения).
-const ITEMS: [&str; 10] = ["1 PLAYER", "2 PLAYERS", "MODE", "STAGE", "HELPER", "BUILDERS", "RUNNER", "CHILD", "HINT", "CONTROLS"];
+const ITEMS: [&str; 10] = ["1 PLAYER", "2 PLAYERS", "MODE", "STAGE", "HELPER", "BUILDERS", "MOUSE", "CHILD", "HINT", "CONTROLS"];
 const ITEM_MODE: usize = 2;
 const ITEM_STAGE: usize = 3;
 const ITEM_HELPER: usize = 4;
@@ -122,7 +122,7 @@ impl Menu {
             if left { self.builders = self.builders.step(-1); }
             if right { self.builders = self.builders.step(1); }
         }
-        // RUNNER: влево/вправо — кто бежит в бонусе «Бегун».
+        // MOUSE: влево/вправо — кто управляет мышкой в салках («Бегун»).
         if self.selected == ITEM_RUNNER {
             if left { self.runner = self.runner.step(-1); }
             if right { self.runner = self.runner.step(1); }
@@ -229,16 +229,21 @@ impl Menu {
                 let icon = item_size * 1.1;
                 draw_builder(kind, vec2(w / 2.0 + dims.width / 2.0 + icon * 0.8, y - icon * 0.35), icon, get_time() as f32, Pose::Hammer, false);
             } else if i == ITEM_RUNNER {
-                let text = format!("RUNNER: {}", self.runner.label());
+                // Кто управляет мышкой в салках бонуса «Бегун».
+                let text = format!("MOUSE: {}", self.runner.label());
                 center_text(&text, y, item_size, SKYBLUE);
-                // Бегун справа; у RANDOM — все по очереди.
-                let kind = match self.runner {
-                    RunnerChoice::Fixed(k) => k,
-                    RunnerChoice::Random => RunnerKind::ALL[(get_time() / 0.7) as usize % RunnerKind::ALL.len()],
-                };
+                // Справа — мышка и кот за ней.
                 let dims = measure_text(&text, None, item_size as u16, 1.0);
                 let icon = item_size * 1.3;
-                draw_runner(kind, vec2(w / 2.0 + dims.width / 2.0 + icon * 0.6, y - icon * 0.3), icon, get_time() as f32, RunPose::Run);
+                let x = w / 2.0 + dims.width / 2.0 + icon * 0.6;
+                let t = get_time() as f32;
+                let mouse_col = if self.runner == RunnerChoice::Parent {
+                    crate::game::state::player_color(1 - self.child.min(1))
+                } else {
+                    GRAY
+                };
+                draw_mouse(vec2(x + icon * 0.9, y - icon * 0.2), icon * 0.8, t, true, mouse_col);
+                draw_cat(vec2(x, y - icon * 0.3), icon, t, true, crate::game::state::player_color(self.child));
             } else if i == ITEM_CHILD {
                 // Цветом игрока: P1 жёлтый, P2 зелёный.
                 let color = crate::game::state::player_color(self.child);

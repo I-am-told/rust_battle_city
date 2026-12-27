@@ -95,7 +95,7 @@ async fn main() {
     // Кто строит в бонусе «Стройка» (по умолчанию случайно) — в builders.txt.
     let builders_file = builders_path(&config_dir());
     let mut builders = load_builders(&builders_file);
-    // Кто бежит в бонусе «Бегун» (по умолчанию случайно) — в runner.txt.
+    // Кто мышка в салках бонуса «Бегун» (по умолчанию родитель) — в runner.txt.
     let runner_file = runner_path(&config_dir());
     let mut runner = load_runner(&runner_file);
     // Подсказка в примерах ракеты (по умолчанию включена) — в hint.txt.
