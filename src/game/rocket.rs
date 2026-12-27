@@ -45,6 +45,7 @@ use crate::map::{GameMap, Tile};
 use crate::sound::Sfx;
 use super::quiz::{self, Question, View};
 use super::worlds::{self, Decor, Place};
+use super::doctor;
 use super::state::{player_color, Game};
 
 /// Взлёт и посадка, секунд.
@@ -55,6 +56,8 @@ const LAND: f32 = 1.6;
 /// После верного ответа: чёрная дыра затягивает танк (вытягивая его в
 /// «спагетти»), потом растёт на весь экран — и планета.
 const SOLVED_PAUSE: f32 = 3.4;
+/// Врач: сколько показываем «Молодец!» после верного ответа.
+const DOCTOR_PAUSE: f32 = 2.2;
 /// За сколько секунд танк затягивает в дыру.
 const SUCK: f32 = 1.8;
 /// К этому времени дыра закрывает весь экран.
@@ -65,8 +68,11 @@ const BUBBLE: f32 = 2.7;
 const DARK: f32 = 0.85;
 
 /// Путешествие на планету (пока оно идёт, основная игра стоит).
+/// Или выезд скорой (бонус «Скорая», `doctor`): вместо ракеты — скорая,
+/// вместо космоса — больница, два вопроса врача и сразу домой.
 pub struct Trip {
     phase: Phase,
+    doctor: bool,
     /// Время с начала фазы, секунд.
     t: f32,
     /// Дуга взлёта: старт, «тянущая» точка, точка за краем поля.
@@ -236,6 +242,15 @@ impl Game {
 
     /// Ребёнок взял ракету: взлёт.
     pub(crate) fn start_trip(&mut self, pi: usize) {
+        self.start_trip_as(pi, false);
+    }
+
+    /// Ребёнок взял «Скорую»: выезд к больному.
+    pub(crate) fn start_doctor(&mut self, pi: usize) {
+        self.start_trip_as(pi, true);
+    }
+
+    fn start_trip_as(&mut self, pi: usize, doctor: bool) {
         if self.trip.is_some() {
             return;
         }
@@ -256,6 +271,7 @@ impl Game {
         tank.direction = Direction::Up;
         self.trip = Some(Trip {
             phase: Phase::Launch,
+            doctor,
             t: 0.0,
             up,
             down,
@@ -287,7 +303,7 @@ impl Game {
         let ts = self.tile_size;
         let field = vec2(self.map.width as f32, self.map.height as f32) * ts;
         // Звёзды летят навстречу (на планете стоят).
-        let flying = matches!(trip.phase, Phase::Task(_));
+        let flying = matches!(trip.phase, Phase::Task(_)) && !trip.doctor;
         if flying {
             for s in trip.warp.iter_mut() {
                 s.z -= dt * 0.45;
@@ -316,7 +332,7 @@ impl Game {
         match &mut trip.phase {
             Phase::Launch => {
                 if trip.t >= LAUNCH {
-                    next = Some(Phase::Task(self.new_task(field)));
+                    next = Some(Phase::Task(self.new_task(field, trip.doctor)));
                     trip.map = open_map(self.map.width, self.map.height);
                     place_tank_center(&mut trip.tank, field);
                 }
@@ -330,7 +346,8 @@ impl Game {
                 if let Some(s) = &mut task.solved {
                     // Танк затягивает в чёрную дыру — он больше не едет.
                     *s += dt;
-                    if *s >= SOLVED_PAUSE {
+                    let pause = if trip.doctor { DOCTOR_PAUSE } else { SOLVED_PAUSE };
+                    if *s >= pause {
                         to_planet = true;
                     }
                 } else {
@@ -469,7 +486,18 @@ impl Game {
                 }
             }
         }
-        if to_planet {
+        if to_planet && trip.doctor {
+            // Врач: после «Где болит?» — «Что делать?»; после него — больной
+            // здоров, награда и домой.
+            if let Phase::Task(Task { question: Question::Doctor { case, step: 0 }, .. }) = trip.phase {
+                let (question, options) = quiz::doctor_step(case, 1);
+                next = Some(Phase::Task(self.task_from(question, options, field)));
+                place_tank_center(&mut trip.tank, field);
+            } else {
+                self.doctor_reward();
+                next = Some(Phase::Land);
+            }
+        } else if to_planet {
             let planet = self.new_planet(&mut trip, field);
             next = Some(Phase::Planet(Box::new(planet)));
         }
@@ -480,11 +508,36 @@ impl Game {
         self.trip = Some(trip);
     }
 
-    /// Новое задание (математика или английский) и 4 ответа по углам.
-    fn new_task(&mut self, field: Vec2) -> Task {
+    /// Новое задание (математика, английский… или врача) и 4 ответа по углам.
+    fn new_task(&mut self, field: Vec2, doctor: bool) -> Task {
         // Вопросы за одну игру не повторяются.
-        let (question, options) = quiz::new_quiz(self.tuning.math_max, &self.quiz_seen);
+        let (question, options) = if doctor {
+            quiz::doctor_quiz(&self.quiz_seen)
+        } else {
+            quiz::new_quiz(self.tuning.math_max, &self.quiz_seen)
+        };
         self.quiz_seen.push(quiz::key(&question));
+        self.task_from(question, options, field)
+    }
+
+    /// Врач вылечил больного: щит, +1 жизнь (пока их меньше
+    /// `planet_max_lives`) и очки.
+    fn doctor_reward(&mut self) {
+        let child = self.child;
+        self.apply_bonus(child, BonusKind::Helmet);
+        if self.lives < self.tuning.planet_max_lives {
+            self.apply_bonus(child, BonusKind::Life);
+        }
+        self.sfx.push(Sfx::LifeUp);
+        if child < self.players.len() {
+            let at = self.players[child].tank.pos;
+            let points = self.tuning.bonus_points;
+            self.award(child, points, at);
+        }
+    }
+
+    /// Задание с ответами в пузырях по углам.
+    fn task_from(&self, question: Question, options: Vec<(View, bool)>, field: Vec2) -> Task {
         let ts = self.tile_size;
         let spots = [vec2(4.5, 11.0), vec2(field.x / ts - 4.5, 11.0), vec2(4.5, 21.0), vec2(field.x / ts - 4.5, 21.0)];
         let answers = options
@@ -613,6 +666,28 @@ impl Game {
         let ts = self.tile_size;
         let field = vec2(self.map.width as f32, self.map.height as f32) * ts;
         match &trip.phase {
+            Phase::Task(task) if trip.doctor => {
+                // Больница: вопрос, ответы, скорая (верный ответ светится
+                // зелёным, больной на картинке выздоравливает).
+                doctor::draw_hospital(field, ts);
+                draw_task(task, trip.t, field, ts, self.hint, true);
+                let tank = &trip.tank;
+                let c = tank.pos + vec2(tank.size, tank.size) / 2.0;
+                let angle = match tank.direction {
+                    Direction::Up => 0.0,
+                    Direction::Right => std::f32::consts::FRAC_PI_2,
+                    Direction::Down => std::f32::consts::PI,
+                    Direction::Left => -std::f32::consts::FRAC_PI_2,
+                };
+                doctor::draw_ambulance(c, tank.size * 1.1, angle, get_time() as f32);
+                if let Some(s) = task.solved {
+                    let a = (s / 0.4).min(1.0);
+                    let msg = "Молодец!";
+                    let d = crate::ui_text::measure_text_nice(msg, None, 90, 1.0);
+                    crate::ui_text::draw_text_nice(msg, field.x / 2.0 - d.width / 2.0, field.y * 0.62, 90.0, Color::new(0.4, 1.0, 0.5, a));
+                }
+                true
+            }
             Phase::Task(task) => {
                 draw_rectangle(0.0, 0.0, field.x, field.y, Color::new(0.02, 0.02, 0.08, 1.0));
                 // Планета вдали растёт и уходит в сторону — пролетаем мимо.
@@ -633,7 +708,7 @@ impl Game {
                     draw_line(tail.x, tail.y, p.x, p.y, sz * 0.8, Color::new(0.8, 0.88, 1.0, 0.5 * b));
                     draw_circle(p.x, p.y, sz * 0.6, Color::new(1.0, 1.0, 1.0, b));
                 }
-                draw_task(task, trip.t, field, ts, self.hint);
+                draw_task(task, trip.t, field, ts, self.hint, false);
                 match task.solved {
                     None => trip.tank.draw(),
                     Some(s) => draw_black_hole(task, &trip.tank, s, field, ts),
@@ -748,7 +823,11 @@ impl Game {
         let p = bezier(path, u);
         let ahead = bezier(path, (u + 0.02).min(1.0)) - bezier(path, (u - 0.02).max(0.0));
         let angle = ahead.y.atan2(ahead.x) + std::f32::consts::FRAC_PI_2;
-        draw_rocket(p, self.tank_size * 1.4, angle, player_color(self.child), trip.t);
+        if trip.doctor {
+            doctor::draw_ambulance(p, self.tank_size * 1.3, angle, trip.t);
+        } else {
+            draw_rocket(p, self.tank_size * 1.4, angle, player_color(self.child), trip.t);
+        }
     }
 }
 
@@ -1153,7 +1232,7 @@ fn draw_storm(s: &Storm, t: f32) {
 }
 
 /// Задание сверху и пузыри-ответы.
-fn draw_task(task: &Task, t: f32, field: Vec2, ts: f32, hint: bool) {
+fn draw_task(task: &Task, t: f32, field: Vec2, ts: f32, hint: bool, doctor: bool) {
     quiz::draw_question(&task.question, task.solved.is_some(), hint, field, ts, t);
     let r = ts * BUBBLE;
     for ans in &task.answers {
@@ -1162,7 +1241,9 @@ fn draw_task(task: &Task, t: f32, field: Vec2, ts: f32, hint: bool) {
                 let k = (p / 0.4).min(1.0);
                 (1.0 + k * 0.4, 1.0 - k, Color::new(0.9, 0.2, 0.2, 1.0))
             }
-            // Верный стал чёрной дырой, остальные тают.
+            // Верный стал чёрной дырой (у врача — светится зелёным),
+            // остальные тают.
+            (None, Some(_)) if ans.correct && doctor => (1.0, 1.0, Color::new(0.15, 0.6, 0.25, 1.0)),
             (None, Some(_)) if ans.correct => (1.0, 0.0, WHITE),
             (None, Some(s)) => (1.0, 1.0 - (s / 0.4).min(1.0), quiz::bubble_color(&ans.view)),
             _ => (1.0 + 0.04 * (t * 3.0 + ans.pos.x).sin(), 1.0, quiz::bubble_color(&ans.view)),

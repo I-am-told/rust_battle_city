@@ -26,6 +26,7 @@ use macroquad::prelude::*;
 use crate::ui_text::{draw_text_nice as draw_text, measure_text_nice as measure_text};
 use super::quiz_more::{draw_count, draw_season, season_of, COUNT, FLOWER, MONTHS, SEASON_ADJ};
 use super::quiz_learn::{draw_pic, pick_one_of, Pic, ANIMALS, FOODS, READ};
+use super::doctor::{self, Aid, Part, CASES};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Topic {
@@ -119,6 +120,9 @@ pub enum Question {
     Diet { predator: bool, right: usize },
     /// «Выбери фрукт» (true) / «овощ» (false); `right` — номер в `FOODS`.
     Food { fruit: bool, right: usize },
+    /// Врач (бонус «Скорая»): случай из `doctor::CASES`; шаг 0 — «Где
+    /// болит?», шаг 1 — «Что делать?».
+    Doctor { case: usize, step: u8 },
 }
 
 /// Что нарисовано в пузыре-ответе.
@@ -131,6 +135,9 @@ pub enum View {
     Picture(Item),
     /// Картинка из заданий «выбери».
     Pic(Pic),
+    /// Врач: человечек с подсвеченной частью тела / что делать.
+    Part(Part),
+    Aid(Aid),
 }
 
 /// Чем вопрос отличается от других (для «не повторять за игру»).
@@ -143,6 +150,7 @@ pub fn key(q: &Question) -> String {
         Question::Read(i) => format!("r{i}"),
         Question::Diet { right, .. } => format!("d{right}"),
         Question::Food { right, .. } => format!("f{right}"),
+        Question::Doctor { case, .. } => format!("doc{case}"),
     }
 }
 
@@ -157,6 +165,30 @@ pub fn new_quiz(math_max: u32, seen: &[String]) -> (Question, Vec<(View, bool)>)
         last = one_quiz(math_max);
     }
     last
+}
+
+/// Врач: новый случай, которого ещё не было в `seen`. Если «где болит»
+/// не спросить (человек без сознания) — сразу «Что делать?».
+pub fn doctor_quiz(seen: &[String]) -> (Question, Vec<(View, bool)>) {
+    let mut case = rand::gen_range(0, CASES.len());
+    for _ in 0..60 {
+        if !seen.contains(&key(&Question::Doctor { case, step: 0 })) {
+            break;
+        }
+        case = rand::gen_range(0, CASES.len());
+    }
+    let step = if CASES[case].part.is_some() { 0 } else { 1 };
+    doctor_step(case, step)
+}
+
+/// Врач: вопрос шага `step` для случая `case`.
+pub fn doctor_step(case: usize, step: u8) -> (Question, Vec<(View, bool)>) {
+    let answers = if step == 0 {
+        doctor::part_answers(case).into_iter().map(|(p, ok)| (View::Part(p), ok)).collect()
+    } else {
+        doctor::aid_answers(case).into_iter().map(|(a, ok)| (View::Aid(a), ok)).collect()
+    };
+    (Question::Doctor { case, step }, answers)
 }
 
 /// Новое задание и 4 ответа (вид, верный ли) в случайном порядке.
@@ -502,6 +534,19 @@ pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f3
                 text_fit(&line, vec2(field.x / 2.0, ts * 4.5), field.x * 0.9, 64.0, GREEN);
             }
         }
+        Question::Doctor { case, step } => {
+            // Что случилось; больной; справа вопрос (после ответа — ответ).
+            let c = &CASES[case];
+            title(c.text, field, ts);
+            doctor::draw_patient(case, vec2(field.x / 2.0 - ts * 3.5, ts * 5.4), ts * 7.5, solved && step == 1, t);
+            let right = vec2(field.x / 2.0 + ts * 4.5, ts * 4.8);
+            if solved {
+                let w = if step == 0 { c.part.map(|p| p.word()).unwrap_or("") } else { c.ok[0].word() };
+                text_fit(w, right, ts * 10.0, 72.0, GREEN);
+            } else {
+                text_fit(if step == 0 { "Где болит?" } else { "Что делать?" }, right, ts * 10.0, 72.0, YELLOW);
+            }
+        }
         Question::Food { fruit, right } => {
             title(if fruit { "Выбери фрукт" } else { "Выбери овощ" }, field, ts);
             if solved {
@@ -568,7 +613,7 @@ fn join_phase(t: f32) -> f32 {
 /// Пузырь с картинкой — тёмный (на синем не видно синий цвет), остальные — синие.
 pub fn bubble_color(v: &View) -> Color {
     match v {
-        View::Picture(_) | View::Pic(_) => Color::new(0.08, 0.1, 0.22, 1.0),
+        View::Picture(_) | View::Pic(_) | View::Part(_) | View::Aid(_) => Color::new(0.08, 0.1, 0.22, 1.0),
         _ => Color::new(0.2, 0.3, 0.75, 1.0),
     }
 }
@@ -594,6 +639,19 @@ pub fn draw_view(v: &View, c: Vec2, r: f32, alpha: f32, ts: f32, t: f32) {
             if alpha >= 0.99 {
                 draw_item(it, c, r * 1.35, t);
             }
+        }
+        // Врач: картинка и подпись снизу (читает родитель).
+        View::Part(p) => {
+            if alpha >= 0.99 {
+                doctor::draw_part(p, c, r * 1.3, t);
+            }
+            doctor::caption(p.word(), c + vec2(0.0, r * 0.8), r * 1.8, alpha);
+        }
+        View::Aid(a) => {
+            if alpha >= 0.99 {
+                doctor::draw_aid(a, c, r * 1.7, t);
+            }
+            doctor::caption(a.word(), c + vec2(0.0, r * 0.8), r * 1.8, alpha);
         }
     }
 }
