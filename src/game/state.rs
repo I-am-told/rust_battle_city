@@ -127,6 +127,9 @@ pub struct Game {
     pub runner: RunnerChoice,
     /// Идущее «представление» (Стройка): игра затихает (см. show.rs).
     pub show: Option<super::show::Show>,
+    /// Сколько ещё секунд после конца «представления» новые «Стройка» и
+    /// «Бегун» не выпадают (`show_pause`).
+    pub show_cooldown: f32,
     /// Ребёнок в ракете / на планете (основная игра стоит).
     pub trip: Option<super::rocket::Trip>,
     /// Осталось секунд разморозки после возвращения с планеты.
@@ -296,6 +299,7 @@ impl Game {
             builders,
             runner,
             show: None,
+            show_cooldown: 0.0,
             trip: None,
             thaw: 0.0,
             rocket_owed: false,
@@ -319,6 +323,12 @@ impl Game {
         // Во время телепорта всё, кроме самой анимации порталов, замедлено.
         // Во время «представления» (Стройка, Бегун) — тоже, и враги молчат.
         let dt = dt * self.portal_tick(dt).min(self.show_tick(dt));
+        // Пока идёт «представление» и show_pause секунд после — новых нет.
+        if self.show.is_some() {
+            self.show_cooldown = self.tuning.show_pause;
+        } else {
+            self.show_cooldown = (self.show_cooldown - dt).max(0.0);
+        }
         // Взрывы доигрываются и после GAME OVER / победы.
         self.effects.retain_mut(|e| e.update(dt));
         if self.state != GameState::Playing {
@@ -839,7 +849,13 @@ impl Game {
         }
         // «Стройка» — когда хоть у кого-то есть нужные звёзды и не идёт
         // другое представление.
-        let build_ok = self.show.is_none() && self.players.iter().any(|p| p.tank.rank >= self.tuning.show_min_stars);
+        // «Стройка» и «Бегун» — по одному: не идёт ни одно, не лежит на
+        // карте ни одно и прошла пауза после прошлого.
+        let show_lying = self.bonuses.iter().any(|b| matches!(b.kind, BonusKind::Build | BonusKind::Run));
+        let build_ok = self.show.is_none()
+            && !show_lying
+            && self.show_cooldown <= 0.0
+            && self.players.iter().any(|p| p.tank.rank >= self.tuning.show_min_stars);
         let p1_max = self.players.get(self.child).is_some_and(|p| p.tank.rank >= MAX_RANK);
         let mut w: Vec<(BonusKind, u32)> = vec![
             (BonusKind::Star, if p1_max { 0 } else { 1 + 3 }),

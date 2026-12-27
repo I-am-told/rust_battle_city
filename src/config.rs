@@ -169,6 +169,8 @@ pub struct Gameplay {
     pub build_time: f32,
     /// «Стройка» начинает выпадать, когда хоть у одного игрока столько звёзд.
     pub show_min_stars: u8,
+    /// После «Стройки» или «Бегуна» столько секунд новые не выпадают.
+    pub show_pause: f32,
     /// «Бегун»: средняя скорость (тайлов в секунду) и через сколько
     /// случайных точек он петляет.
     pub run_speed: f32,
@@ -217,6 +219,7 @@ impl Default for Gameplay {
             show_time_scale: 0.3,
             build_time: 5.0,
             show_min_stars: 5,
+            show_pause: 20.0,
             run_speed: 3.5,
             run_waypoints: 6,
             rocket_rank: 8,
