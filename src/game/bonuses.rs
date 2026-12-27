@@ -75,6 +75,7 @@ impl Game {
                 }
             }
             BonusKind::Rocket => self.start_trip(pi),
+            BonusKind::Heli => self.start_heli(pi),
             BonusKind::Run => {
                 if self.show.is_none() {
                     self.start_run_show();

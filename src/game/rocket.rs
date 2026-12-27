@@ -29,7 +29,9 @@
 //!    Вместо планеты ракета может привезти в небо (танк — самолёт, внизу
 //!    кроны деревьев, облака и ветер; обитатели — птички) или под воду
 //!    (танк — батискаф; водоросли, рачки, осьминог, скаты, вдалеке акула
-//!    или кит; обитатели — рыбки). Правила бонусов те же. См. worlds.rs.
+//!    или кит; обитатели — рыбки) или под землю (танк — бур, роет тоннель,
+//!    который в 10 тайлах позади обваливается; корни, камни, червячки —
+//!    их не сбить; обитатели — кроты). Правила бонусов те же. См. worlds.rs.
 //! 4. Посадка: ракета прилетает на то же место, затемнение уходит.
 //! 5. Разморозка: игра плавно разгоняется от полной остановки до обычной
 //!    скорости за `rocket_thaw_time` секунд — чтобы ребёнок успел найти
@@ -47,6 +49,8 @@ use super::state::{player_color, Game};
 
 /// Взлёт и посадка, секунд.
 const LAUNCH: f32 = 2.0;
+/// Сколько тайлов тоннеля за буром держится, прежде чем обвалиться.
+const TUNNEL: usize = 10;
 const LAND: f32 = 1.6;
 /// После верного ответа: чёрная дыра затягивает танк (вытягивая его в
 /// «спагетти»), потом растёт на весь экран — и планета.
@@ -163,6 +167,10 @@ struct Planet {
     field: Vec2,
     /// Облака, ветер, пузыри, рачки… (только для красоты).
     decor: Vec<Decor>,
+    /// Под землёй: путь бура — точки через тайл (длина тоннеля — `TUNNEL`).
+    tunnel: Vec<Vec2>,
+    /// Под землёй: обвалы — место, сколько прошло.
+    crumbs: Vec<(Vec2, f32)>,
     /// Центр и радиус планеты, пиксели (по ней можно ездить).
     c: Vec2,
     r: f32,
@@ -360,6 +368,21 @@ impl Game {
                 pl.left -= dt;
                 worlds::move_decor(&mut pl.decor, field, ts, dt);
                 trip.tank.update(dt, desired, &trip.map, &[], ts);
+                if pl.place == Place::Underground {
+                    // Бур роет тоннель; в TUNNEL тайлах позади земля обваливается.
+                    let head = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
+                    if pl.tunnel.last().is_none_or(|p| (*p - head).length() >= ts) {
+                        pl.tunnel.push(head);
+                        if pl.tunnel.len() > TUNNEL {
+                            let old = pl.tunnel.remove(0);
+                            pl.crumbs.push((old, 0.0));
+                        }
+                    }
+                    for c in pl.crumbs.iter_mut() {
+                        c.1 += dt;
+                    }
+                    pl.crumbs.retain(|c| c.1 < 0.6);
+                }
                 // Ураганы дрейфуют (просто для красоты — танку не мешают).
                 for s in pl.storms.iter_mut() {
                     s.pos += s.vel * dt;
@@ -476,7 +499,7 @@ impl Game {
     fn new_planet(&self, trip: &mut Trip, field: Vec2) -> Planet {
         let ts = self.tile_size;
         let kind = PlanetKind::ALL[rand::gen_range(0, PlanetKind::ALL.len())];
-        let place = [Place::Space, Place::Sky, Place::Sea][rand::gen_range(0, 3)];
+        let place = [Place::Space, Place::Sky, Place::Sea, Place::Underground][rand::gen_range(0, 4)];
         let c = field / 2.0;
         // Сатурн поменьше — вокруг кольца.
         let r = if kind == PlanetKind::Saturn { field.x * 0.36 } else { field.x * 0.48 };
@@ -533,6 +556,8 @@ impl Game {
             place,
             field,
             decor: worlds::make_decor(place, field, ts),
+            tunnel: Vec::new(),
+            crumbs: Vec::new(),
             c,
             r,
             left: self.tuning.planet_time,
@@ -630,6 +655,11 @@ impl Game {
                     }
                     Place::Sky => worlds::draw_sky(&pl.decor, field, ts, now),
                     Place::Sea => worlds::draw_sea(&pl.decor, field, ts, now),
+                    Place::Underground => {
+                        let t = &trip.tank;
+                        let head = t.pos + vec2(t.size, t.size) / 2.0;
+                        worlds::draw_underground(&pl.decor, &pl.tunnel, head, t.size * 1.05, field, ts, now);
+                    }
                 }
                 for (k, p) in &pl.bonuses {
                     let s = self.tank_size;
@@ -648,13 +678,19 @@ impl Game {
                         Place::Space => draw_alien(a, ts, now),
                         Place::Sky => worlds::draw_bird(a.pos, ts * 2.0, a.seed, now, left),
                         Place::Sea => worlds::draw_fish(a.pos, ts * 2.0, a.seed, now, left),
+                        Place::Underground => worlds::draw_mole(a.pos, ts * 2.0, a.seed, now, left),
                     }
                 }
                 match pl.place {
                     Place::Space => tank.draw(),
                     Place::Sky => worlds::draw_plane(tc, tank.size * 1.15, tank.direction, body, now),
                     Place::Sea => worlds::draw_sub(tc, tank.size * 1.1, tank.direction, body, now),
+                    Place::Underground => {
+                        let moving = (tank.pos - tank.prev_pos).length_squared() > 0.0001;
+                        worlds::draw_drill(tc, tank.size * 1.05, tank.direction, body, now, moving);
+                    }
                 }
+                worlds::draw_crumbs(&pl.crumbs, ts);
                 for (p, _) in &pl.shots {
                     draw_circle(p.x, p.y, ts * 0.16, Color::new(1.0, 1.0, 0.6, 1.0));
                 }
@@ -663,6 +699,7 @@ impl Game {
                     Place::Space => Color::new(0.6, 1.0, 0.4, 1.0),
                     Place::Sky => Color::new(1.0, 1.0, 1.0, 1.0),
                     Place::Sea => Color::new(0.7, 0.9, 1.0, 1.0),
+                    Place::Underground => Color::new(0.5, 0.33, 0.2, 1.0),
                 };
                 for (p, t) in &pl.pops {
                     let k = t / 0.6;
@@ -893,9 +930,11 @@ fn area(place: Place, field: Vec2, ts: f32) -> (Vec2, Vec2) {
     let bottom = match place {
         Place::Sky => ts * 3.0,
         Place::Sea => ts * 2.5,
-        Place::Space => ts * 1.2,
+        Place::Space | Place::Underground => ts * 1.2,
     };
-    (vec2(ts * 1.2, ts * 1.6), vec2(field.x - ts * 1.2, field.y - bottom))
+    // Кроты — под травой.
+    let top = if place == Place::Underground { ts * 3.2 } else { ts * 1.6 };
+    (vec2(ts * 1.2, top), vec2(field.x - ts * 1.2, field.y - bottom))
 }
 
 /// Обитатель не уходит с планеты (с поля) — отскакивает от края.

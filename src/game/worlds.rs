@@ -3,7 +3,10 @@
 //!   деревьев внизу; обитатели — птички;
 //! - подводный мир: танк — батискаф; всё под водой: лучи света, пузыри,
 //!   водоросли, рачки, осьминог, скаты, иногда акула или кит вдалеке;
-//!   обитатели — рыбки.
+//!   обитатели — рыбки;
+//! - подземный мир: танк — бур; едет сквозь землю и оставляет тоннель,
+//!   который в 10 тайлах позади снова обваливается; на фоне корни
+//!   деревьев и камни, ползают червячки (их не сбить); обитатели — кроты.
 //!
 //! Здесь только рисунки и «декорации» (что плавает и летает для красоты).
 
@@ -16,6 +19,7 @@ pub enum Place {
     Space,
     Sky,
     Sea,
+    Underground,
 }
 
 /// Декорации: облака и порывы ветра в небе; пузыри, рачки, скаты и
@@ -29,6 +33,10 @@ pub enum DecorKind {
     Ray,
     /// Акула или кит вдалеке (seed чётный — акула).
     Giant,
+    /// Червячок под землёй (его не сбить).
+    Worm,
+    /// Камешек в земле.
+    Stone,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -75,6 +83,16 @@ pub fn make_decor(place: Place, field: Vec2, ts: f32) -> Vec<Decor> {
                 seed: if shark { 2.0 } else { 3.0 },
             });
         }
+        Place::Underground => {
+            let deep = || vec2(rand::gen_range(ts, field.x - ts), rand::gen_range(ts * 3.0, field.y - ts));
+            for _ in 0..16 {
+                v.push(Decor { kind: DecorKind::Stone, pos: deep(), vel: Vec2::ZERO, size: ts * r(0.25, 0.7), seed: r(0.0, 100.0) });
+            }
+            for _ in 0..6 {
+                let a = r(0.0, std::f32::consts::TAU);
+                v.push(Decor { kind: DecorKind::Worm, pos: deep(), vel: vec2(a.cos(), a.sin()) * ts * 0.6, size: ts * 1.3, seed: r(0.0, 100.0) });
+            }
+        }
     }
     v
 }
@@ -95,6 +113,19 @@ pub fn move_decor(v: &mut [Decor], field: Vec2, ts: f32, dt: f32) {
                 if d.pos.x < ts || d.pos.x > field.x - ts {
                     d.vel.x = -d.vel.x;
                     d.pos.x = d.pos.x.clamp(ts, field.x - ts);
+                }
+            }
+            DecorKind::Stone => {}
+            DecorKind::Worm => {
+                // Ползёт, понемногу поворачивая; не вылезает на траву.
+                let a = (d.pos.x * 0.01 + d.seed).sin() * 0.8 * dt;
+                d.vel = Vec2::from_angle(a).rotate(d.vel);
+                let (lo, hi) = (vec2(ts, ts * 3.0), vec2(field.x - ts, field.y - ts));
+                if (d.pos.x < lo.x && d.vel.x < 0.0) || (d.pos.x > hi.x && d.vel.x > 0.0) {
+                    d.vel.x = -d.vel.x;
+                }
+                if (d.pos.y < lo.y && d.vel.y < 0.0) || (d.pos.y > hi.y && d.vel.y > 0.0) {
+                    d.vel.y = -d.vel.y;
                 }
             }
             DecorKind::Giant => {
@@ -221,6 +252,97 @@ pub fn draw_sea(decor: &[Decor], field: Vec2, ts: f32, t: f32) {
     }
 }
 
+/// Под землёй: слои земли, трава сверху, корни деревьев, камни,
+/// тоннель бура (`tunnel` — точки пути через тайл, `head` — где бур сейчас,
+/// `w` — ширина тоннеля), червячки.
+pub fn draw_underground(decor: &[Decor], tunnel: &[Vec2], head: Vec2, w: f32, field: Vec2, ts: f32, t: f32) {
+    let n = 20;
+    for i in 0..n {
+        let k = i as f32 / n as f32;
+        let col = Color::new(0.55 - 0.25 * k, 0.38 - 0.18 * k, 0.22 - 0.1 * k, 1.0);
+        draw_rectangle(0.0, field.y * k, field.x, field.y / n as f32 + 1.0, col);
+    }
+    // Небо и трава сверху.
+    draw_rectangle(0.0, 0.0, field.x, ts * 1.2, Color::new(0.55, 0.8, 1.0, 1.0));
+    draw_rectangle(0.0, ts * 1.2, field.x, ts * 0.5, Color::new(0.3, 0.7, 0.25, 1.0));
+    for i in 0..40 {
+        let x = i as f32 / 40.0 * field.x;
+        draw_triangle(vec2(x, ts * 1.3), vec2(x + ts * 0.35, ts * 1.3), vec2(x + ts * 0.15, ts * 0.85), Color::new(0.35, 0.75, 0.3, 1.0));
+    }
+    // Корни деревьев: от трёх стволов сверху ветвятся вниз.
+    let root = Color::new(0.35, 0.22, 0.12, 1.0);
+    for (i, x0) in [0.18f32, 0.52, 0.85].into_iter().enumerate() {
+        let x = x0 * field.x;
+        draw_rectangle(x - ts * 0.5, 0.0, ts, ts * 1.4, Color::new(0.45, 0.3, 0.15, 1.0));
+        draw_root(vec2(x, ts * 1.5), std::f32::consts::FRAC_PI_2, ts * 4.5, ts * 0.45, 4, i as u32 * 7 + 1, root);
+    }
+    // Камни.
+    for d in decor.iter().filter(|d| matches!(d.kind, DecorKind::Stone)) {
+        draw_ellipse(d.pos.x, d.pos.y, d.size, d.size * 0.7, d.seed, Color::new(0.5, 0.48, 0.45, 1.0));
+        draw_ellipse(d.pos.x - d.size * 0.2, d.pos.y - d.size * 0.2, d.size * 0.35, d.size * 0.2, 0.0, Color::new(0.68, 0.66, 0.62, 1.0));
+    }
+    // Тоннель: тёмная полоса по пути бура.
+    let dark = Color::new(0.16, 0.1, 0.06, 1.0);
+    let mut pts: Vec<Vec2> = tunnel.to_vec();
+    pts.push(head);
+    for (i, p) in pts.iter().enumerate() {
+        draw_circle(p.x, p.y, w * 0.5, dark);
+        if i > 0 {
+            let q = pts[i - 1];
+            draw_line(q.x, q.y, p.x, p.y, w, dark);
+        }
+    }
+    // Червячки.
+    for d in decor.iter().filter(|d| matches!(d.kind, DecorKind::Worm)) {
+        draw_worm(d, t);
+    }
+}
+
+/// Корень: ветвится, сужаясь (`seed` — чтобы корни были разные).
+#[allow(clippy::too_many_arguments)]
+fn draw_root(from: Vec2, ang: f32, len: f32, width: f32, depth: u32, seed: u32, col: Color) {
+    let bend = ((seed * 37 % 11) as f32 / 11.0 - 0.5) * 0.6;
+    let to = from + Vec2::from_angle(ang + bend) * len;
+    draw_line(from.x, from.y, to.x, to.y, width, col);
+    draw_circle(to.x, to.y, width * 0.5, col);
+    if depth == 0 {
+        return;
+    }
+    let spread = 0.45 + (seed % 3) as f32 * 0.1;
+    draw_root(to, ang + bend - spread, len * 0.72, width * 0.65, depth - 1, seed * 3 + 1, col);
+    draw_root(to, ang + bend + spread, len * 0.72, width * 0.65, depth - 1, seed * 5 + 2, col);
+}
+
+fn draw_worm(d: &Decor, t: f32) {
+    let s = d.size;
+    let dir = d.vel.normalize_or_zero();
+    let side = vec2(-dir.y, dir.x);
+    let col = Color::new(0.95, 0.55, 0.6, 1.0);
+    let mut prev = d.pos;
+    for k in 1..=8 {
+        let u = k as f32 / 8.0;
+        let p = d.pos - dir * s * u + side * (t * 6.0 + d.seed + u * 6.0).sin() * s * 0.08;
+        draw_line(prev.x, prev.y, p.x, p.y, s * 0.13, col);
+        draw_circle(p.x, p.y, s * 0.065, col);
+        prev = p;
+    }
+    draw_circle(d.pos.x, d.pos.y, s * 0.08, col);
+    let e = d.pos + side * s * 0.03;
+    draw_circle(e.x, e.y, s * 0.025, BLACK);
+}
+
+/// Комья земли, когда тоннель обваливается: место, сколько прошло (0..0.6).
+pub fn draw_crumbs(crumbs: &[(Vec2, f32)], ts: f32) {
+    for (p, t) in crumbs {
+        let k = t / 0.6;
+        for j in 0..6 {
+            let a = j as f32 * 1.05 + p.x * 0.01;
+            let q = *p + vec2(a.cos() * ts * 0.6, -ts * 0.3 + ts * 1.2 * k * k) + vec2(a.sin(), 0.0) * ts * 0.3;
+            draw_circle(q.x, q.y, ts * 0.22 * (1.0 - k * 0.5), Color::new(0.45, 0.3, 0.17, 1.0 - k));
+        }
+    }
+}
+
 fn draw_crab(d: &Decor, t: f32) {
     let s = d.size;
     let c = d.pos;
@@ -310,6 +432,24 @@ pub fn draw_fish(c: Vec2, s: f32, seed: f32, t: f32, left: bool) {
     draw_circle(c.x + dir * s * 0.19, c.y - s * 0.04, s * 0.035, BLACK);
 }
 
+/// Крот: бархатный, с розовым носом и лапками-лопатками, щурится.
+pub fn draw_mole(c: Vec2, s: f32, seed: f32, t: f32, left: bool) {
+    let dir = if left { -1.0 } else { 1.0 };
+    let fur = if seed % 2.0 < 1.0 { Color::new(0.36, 0.33, 0.38, 1.0) } else { Color::new(0.5, 0.4, 0.33, 1.0) };
+    let pink = Color::new(1.0, 0.6, 0.65, 1.0);
+    let dig = (t * 10.0 + seed).sin() * s * 0.04;
+    // Лапки-лопатки впереди.
+    for k in [-1.0f32, 1.0] {
+        draw_circle(c.x + dir * s * 0.28, c.y + k * s * 0.12 + dig * k, s * 0.09, pink);
+    }
+    draw_ellipse(c.x, c.y, s * 0.34, s * 0.24, 0.0, fur);
+    draw_line(c.x - dir * s * 0.33, c.y, c.x - dir * s * 0.45, c.y - s * 0.04, s * 0.03, pink);
+    // Нос и глазки-щёлочки.
+    draw_circle(c.x + dir * s * 0.36, c.y - s * 0.03, s * 0.07, pink);
+    draw_line(c.x + dir * s * 0.13, c.y - s * 0.1, c.x + dir * s * 0.2, c.y - s * 0.1, s * 0.025, BLACK);
+    draw_circle(c.x + dir * s * 0.05, c.y + s * 0.05, s * 0.11, Color::new(1.0, 1.0, 1.0, 0.12));
+}
+
 // ---------- Машины ребёнка ----------
 
 /// Точка машины, повёрнутой по направлению (рисуем «носом вверх»).
@@ -345,6 +485,50 @@ pub fn draw_plane(c: Vec2, s: f32, d: Direction, body: Color, t: f32) {
     let ang = t * 40.0;
     let v = vec2(ang.cos(), ang.sin()) * s * 0.18;
     draw_line(n.x - v.x, n.y - v.y, n.x + v.x, n.y + v.y, s * 0.04, Color::new(0.2, 0.2, 0.2, 0.9));
+}
+
+/// Бур: корпус цвета игрока, гусеницы, впереди крутится конус-сверло;
+/// когда едет (`moving`) — из-под сверла летят комья земли.
+pub fn draw_drill(c: Vec2, s: f32, d: Direction, body: Color, t: f32, moving: bool) {
+    let p = |x: f32, y: f32| turn(c, d, x * s, y * s);
+    let dark = Color::new(body.r * 0.6, body.g * 0.6, body.b * 0.6, 1.0);
+    // Гусеницы.
+    for k in [-1.0f32, 1.0] {
+        let a = p(k * 0.32, -0.2);
+        let b = p(k * 0.32, 0.42);
+        draw_line(a.x, a.y, b.x, b.y, s * 0.16, Color::new(0.2, 0.2, 0.2, 1.0));
+        for j in 0..5 {
+            let u = ((j as f32 + if moving { t * 4.0 } else { 0.0 }) % 5.0) / 5.0;
+            let q = p(k * 0.32, -0.2 + u * 0.62);
+            draw_circle(q.x, q.y, s * 0.04, Color::new(0.45, 0.45, 0.45, 1.0));
+        }
+    }
+    // Корпус.
+    let a = p(0.0, -0.18);
+    let b = p(0.0, 0.38);
+    draw_line(a.x, a.y, b.x, b.y, s * 0.46, body);
+    let cab = p(0.0, 0.12);
+    draw_circle(cab.x, cab.y, s * 0.12, dark);
+    draw_circle(cab.x, cab.y, s * 0.07, Color::new(0.6, 0.85, 1.0, 1.0));
+    // Сверло: серый конус с бегущими полосками.
+    let steel = Color::new(0.75, 0.75, 0.8, 1.0);
+    draw_triangle(p(-0.24, -0.2), p(0.24, -0.2), p(0.0, -0.62), steel);
+    for j in 0..4 {
+        let u = ((j as f32 / 4.0) + if moving { t * 3.0 } else { 0.0 }) % 1.0;
+        let y = -0.2 - u * 0.4;
+        let half = 0.24 * (1.0 - u);
+        let l = p(-half, y);
+        let r = p(half, y + 0.06);
+        draw_line(l.x, l.y, r.x, r.y, s * 0.03, Color::new(0.45, 0.45, 0.5, 1.0));
+    }
+    if moving {
+        for j in 0..6 {
+            let u = (t * 3.0 + j as f32 / 6.0) % 1.0;
+            let side = if j % 2 == 0 { -1.0 } else { 1.0 };
+            let q = p(side * (0.25 + u * 0.35), -0.5 + u * 0.3);
+            draw_circle(q.x, q.y, s * 0.06 * (1.0 - u * 0.5), Color::new(0.45, 0.3, 0.17, 1.0 - u));
+        }
+    }
 }
 
 /// Батискаф (вид сверху): круглый корпус с иллюминатором, боковые

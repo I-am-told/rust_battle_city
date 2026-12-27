@@ -11,4 +11,5 @@ pub mod quiz;
 pub mod quiz_more;
 pub mod quiz_learn;
 pub mod worlds;
+pub mod heli;
 pub mod state;

@@ -84,6 +84,10 @@ pub struct Game {
     pub monkey: Option<Monkey>,
     /// Облачки обезьянки в полёте.
     pub clouds: Vec<Cloud>,
+    /// Бонус «вертолёт»: летит и его ракеты.
+    pub heli: Option<super::heli::Heli>,
+    /// Сколько бонусных врагов сбили ракеты вертолёта (бонусы выпадут).
+    pub heli_bonuses: u32,
     /// Звуковые события за кадр (main забирает и проигрывает).
     pub sfx: Vec<Sfx>,
     /// Взрыв штаба уже показан.
@@ -269,6 +273,8 @@ impl Game {
             effects: Vec::new(),
             monkey: None,
             clouds: Vec::new(),
+            heli: None,
+            heli_bonuses: 0,
             sfx: vec![Sfx::LevelStart],
             base_exploded: false,
             freeze_timer: 0.0,
@@ -567,6 +573,8 @@ impl Game {
 
         // Бонус «мама»: обезьянка и её облачка.
         self.monkey_step(dt);
+        // Бонус «вертолёт»: летит, ракеты догоняют врагов.
+        self.heli_step(dt);
 
         // Ранг 6: телепорт-защитник — до того, как пули полетят.
         self.guardian_step();
@@ -613,7 +621,8 @@ impl Game {
             self.sfx.push(Sfx::BaseBoom);
         }
 
-        let mut pending_bonuses: u32 = 0;
+        // Бонусные враги, сбитые ракетами вертолёта, тоже дают бонус.
+        let mut pending_bonuses: u32 = std::mem::take(&mut self.heli_bonuses);
         let son_rules = self.son_rules();
         let child = self.child;
         let rocket_rank = self.tuning.rocket_rank;
@@ -839,6 +848,13 @@ impl Game {
             (BonusKind::Timer, 1),
             (BonusKind::Shovel, if wall <= 0.5 { 1 + 8 } else if wall <= 0.7 { 1 + 2 } else { 1 }),
             (BonusKind::Helmet, 1),
+            // «Вертолёт» — только когда врагов на поле много (и он ещё не
+            // летит и не лежит на карте).
+            (BonusKind::Heli, {
+                let alive = self.enemies.iter().filter(|e| e.alive).count() as u32;
+                let lying = self.bonuses.iter().any(|b| b.kind == BonusKind::Heli);
+                if alive >= self.tuning.heli_min_enemies && self.heli.is_none() && !lying { 6 } else { 0 }
+            }),
             // «Ракета» — как обычный бонус.
             (BonusKind::Rocket, if self.trip.is_none() { 1 } else { 0 }),
             // «Стройка» и «Бегун» — с нужного числа звёзд, по одному за раз.
@@ -1343,6 +1359,7 @@ impl Game {
         for c in self.clouds.iter() { c.draw(); }
         if let Some(m) = &self.monkey { m.draw(); }
         for fx in self.effects.iter() { fx.draw(); }
+        self.draw_heli();
         self.draw_portal_jump();
         self.draw_show();
         self.draw_trip_overlay();

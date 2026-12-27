@@ -28,6 +28,9 @@ pub enum BonusKind {
     /// «Ракета» (только ребёнок, лёгкий режим): пример по математике в
     /// космосе, потом 10 секунд на планете собирать звёзды и бонусы.
     Rocket,
+    /// «Вертолёт» (лёгкий режим, когда врагов на поле много): пролетает
+    /// снизу вверх и самонаводящимися ракетами разом сбивает всех врагов.
+    Heli,
 }
 
 impl BonusKind {
@@ -55,6 +58,7 @@ impl BonusKind {
             BonusKind::Build   => ORANGE,
             BonusKind::Run     => SKYBLUE,
             BonusKind::Rocket  => VIOLET,
+            BonusKind::Heli    => RED,
         }
     }
 }
@@ -192,6 +196,9 @@ pub fn draw_bonus_icon(kind: BonusKind, x: f32, y: f32, s: f32) {
         BonusKind::Mama => {
             draw_rectangle(x, y, s, s, PINK);
             draw_mama_word(x + s * 0.05, y + s * 0.3, s * 0.9, s * 0.4, WHITE);
+        }
+        BonusKind::Heli => {
+            crate::game::heli::draw_helicopter(p(0.5, 0.5), s * 0.9, get_time() as f32);
         }
         BonusKind::Rocket => {
             crate::game::rocket::draw_rocket(p(0.5, 0.48), s * 0.95, 0.5, SKYBLUE, get_time() as f32);
