@@ -21,6 +21,27 @@ use super::doctor::{caption, draw_kid};
 /// Картинки-ответы на вопросы пожарного.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Icon {
+    // Новые (вторая девятка вопросов).
+    RollKid,
+    RunKid,
+    SmokeAlarm,
+    Station,
+    Hospital,
+    Shop,
+    Ladder,
+    Umbrella,
+    Rope,
+    Stove,
+    Hydrant,
+    Cup,
+    Puddle,
+    Swatch(u8),
+    Crawl,
+    Jump,
+    Stand,
+    Fireman,
+    Cook,
+    Clown,
     Extinguisher,
     Gas,
     Paper,
@@ -57,6 +78,26 @@ pub enum Icon {
 impl Icon {
     pub fn word(self) -> &'static str {
         match self {
+            Icon::RollKid => "лечь и кататься",
+            Icon::RunKid => "бежать",
+            Icon::SmokeAlarm => "датчик дыма",
+            Icon::Station => "пожарная часть",
+            Icon::Hospital => "больница",
+            Icon::Shop => "магазин",
+            Icon::Ladder => "лестница",
+            Icon::Umbrella => "зонтик",
+            Icon::Rope => "скакалка",
+            Icon::Stove => "плиту",
+            Icon::Hydrant => "гидрант",
+            Icon::Cup => "чашка",
+            Icon::Puddle => "лужа",
+            Icon::Swatch(i) => SWATCHES[i as usize].3,
+            Icon::Crawl => "пригнувшись",
+            Icon::Jump => "прыгать",
+            Icon::Stand => "во весь рост",
+            Icon::Fireman => "пожарный",
+            Icon::Cook => "повар",
+            Icon::Clown => "клоун",
             Icon::Extinguisher => "огнетушитель",
             Icon::Gas => "бензин",
             Icon::Paper => "бумага",
@@ -93,7 +134,10 @@ impl Icon {
 }
 
 /// Вопросы пожарного: текст и ответы (первый — верный).
-pub const QUESTIONS: [(&str, [Icon; 4]); 9] = [
+/// Цвета для вопроса «Какого цвета пожарная машина?».
+const SWATCHES: [(f32, f32, f32, &str); 4] = [(0.9, 0.12, 0.1, "красная"), (0.25, 0.45, 1.0, "синяя"), (0.3, 0.75, 0.35, "зелёная"), (0.95, 0.85, 0.2, "жёлтая")];
+
+pub const QUESTIONS: [(&str, [Icon; 4]); 18] = [
     ("Чем тушат огонь?", [Icon::Extinguisher, Icon::Gas, Icon::Paper, Icon::Ball]),
     ("В доме дым. Что делать?", [Icon::Door, Icon::Bed, Icon::Wardrobe, Icon::Ball]),
     ("Что нельзя брать детям?", [Icon::Matches, Icon::Ball, Icon::Book, Icon::ToyCar]),
@@ -103,6 +147,15 @@ pub const QUESTIONS: [(&str, [Icon; 4]); 9] = [
     ("Что нельзя трогать мокрыми руками?", [Icon::Socket, Icon::Soap, Icon::Towel, Icon::Ball]),
     ("Какая машина едет на пожар?", [Icon::FireTruck, Icon::Ambulance, Icon::Bus, Icon::Police]),
     ("Что горячее — не трогай!", [Icon::Iron, Icon::Pillow, Icon::Apple, Icon::Ball]),
+    ("Загорелась одежда. Что делать?", [Icon::RollKid, Icon::RunKid, Icon::Blow, Icon::Ball]),
+    ("Что пищит, если в доме дым?", [Icon::SmokeAlarm, Icon::Book, Icon::ToyCar, Icon::Pillow]),
+    ("Где пожарные ждут вызова?", [Icon::Station, Icon::Hospital, Icon::Shop, Icon::Bed]),
+    ("Чем пожарный забирается высоко?", [Icon::Ladder, Icon::Umbrella, Icon::Rope, Icon::Ball]),
+    ("Что выключить, уходя из кухни?", [Icon::Stove, Icon::Book, Icon::Apple, Icon::Pillow]),
+    ("Откуда пожарные берут воду?", [Icon::Hydrant, Icon::Cup, Icon::Puddle, Icon::Towel]),
+    ("Какого цвета пожарная машина?", [Icon::Swatch(0), Icon::Swatch(1), Icon::Swatch(2), Icon::Swatch(3)]),
+    ("В комнате дым. Как идти?", [Icon::Crawl, Icon::Jump, Icon::Stand, Icon::RunKid]),
+    ("Кто тушит пожар?", [Icon::Fireman, Icon::Cook, Icon::Clown, Icon::Crown]),
 ];
 
 // ---------- Сцена: городок с пожаром ----------
@@ -462,6 +515,7 @@ pub fn draw_icon(icon: Icon, c: Vec2, s: f32, t: f32) {
     let red = Color::new(0.9, 0.15, 0.12, 1.0);
     let grey = Color::new(0.7, 0.7, 0.75, 1.0);
     let wood = Color::new(0.6, 0.4, 0.22, 1.0);
+    let skin = Color::new(0.98, 0.8, 0.65, 1.0);
     match icon {
         Icon::Extinguisher => {
             draw_rectangle(c.x - s * 0.09, c.y - s * 0.15, s * 0.18, s * 0.38, red);
@@ -638,6 +692,119 @@ pub fn draw_icon(icon: Icon, c: Vec2, s: f32, t: f32) {
             draw_line(c.x, c.y - s * 0.14, c.x + s * 0.03, c.y - s * 0.24, s * 0.025, wood);
             draw_ellipse(c.x + s * 0.08, c.y - s * 0.2, s * 0.06, s * 0.03, 0.0, Color::new(0.3, 0.7, 0.3, 1.0));
         }
+        Icon::RollKid => {
+            // Лежит на боку, вокруг стрелки «катается».
+            draw_kid(c + vec2(0.0, s * 0.08), s * 0.55, false, 0, std::f32::consts::FRAC_PI_2, false, Color::new(0.35, 0.55, 0.95, 1.0), skin);
+            draw_circle_lines(c.x, c.y + s * 0.08, s * 0.32, 2.0, Color::new(1.0, 1.0, 1.0, 0.7));
+            draw_line(c.x - s * 0.3, c.y + s * 0.3, c.x + s * 0.3, c.y + s * 0.3, s * 0.03, Color::new(0.4, 0.7, 0.3, 1.0));
+        }
+        Icon::RunKid => {
+            draw_kid(c, s * 0.6, false, 0, 0.3, false, Color::new(0.35, 0.55, 0.95, 1.0), skin);
+            for k in 0..3 {
+                let y = c.y - s * 0.1 + k as f32 * s * 0.07;
+                draw_line(c.x - s * 0.35, y, c.x - s * 0.2, y, s * 0.02, WHITE);
+            }
+        }
+        Icon::SmokeAlarm => {
+            draw_circle(c.x, c.y, s * 0.22, Color::new(0.92, 0.92, 0.9, 1.0));
+            draw_circle_lines(c.x, c.y, s * 0.15, 2.0, grey);
+            draw_circle(c.x + s * 0.08, c.y - s * 0.08, s * 0.03, if (t * 3.0) as i32 % 2 == 0 { red } else { Color::new(0.4, 0.1, 0.1, 1.0) });
+            for k in 1..3 {
+                draw_circle_lines(c.x, c.y, s * (0.22 + k as f32 * 0.07), 1.5, Color::new(1.0, 1.0, 1.0, 0.4));
+            }
+        }
+        Icon::Station | Icon::Hospital | Icon::Shop => {
+            let wall = match icon {
+                Icon::Station => Color::new(0.85, 0.25, 0.2, 1.0),
+                Icon::Hospital => Color::new(0.92, 0.92, 0.95, 1.0),
+                _ => Color::new(0.95, 0.8, 0.45, 1.0),
+            };
+            draw_rectangle(c.x - s * 0.3, c.y - s * 0.15, s * 0.6, s * 0.38, wall);
+            draw_triangle(c + vec2(-s * 0.34, -s * 0.15), c + vec2(s * 0.34, -s * 0.15), c + vec2(0.0, -s * 0.32), Color::new(0.4, 0.4, 0.45, 1.0));
+            match icon {
+                Icon::Station => {
+                    for k in [-1.0f32, 1.0] {
+                        draw_rectangle(c.x + k * s * 0.14 - s * 0.11, c.y, s * 0.22, s * 0.23, Color::new(0.3, 0.3, 0.32, 1.0));
+                    }
+                }
+                Icon::Hospital => {
+                    draw_rectangle(c.x - s * 0.03, c.y - s * 0.1, s * 0.06, s * 0.18, red);
+                    draw_rectangle(c.x - s * 0.09, c.y - s * 0.04, s * 0.18, s * 0.06, red);
+                }
+                _ => {
+                    for k in 0..6 {
+                        let col = if k % 2 == 0 { Color::new(0.2, 0.5, 0.9, 1.0) } else { WHITE };
+                        draw_rectangle(c.x - s * 0.3 + k as f32 * s * 0.1, c.y - s * 0.1, s * 0.1, s * 0.07, col);
+                    }
+                    draw_rectangle(c.x - s * 0.06, c.y + s * 0.05, s * 0.12, s * 0.18, wood);
+                }
+            }
+        }
+        Icon::Ladder => {
+            for k in [-1.0f32, 1.0] {
+                draw_line(c.x + k * s * 0.1, c.y - s * 0.3, c.x + k * s * 0.1, c.y + s * 0.25, s * 0.04, grey);
+            }
+            for k in 0..5 {
+                let y = c.y - s * 0.22 + k as f32 * s * 0.11;
+                draw_line(c.x - s * 0.1, y, c.x + s * 0.1, y, s * 0.03, grey);
+            }
+        }
+        Icon::Umbrella => {
+            draw_triangle(c + vec2(-s * 0.28, -s * 0.02), c + vec2(s * 0.28, -s * 0.02), c + vec2(0.0, -s * 0.26), Color::new(0.3, 0.5, 0.95, 1.0));
+            draw_line(c.x, c.y - s * 0.02, c.x, c.y + s * 0.22, s * 0.025, grey);
+            draw_circle_lines(c.x - s * 0.04, c.y + s * 0.22, s * 0.04, 2.0, grey);
+        }
+        Icon::Rope => {
+            let col = Color::new(0.9, 0.5, 0.2, 1.0);
+            let mut prev = c + vec2(-s * 0.25, -s * 0.1);
+            for k in 1..=12 {
+                let u = k as f32 / 12.0;
+                let p = c + vec2(-s * 0.25 + u * s * 0.5, -s * 0.1 + (u * std::f32::consts::PI).sin() * s * 0.25);
+                draw_line(prev.x, prev.y, p.x, p.y, s * 0.02, col);
+                prev = p;
+            }
+            for k in [-1.0f32, 1.0] {
+                draw_rectangle(c.x + k * s * 0.25 - s * 0.03, c.y - s * 0.22, s * 0.06, s * 0.14, Color::new(0.3, 0.6, 0.9, 1.0));
+            }
+        }
+        Icon::Stove => {
+            draw_rectangle(c.x - s * 0.25, c.y - s * 0.2, s * 0.5, s * 0.42, Color::new(0.9, 0.9, 0.92, 1.0));
+            for (x, y) in [(-0.12f32, -0.1f32), (0.12, -0.1), (-0.12, 0.08), (0.12, 0.08)] {
+                draw_circle_lines(c.x + x * s, c.y + y * s, s * 0.06, 2.0, Color::new(0.3, 0.3, 0.32, 1.0));
+            }
+            draw_circle(c.x - s * 0.12, c.y - s * 0.1, s * 0.04, Color::new(1.0, 0.4, 0.1, 0.9));
+        }
+        Icon::Hydrant => {
+            draw_rectangle(c.x - s * 0.08, c.y - s * 0.15, s * 0.16, s * 0.36, red);
+            draw_circle(c.x, c.y - s * 0.15, s * 0.08, red);
+            draw_rectangle(c.x - s * 0.16, c.y - s * 0.03, s * 0.32, s * 0.07, red);
+            draw_rectangle(c.x - s * 0.13, c.y + s * 0.2, s * 0.26, s * 0.04, Color::new(0.5, 0.5, 0.5, 1.0));
+        }
+        Icon::Cup => {
+            draw_rectangle(c.x - s * 0.1, c.y - s * 0.1, s * 0.2, s * 0.22, Color::new(0.95, 0.6, 0.7, 1.0));
+            draw_circle_lines(c.x + s * 0.13, c.y, s * 0.05, 3.0, Color::new(0.95, 0.6, 0.7, 1.0));
+        }
+        Icon::Puddle => {
+            draw_ellipse(c.x, c.y + s * 0.1, s * 0.28, s * 0.1, 0.0, Color::new(0.35, 0.55, 0.8, 0.9));
+            draw_ellipse(c.x - s * 0.08, c.y + s * 0.08, s * 0.08, s * 0.02, 0.0, Color::new(0.8, 0.9, 1.0, 0.8));
+        }
+        Icon::Swatch(i) => {
+            let (r, g, b, _) = SWATCHES[i as usize];
+            draw_circle(c.x, c.y, s * 0.24, Color::new(r, g, b, 1.0));
+            draw_circle(c.x - s * 0.08, c.y - s * 0.08, s * 0.05, Color::new(1.0, 1.0, 1.0, 0.4));
+        }
+        Icon::Crawl => {
+            draw_kid(c + vec2(0.0, s * 0.12), s * 0.55, false, 0, 1.2, false, Color::new(0.35, 0.55, 0.95, 1.0), skin);
+            draw_rectangle(c.x - s * 0.35, c.y - s * 0.3, s * 0.7, s * 0.14, Color::new(0.5, 0.5, 0.5, 0.6));
+        }
+        Icon::Jump => {
+            let up = (t * 4.0).sin().abs() * s * 0.08;
+            draw_kid(c - vec2(0.0, up), s * 0.6, false, 1, 0.0, false, Color::new(0.35, 0.55, 0.95, 1.0), skin);
+        }
+        Icon::Stand => draw_kid(c, s * 0.65, false, 0, 0.0, false, Color::new(0.35, 0.55, 0.95, 1.0), skin),
+        Icon::Fireman => draw_fireman(c + vec2(0.0, s * 0.05), s * 0.7, true),
+        Icon::Cook => super::police::draw_pic(super::police::Pic::Cook, c + vec2(0.0, s * 0.1), s, t),
+        Icon::Clown => super::police::draw_pic(super::police::Pic::Clown, c + vec2(0.0, s * 0.1), s, t),
     }
 }
 

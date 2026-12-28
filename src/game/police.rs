@@ -33,11 +33,18 @@ pub enum Pic {
     SignStop,
     SignHospital,
     SignNoEntry,
+    Playground,
+    RoadPlay,
+    Rails,
+    Parking,
+    Reflector,
+    HoldHand,
+    Badge,
     Fire(Icon),
 }
 
-/// Цвета огней: красный, зелёный, синий, фиолетовый.
-const LIGHTS: [(f32, f32, f32, &str); 4] = [(0.95, 0.15, 0.1, "красный"), (0.2, 0.85, 0.3, "зелёный"), (0.25, 0.45, 1.0, "синий"), (0.7, 0.35, 0.9, "фиолетовый")];
+/// Цвета огней: красный, зелёный, синий, фиолетовый, жёлтый.
+const LIGHTS: [(f32, f32, f32, &str); 5] = [(0.95, 0.15, 0.1, "красный"), (0.2, 0.85, 0.3, "зелёный"), (0.25, 0.45, 1.0, "синий"), (0.7, 0.35, 0.9, "фиолетовый"), (1.0, 0.8, 0.1, "жёлтый")];
 
 impl Pic {
     pub fn word(self) -> &'static str {
@@ -58,13 +65,20 @@ impl Pic {
             Pic::SignStop => "стоп",
             Pic::SignHospital => "больница",
             Pic::SignNoEntry => "въезд запрещён",
+            Pic::Playground => "на площадке",
+            Pic::RoadPlay => "на дороге",
+            Pic::Rails => "у рельсов",
+            Pic::Parking => "на стоянке",
+            Pic::Reflector => "светоотражатель",
+            Pic::HoldHand => "за руку со взрослым",
+            Pic::Badge => "значок",
             Pic::Fire(i) => i.word(),
         }
     }
 }
 
 /// Вопросы полицейского: текст и ответы (первый — верный).
-pub const QUESTIONS: [(&str, [Pic; 4]); 8] = [
+pub const QUESTIONS: [(&str, [Pic; 4]); 16] = [
     ("Какой свет светофора — «стой»?", [Pic::Light(0), Pic::Light(1), Pic::Light(2), Pic::Light(3)]),
     ("Какой свет светофора — «иди»?", [Pic::Light(1), Pic::Light(0), Pic::Light(2), Pic::Light(3)]),
     ("Где переходить дорогу?", [Pic::Zebra, Pic::Cars, Pic::Running, Pic::Fire(Icon::Ball)]),
@@ -73,6 +87,14 @@ pub const QUESTIONS: [(&str, [Pic; 4]); 8] = [
     ("Незнакомец зовёт с собой. Что делать?", [Pic::StopHand, Pic::Candy, Pic::CarSit, Pic::Follow]),
     ("Кто поможет, если что-то украли?", [Pic::Officer, Pic::Clown, Pic::Cook, Pic::Fire(Icon::Crown)]),
     ("Где знак «Пешеходный переход»?", [Pic::SignCrossing, Pic::SignStop, Pic::SignHospital, Pic::SignNoEntry]),
+    ("Где знак «Стоп»?", [Pic::SignStop, Pic::SignCrossing, Pic::SignHospital, Pic::SignNoEntry]),
+    ("Где знак «Больница»?", [Pic::SignHospital, Pic::SignStop, Pic::SignCrossing, Pic::SignNoEntry]),
+    ("Какой свет светофора — «приготовься»?", [Pic::Light(4), Pic::Light(2), Pic::Light(3), Pic::Light(1)]),
+    ("Где можно играть в мяч?", [Pic::Playground, Pic::RoadPlay, Pic::Rails, Pic::Parking]),
+    ("Что надеть, чтобы тебя видели ночью на дороге?", [Pic::Reflector, Pic::Fire(Icon::Crown), Pic::Fire(Icon::Bow), Pic::Fire(Icon::Panama)]),
+    ("Как маленькому переходить дорогу?", [Pic::HoldHand, Pic::Running, Pic::Cars, Pic::Fire(Icon::Ball)]),
+    ("Что есть у полицейского?", [Pic::Badge, Pic::Fire(Icon::Crown), Pic::Fire(Icon::Bow), Pic::Fire(Icon::Ball)]),
+    ("Какая машина у полицейского?", [Pic::Fire(Icon::Police), Pic::Fire(Icon::Bus), Pic::Fire(Icon::Ambulance), Pic::Fire(Icon::FireTruck)]),
 ];
 
 // ---------- Погоня ----------
@@ -347,6 +369,52 @@ pub fn draw_pic(pic: Pic, c: Vec2, s: f32, t: f32) {
             draw_circle(c.x, c.y - s * 0.38, s * 0.1, WHITE);
         }
         Pic::SignCrossing | Pic::SignStop | Pic::SignHospital | Pic::SignNoEntry => sign(c, s, pic),
+        Pic::Playground => {
+            draw_rectangle(c.x - s * 0.3, c.y - s * 0.2, s * 0.6, s * 0.42, Color::new(0.45, 0.75, 0.4, 1.0));
+            draw_triangle(c + vec2(-s * 0.25, s * 0.15), c + vec2(-s * 0.05, s * 0.15), c + vec2(-s * 0.05, -s * 0.12), Color::new(0.95, 0.4, 0.3, 1.0));
+            draw_circle(c.x + s * 0.12, c.y + s * 0.05, s * 0.08, Color::new(1.0, 0.5, 0.2, 1.0));
+        }
+        Pic::RoadPlay | Pic::Parking => {
+            draw_rectangle(c.x - s * 0.32, c.y - s * 0.18, s * 0.64, s * 0.38, Color::new(0.35, 0.35, 0.38, 1.0));
+            if pic == Pic::RoadPlay {
+                for k in 0..3 {
+                    draw_rectangle(c.x - s * 0.28 + k as f32 * s * 0.22, c.y - s * 0.01, s * 0.12, s * 0.03, WHITE);
+                }
+                draw_rectangle(c.x + s * 0.05, c.y - s * 0.14, s * 0.22, s * 0.1, Color::new(0.9, 0.2, 0.2, 1.0));
+            } else {
+                for k in 0..4 {
+                    draw_line(c.x - s * 0.3 + k as f32 * s * 0.2, c.y - s * 0.18, c.x - s * 0.3 + k as f32 * s * 0.2, c.y + s * 0.05, s * 0.02, WHITE);
+                }
+                draw_rectangle(c.x - s * 0.08, c.y - s * 0.14, s * 0.13, s * 0.17, Color::new(0.25, 0.5, 0.95, 1.0));
+            }
+            draw_circle(c.x - s * 0.15, c.y + s * 0.12, s * 0.06, Color::new(1.0, 0.5, 0.2, 1.0));
+        }
+        Pic::Rails => {
+            for k in [-1.0f32, 1.0] {
+                draw_line(c.x - s * 0.32, c.y + k * s * 0.08, c.x + s * 0.32, c.y + k * s * 0.08, s * 0.03, Color::new(0.6, 0.6, 0.65, 1.0));
+            }
+            for k in 0..6 {
+                let x = c.x - s * 0.28 + k as f32 * s * 0.11;
+                draw_rectangle(x, c.y - s * 0.12, s * 0.04, s * 0.24, Color::new(0.5, 0.35, 0.2, 1.0));
+            }
+        }
+        Pic::Reflector => {
+            // Жилет с блестящими полосками.
+            let vest = Color::new(1.0, 0.6, 0.1, 1.0);
+            draw_rectangle(c.x - s * 0.18, c.y - s * 0.18, s * 0.36, s * 0.4, vest);
+            for y in [-0.05f32, 0.1] {
+                draw_rectangle(c.x - s * 0.18, c.y + y * s, s * 0.36, s * 0.05, Color::new(0.85, 0.95, 1.0, 1.0));
+            }
+            for k in 0..3 {
+                let a = t * 2.0 + k as f32 * 2.1;
+                draw_circle(c.x + a.cos() * s * 0.25, c.y + a.sin() * s * 0.25, s * 0.02, WHITE);
+            }
+        }
+        Pic::HoldHand => {
+            draw_kid(c + vec2(-s * 0.1, -s * 0.02), s * 0.62, true, 1, 0.0, false, Color::new(0.85, 0.4, 0.5, 1.0), skin);
+            draw_kid(c + vec2(s * 0.17, s * 0.09), s * 0.38, false, 1, 0.0, false, Color::new(0.35, 0.55, 0.95, 1.0), skin);
+        }
+        Pic::Badge => draw_badge(c, s * 0.7),
         Pic::Fire(_) => {}
     }
 }

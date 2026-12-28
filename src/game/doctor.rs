@@ -27,10 +27,11 @@ pub enum Part {
     Tooth,
     Ear,
     Eye,
+    Throat,
 }
 
 impl Part {
-    pub const ALL: [Part; 8] = [Part::Head, Part::Arm, Part::Leg, Part::Belly, Part::Nose, Part::Tooth, Part::Ear, Part::Eye];
+    pub const ALL: [Part; 9] = [Part::Head, Part::Arm, Part::Leg, Part::Belly, Part::Nose, Part::Tooth, Part::Ear, Part::Eye, Part::Throat];
 
     pub fn word(self) -> &'static str {
         match self {
@@ -42,6 +43,7 @@ impl Part {
             Part::Tooth => "зуб",
             Part::Ear => "ухо",
             Part::Eye => "глаз",
+            Part::Throat => "горло",
         }
     }
 
@@ -56,6 +58,7 @@ impl Part {
             Part::Tooth => vec2(0.0, -0.22),
             Part::Ear => vec2(0.145, -0.28),
             Part::Eye => vec2(0.05, -0.3),
+            Part::Throat => vec2(0.0, -0.13),
         }
     }
 
@@ -81,11 +84,20 @@ pub enum Aid {
     Shade,
     Forward,
     RinseEye,
+    Tissue,
+    WarmDrink,
+    EyeRest,
+    WarmUp,
     // Неверные «ловушки».
     HeadBack,
     Oil,
     Play,
     Candy,
+    IceCream,
+    Sleeve,
+    Rub,
+    Scratch,
+    Screen,
     // Всегда допустимые — только как верные ответы.
     Adult,
     Call112,
@@ -94,8 +106,9 @@ pub enum Aid {
 
 impl Aid {
     /// Из этих выбираются неверные ответы.
-    const POOL: [Aid; 13] = [
-        Aid::Plaster, Aid::Cold, Aid::Water, Aid::Tweezers, Aid::Bed, Aid::Dentist, Aid::Shade, Aid::Forward, Aid::RinseEye, Aid::HeadBack, Aid::Oil, Aid::Play, Aid::Candy,
+    const POOL: [Aid; 22] = [
+        Aid::Plaster, Aid::Cold, Aid::Water, Aid::Tweezers, Aid::Bed, Aid::Dentist, Aid::Shade, Aid::Forward, Aid::RinseEye, Aid::Tissue, Aid::WarmDrink,
+        Aid::EyeRest, Aid::WarmUp, Aid::HeadBack, Aid::Oil, Aid::Play, Aid::Candy, Aid::IceCream, Aid::Sleeve, Aid::Rub, Aid::Scratch, Aid::Screen,
     ];
 
     pub fn word(self) -> &'static str {
@@ -109,6 +122,15 @@ impl Aid {
             Aid::Shade => "уйти в тень и попить",
             Aid::Forward => "наклонить голову вперёд",
             Aid::RinseEye => "промыть глаз водой",
+            Aid::Tissue => "высморкаться в платочек",
+            Aid::WarmDrink => "попить тёплого чая",
+            Aid::EyeRest => "закрыть глаза и отдохнуть",
+            Aid::WarmUp => "надеть тёплое и согреться",
+            Aid::IceCream => "съесть мороженое",
+            Aid::Sleeve => "вытереть рукавом",
+            Aid::Rub => "потереть глаз рукой",
+            Aid::Scratch => "расчесать посильнее",
+            Aid::Screen => "смотреть дальше",
             Aid::HeadBack => "запрокинуть голову назад",
             Aid::Oil => "намазать маслом",
             Aid::Play => "играть дальше",
@@ -132,16 +154,16 @@ pub struct Case {
     pub near: &'static [Part],
 }
 
-pub const CASES: [Case; 15] = [
+pub const CASES: [Case; 30] = [
     Case { text: "Мальчик порезал палец", girl: false, part: Some(Part::Arm), ok: &[Aid::Plaster, Aid::Water], trap: None, near: &[] },
-    Case { text: "Девочка ударилась лбом", girl: true, part: Some(Part::Head), ok: &[Aid::Cold], trap: Some(Aid::Play), near: &[Part::Eye, Part::Nose] },
+    Case { text: "Девочка ударилась лбом", girl: true, part: Some(Part::Head), ok: &[Aid::Cold, Aid::Water], trap: Some(Aid::Play), near: &[Part::Eye, Part::Nose] },
     Case { text: "Мальчик обжёг руку", girl: false, part: Some(Part::Arm), ok: &[Aid::Water, Aid::Cold], trap: Some(Aid::Oil), near: &[] },
-    Case { text: "У девочки кровь из носа", girl: true, part: Some(Part::Nose), ok: &[Aid::Forward, Aid::Cold], trap: Some(Aid::HeadBack), near: &[Part::Head] },
+    Case { text: "У девочки кровь из носа", girl: true, part: Some(Part::Nose), ok: &[Aid::Forward, Aid::Cold, Aid::Tissue], trap: Some(Aid::HeadBack), near: &[Part::Head] },
     Case { text: "Мальчик занозил ногу", girl: false, part: Some(Part::Leg), ok: &[Aid::Tweezers], trap: None, near: &[] },
     Case { text: "У девочки болит зуб", girl: true, part: Some(Part::Tooth), ok: &[Aid::Dentist], trap: Some(Aid::Candy), near: &[Part::Head] },
     // Температура — не «болит», поэтому сразу «Что делать?».
-    Case { text: "У мальчика температура", girl: false, part: None, ok: &[Aid::Bed], trap: Some(Aid::Play), near: &[] },
-    Case { text: "Девочку ужалила пчела в руку", girl: true, part: Some(Part::Arm), ok: &[Aid::Adult, Aid::Cold], trap: None, near: &[] },
+    Case { text: "У мальчика температура", girl: false, part: None, ok: &[Aid::Bed, Aid::WarmDrink], trap: Some(Aid::Play), near: &[] },
+    Case { text: "Девочку ужалила пчела в руку", girl: true, part: Some(Part::Arm), ok: &[Aid::Adult, Aid::Cold, Aid::Water], trap: None, near: &[] },
     Case { text: "Мальчик съел незнакомые ягоды", girl: false, part: Some(Part::Belly), ok: &[Aid::Adult], trap: Some(Aid::Candy), near: &[] },
     Case { text: "Девочка разбила коленку", girl: true, part: Some(Part::Leg), ok: &[Aid::Plaster, Aid::Water], trap: None, near: &[] },
     Case { text: "Человек упал и не отвечает", girl: false, part: None, ok: &[Aid::Call112, Aid::Adult], trap: Some(Aid::Play), near: &[] },
@@ -149,6 +171,22 @@ pub const CASES: [Case; 15] = [
     Case { text: "Мальчик перегрелся на солнце", girl: false, part: Some(Part::Head), ok: &[Aid::Shade], trap: Some(Aid::Play), near: &[] },
     Case { text: "У девочки болит ухо", girl: true, part: Some(Part::Ear), ok: &[Aid::Doctor], trap: None, near: &[Part::Head] },
     Case { text: "Мальчику в глаз попала соринка", girl: false, part: Some(Part::Eye), ok: &[Aid::RinseEye, Aid::Water], trap: None, near: &[Part::Head] },
+    // Ещё 15 (номера 15–29 — рисунки в draw_patient_body).
+    Case { text: "Мальчик подвернул ногу", girl: false, part: Some(Part::Leg), ok: &[Aid::Cold, Aid::Water], trap: Some(Aid::Play), near: &[] },
+    Case { text: "У девочки насморк", girl: true, part: Some(Part::Nose), ok: &[Aid::Tissue, Aid::WarmDrink], trap: Some(Aid::Sleeve), near: &[Part::Head] },
+    Case { text: "У мальчика болит горло", girl: false, part: Some(Part::Throat), ok: &[Aid::WarmDrink, Aid::Doctor], trap: Some(Aid::IceCream), near: &[Part::Head, Part::Tooth] },
+    Case { text: "Девочку укусила собака", girl: true, part: Some(Part::Arm), ok: &[Aid::Adult, Aid::Doctor, Aid::Plaster], trap: Some(Aid::Play), near: &[] },
+    Case { text: "Мальчик прищемил палец дверью", girl: false, part: Some(Part::Arm), ok: &[Aid::Cold, Aid::Water], trap: Some(Aid::Oil), near: &[] },
+    Case { text: "У девочки синяк на коленке", girl: true, part: Some(Part::Leg), ok: &[Aid::Cold, Aid::Water], trap: Some(Aid::Scratch), near: &[] },
+    Case { text: "Мальчику в глаз попало мыло", girl: false, part: Some(Part::Eye), ok: &[Aid::RinseEye, Aid::Water], trap: Some(Aid::Rub), near: &[Part::Head] },
+    Case { text: "Девочку укусил комар, чешется", girl: true, part: Some(Part::Arm), ok: &[Aid::Cold, Aid::Water], trap: Some(Aid::Scratch), near: &[] },
+    Case { text: "Мальчик долго смотрел в планшет, болят глаза", girl: false, part: Some(Part::Eye), ok: &[Aid::EyeRest], trap: Some(Aid::Screen), near: &[Part::Head] },
+    Case { text: "Девочка замёрзла на улице", girl: true, part: None, ok: &[Aid::WarmUp, Aid::WarmDrink], trap: Some(Aid::IceCream), near: &[] },
+    Case { text: "У мальчика кружится голова", girl: false, part: Some(Part::Head), ok: &[Aid::Adult, Aid::Bed], trap: Some(Aid::Play), near: &[] },
+    Case { text: "Девочка порезала коленку", girl: true, part: Some(Part::Leg), ok: &[Aid::Plaster, Aid::Water], trap: Some(Aid::Sleeve), near: &[] },
+    Case { text: "Мальчик проглотил монетку", girl: false, part: None, ok: &[Aid::Adult, Aid::Call112, Aid::Doctor], trap: Some(Aid::Candy), near: &[] },
+    Case { text: "У девочки шатается зуб после удара", girl: true, part: Some(Part::Tooth), ok: &[Aid::Dentist], trap: Some(Aid::Candy), near: &[Part::Head, Part::Throat] },
+    Case { text: "Мальчик обгорел на солнце", girl: false, part: Some(Part::Arm), ok: &[Aid::Shade, Aid::Cold, Aid::Water], trap: Some(Aid::Oil), near: &[] },
 ];
 
 /// Перемешать (Фишер — Йейтс).
@@ -433,6 +471,121 @@ fn draw_patient_body(case: usize, c: Vec2, s: f32, healed: bool, t: f32) {
             let tear = at(0.06, -0.26 + (t * 1.5).fract() * 0.05);
             draw_circle(tear.x, tear.y, s * 0.012, Color::new(0.5, 0.8, 1.0, 1.0));
         }
+        15 => {
+            // Распухшая лодыжка.
+            let a = at(0.085, 0.35);
+            draw_circle(a.x, a.y, s * 0.045, Color::new(1.0, 0.55, 0.5, 1.0));
+        }
+        16 => {
+            // Красный нос, капли.
+            let n = at(0.0, -0.27);
+            draw_circle(n.x, n.y, s * 0.025, Color::new(1.0, 0.45, 0.45, 1.0));
+            let d = at(0.01, -0.23 + (t * 1.2).fract() * 0.04);
+            draw_circle(d.x, d.y, s * 0.012, Color::new(0.6, 0.85, 1.0, 1.0));
+        }
+        17 => {
+            // Шарф, ладошка у горла.
+            let g = at(0.0, -0.13);
+            draw_line(g.x - s * 0.1, g.y, g.x + s * 0.1, g.y, s * 0.04, Color::new(0.9, 0.3, 0.3, 1.0));
+            let h = at(0.06, -0.12);
+            draw_circle(h.x, h.y, s * 0.035, SKIN);
+        }
+        18 => {
+            // Собачка у руки и следы укуса.
+            let d = at(0.38, 0.15);
+            let brown = Color::new(0.6, 0.4, 0.2, 1.0);
+            draw_ellipse(d.x, d.y, s * 0.08, s * 0.05, 0.0, brown);
+            draw_circle(d.x - s * 0.08, d.y - s * 0.04, s * 0.045, brown);
+            draw_circle(d.x - s * 0.1, d.y - s * 0.05, s * 0.008, BLACK);
+            let r = at(0.21, 0.04);
+            for k in 0..3 {
+                draw_circle(r.x - s * 0.02 + k as f32 * s * 0.02, r.y, s * 0.008, red);
+            }
+        }
+        19 => {
+            // Дверь у ладошки.
+            let h = at(0.22, 0.06);
+            draw_rectangle(h.x + s * 0.02, h.y - s * 0.2, s * 0.08, s * 0.35, Color::new(0.6, 0.4, 0.22, 1.0));
+            draw_circle(h.x, h.y, s * 0.045, Color::new(1.0, 0.5, 0.5, 1.0));
+        }
+        20 => {
+            let k = at(0.075, 0.24);
+            draw_circle(k.x, k.y, s * 0.035, Color::new(0.55, 0.35, 0.7, 1.0));
+        }
+        21 => {
+            // Мыльные пузыри у глаза.
+            let e = at(0.05, -0.3);
+            draw_circle(e.x, e.y, s * 0.03, Color::new(1.0, 0.5, 0.5, 0.9));
+            for k in 0..3 {
+                draw_circle_lines(e.x + s * (0.06 + k as f32 * 0.04), e.y - s * (0.04 + k as f32 * 0.03), s * 0.02, 1.5, Color::new(0.8, 0.9, 1.0, 1.0));
+            }
+        }
+        22 => {
+            // Комар и красные точки.
+            let m = at(0.34 + (t * 4.0).sin() * 0.02, -0.05);
+            draw_line(m.x - s * 0.03, m.y, m.x + s * 0.03, m.y, s * 0.012, BLACK);
+            draw_circle(m.x, m.y - s * 0.015, s * 0.012, Color::new(0.85, 0.9, 1.0, 0.8));
+            for (x, y) in [(0.19, 0.0), (0.23, 0.04), (0.2, 0.07)] {
+                let r = at(x, y);
+                draw_circle(r.x, r.y, s * 0.012, red);
+            }
+        }
+        23 => {
+            // Планшет в руках, красные глаза.
+            let p = at(0.0, 0.05);
+            draw_rectangle(p.x - s * 0.1, p.y - s * 0.07, s * 0.2, s * 0.13, Color::new(0.2, 0.2, 0.25, 1.0));
+            draw_rectangle(p.x - s * 0.085, p.y - s * 0.055, s * 0.17, s * 0.1, Color::new(0.5, 0.8, 1.0, 1.0));
+            for k in [-0.05f32, 0.05] {
+                let e = at(k, -0.3);
+                draw_circle(e.x, e.y, s * 0.028, Color::new(1.0, 0.5, 0.5, 0.8));
+            }
+        }
+        24 => {
+            // Снежинки вокруг, дрожит.
+            for k in 0..5 {
+                let a = k as f32 * 1.3 + t;
+                let q = c + vec2(a.cos() * s * 0.35, -s * 0.1 + a.sin() * s * 0.25);
+                draw_circle(q.x, q.y, s * 0.015, WHITE);
+            }
+            for k in [-1.0f32, 1.0] {
+                let q = at(k * 0.2, -0.3);
+                draw_line(q.x, q.y - s * 0.03, q.x + k * s * 0.02, q.y + s * 0.03, s * 0.008, Color::new(0.6, 0.8, 1.0, 1.0));
+            }
+        }
+        25 => {
+            // Кружатся звёздочки над головой.
+            for k in 0..4 {
+                let a = t * 3.0 + k as f32 * 1.57;
+                let q = c + vec2(a.cos() * s * 0.16, -s * 0.46 + a.sin() * s * 0.04);
+                draw_circle(q.x, q.y, s * 0.018, YELLOW);
+            }
+        }
+        26 => {
+            let k = at(0.075, 0.24);
+            draw_line(k.x - s * 0.03, k.y - s * 0.015, k.x + s * 0.03, k.y + s * 0.015, s * 0.012, red);
+        }
+        27 => {
+            // Монетка у рта.
+            let m = at(0.12, -0.2);
+            draw_circle(m.x, m.y, s * 0.03, Color::new(1.0, 0.82, 0.2, 1.0));
+            draw_circle_lines(m.x, m.y, s * 0.03, 1.5, Color::new(0.8, 0.55, 0.05, 1.0));
+        }
+        28 => {
+            // Зуб рядом и красная точка у рта.
+            let m = at(0.0, -0.21);
+            draw_circle(m.x, m.y, s * 0.015, red);
+            let z = at(0.16, -0.18);
+            draw_rectangle(z.x - s * 0.02, z.y - s * 0.025, s * 0.04, s * 0.05, WHITE);
+        }
+        29 => {
+            // Солнце и красные руки.
+            let sun = at(0.35, -0.42);
+            draw_circle(sun.x, sun.y, s * 0.07, Color::new(1.0, 0.85, 0.2, 1.0));
+            for k in [-1.0f32, 1.0] {
+                let h = at(k * 0.17, -0.03);
+                draw_line(h.x - k * s * 0.04, h.y - s * 0.06, h.x + k * s * 0.04, h.y + s * 0.06, s * 0.05, Color::new(1.0, 0.45, 0.4, 0.9));
+            }
+        }
         _ => {}
     }
 }
@@ -583,6 +736,61 @@ pub fn draw_aid(aid: Aid, c: Vec2, s: f32, t: f32) {
             let d = measure_text_nice("112", None, (s * 0.16) as u16, 1.0);
             draw_text_nice("112", c.x - d.width / 2.0, c.y - s * 0.02, s * 0.16, red);
             draw_circle(c.x, c.y + s * 0.15, s * 0.025, grey);
+        }
+        Aid::Tissue => {
+            // Коробка салфеток.
+            draw_rectangle(c.x - s * 0.22, c.y - s * 0.05, s * 0.44, s * 0.25, Color::new(0.4, 0.7, 0.95, 1.0));
+            draw_triangle(c + vec2(-s * 0.1, -s * 0.05), c + vec2(s * 0.1, -s * 0.05), c + vec2(0.0, -s * 0.28), WHITE);
+        }
+        Aid::WarmDrink | Aid::WarmUp => {
+            // Кружка с паром (и свитер — «согреться»).
+            if aid == Aid::WarmUp {
+                let sw = Color::new(0.85, 0.3, 0.35, 1.0);
+                draw_rectangle(c.x - s * 0.32, c.y - s * 0.12, s * 0.3, s * 0.32, sw);
+                draw_rectangle(c.x - s * 0.4, c.y - s * 0.12, s * 0.1, s * 0.22, sw);
+                draw_rectangle(c.x - s * 0.04, c.y - s * 0.12, s * 0.08, s * 0.22, sw);
+            }
+            let m = c + vec2(if aid == Aid::WarmUp { s * 0.18 } else { 0.0 }, s * 0.05);
+            draw_rectangle(m.x - s * 0.1, m.y - s * 0.08, s * 0.2, s * 0.22, Color::new(0.95, 0.95, 0.95, 1.0));
+            draw_circle_lines(m.x + s * 0.13, m.y + s * 0.02, s * 0.05, 3.0, Color::new(0.95, 0.95, 0.95, 1.0));
+            draw_rectangle(m.x - s * 0.08, m.y - s * 0.06, s * 0.16, s * 0.04, Color::new(0.6, 0.35, 0.15, 1.0));
+            for k in 0..2 {
+                let y = (t * 0.8 + k as f32 * 0.5) % 1.0;
+                draw_circle(m.x - s * 0.03 + k as f32 * s * 0.06, m.y - s * 0.12 - y * s * 0.15, s * 0.03, Color::new(1.0, 1.0, 1.0, 0.6 * (1.0 - y)));
+            }
+        }
+        Aid::EyeRest => {
+            // Закрытые глаза и «з-з».
+            for k in [-1.0f32, 1.0] {
+                draw_line(c.x + k * s * 0.15 - s * 0.08, c.y, c.x + k * s * 0.15 + s * 0.08, c.y, s * 0.03, WHITE);
+            }
+            draw_text_nice("z", c.x + s * 0.2, c.y - s * 0.12, s * 0.18, Color::new(0.6, 0.8, 1.0, 1.0));
+            draw_text_nice("z", c.x + s * 0.28, c.y - s * 0.24, s * 0.13, Color::new(0.6, 0.8, 1.0, 1.0));
+        }
+        Aid::IceCream => {
+            draw_triangle(c + vec2(-s * 0.1, -s * 0.02), c + vec2(s * 0.1, -s * 0.02), c + vec2(0.0, s * 0.28), Color::new(0.85, 0.6, 0.3, 1.0));
+            draw_circle(c.x, c.y - s * 0.08, s * 0.12, Color::new(1.0, 0.75, 0.85, 1.0));
+        }
+        Aid::Sleeve => {
+            // Рукав кофты.
+            draw_line(c.x - s * 0.25, c.y + s * 0.1, c.x + s * 0.15, c.y - s * 0.05, s * 0.14, Color::new(0.35, 0.55, 0.95, 1.0));
+            draw_circle(c.x + s * 0.2, c.y - s * 0.07, s * 0.06, SKIN);
+        }
+        Aid::Rub | Aid::Scratch => {
+            // Ладошка и чёрточки «трёт».
+            draw_circle(c.x, c.y, s * 0.12, SKIN);
+            for k in 0..4 {
+                draw_rectangle(c.x - s * 0.1 + k as f32 * s * 0.055, c.y - s * 0.22, s * 0.04, s * 0.14, SKIN);
+            }
+            for k in 0..3 {
+                let y = c.y - s * 0.1 + k as f32 * s * 0.08;
+                draw_line(c.x + s * 0.18, y, c.x + s * 0.3, y - s * 0.03, s * 0.02, Color::new(1.0, 0.5, 0.5, 1.0));
+            }
+        }
+        Aid::Screen => {
+            draw_rectangle(c.x - s * 0.18, c.y - s * 0.12, s * 0.36, s * 0.26, Color::new(0.2, 0.2, 0.25, 1.0));
+            draw_rectangle(c.x - s * 0.15, c.y - s * 0.09, s * 0.3, s * 0.2, Color::new(0.5, 0.8, 1.0, 1.0));
+            draw_triangle(c + vec2(-s * 0.04, -s * 0.05), c + vec2(-s * 0.04, s * 0.07), c + vec2(s * 0.06, s * 0.01), WHITE);
         }
         Aid::Doctor => {
             // Врач: белый халат, шапочка с крестиком.
