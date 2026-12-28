@@ -570,6 +570,9 @@ impl Game {
                         } else {
                             ans.popped = Some(0.0);
                             self.sfx.push(Sfx::HitArmor);
+                            // Неверно — минус монетка: торопиться не стоит,
+                            // сначала прочитай вопрос.
+                            self.wallet_fx.push(wallet::change(wallet::Kind::Coin, -1));
                         }
                         task.over = None;
                     }
