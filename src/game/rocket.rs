@@ -567,6 +567,9 @@ impl Game {
                             if tries(task) == 1 {
                                 self.medal_fx.push((vec2(field.x / 2.0, field.y * 0.55), 0.0));
                             }
+                            // Верно — плюс монетка (неверно было минус:
+                            // ошибся и исправился — в итоге ноль).
+                            self.wallet_fx.push(wallet::change(wallet::Kind::Coin, 1));
                         } else {
                             ans.popped = Some(0.0);
                             self.sfx.push(Sfx::HitArmor);
