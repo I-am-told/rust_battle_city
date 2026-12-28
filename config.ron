@@ -109,7 +109,7 @@
         // звёзды — пока не максимум, жизни — пока их меньше planet_max_lives.
         // Вернулся — игра разгоняется от остановки за rocket_thaw_time секунд.
         rocket_rank: 8,
-        math_max: 5,
+        math_max: 7,
         planet_time: 15.0,
         planet_aliens: 4,
         planet_max_lives: 5,

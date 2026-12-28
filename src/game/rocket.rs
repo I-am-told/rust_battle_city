@@ -662,6 +662,11 @@ impl Game {
         // (пока игра запущена — и в новой игре тоже; см. session.rs).
         let math_max = self.tuning.math_max;
         let (question, options) = super::session::with(|s| {
+            // Вопросы ракеты кончились — круг замыкается: всё по новой
+            // (и у профессий тоже).
+            if job == Job::Rocket && quiz::rocket_left(math_max, &s.quiz_seen) == 0 {
+                s.quiz_seen.clear();
+            }
             let seen = &s.quiz_seen;
             let (q, o) = match job {
                 Job::Doctor => quiz::doctor_quiz(seen),

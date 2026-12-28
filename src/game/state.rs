@@ -877,7 +877,27 @@ impl Game {
         // раз может выпасть только следующая из колоды, и только если никто
         // не в пути и другая поездка не лежит на карте.
         let trip_lying = self.bonuses.iter().any(|b| trip_index(b.kind).is_some());
-        let next_trip = TRIPS[super::session::with(|s| s.trips.peek())];
+        // Профессия, у которой вопросы кончились, пропускается, пока у
+        // ракеты вопросы ещё есть (когда кончатся и у ракеты — всё по новой,
+        // см. rocket.rs).
+        let math_max = self.tuning.math_max;
+        let next_trip = TRIPS[super::session::with(|s| {
+            for _ in 0..TRIPS.len() {
+                let i = s.trips.peek();
+                let seen = &s.quiz_seen;
+                let empty = match TRIPS[i] {
+                    BonusKind::Doctor => super::quiz::doctor_left(seen) == 0,
+                    BonusKind::Fire => super::quiz::fire_left(seen) == 0,
+                    BonusKind::Police => super::quiz::police_left(seen) == 0,
+                    _ => false,
+                };
+                if !empty || super::quiz::rocket_left(math_max, seen) == 0 {
+                    return i;
+                }
+                s.trips.take();
+            }
+            0
+        })];
         let trip_w = if self.trip.is_none() && !trip_lying { 4 } else { 0 };
         let mut w: Vec<(BonusKind, u32)> = vec![
             (BonusKind::Star, if p1_max { 0 } else { 1 + 3 }),

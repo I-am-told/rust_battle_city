@@ -233,7 +233,7 @@ impl Default for Gameplay {
             mouse_speed: 4.0,
             chase_time: 20.0,
             rocket_rank: 8,
-            math_max: 5,
+            math_max: 7,
             planet_time: 15.0,
             planet_aliens: 4,
             planet_max_lives: 5,

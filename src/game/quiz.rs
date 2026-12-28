@@ -106,7 +106,8 @@ impl Counter {
 /// Что спрашиваем (сверху экрана).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Question {
-    Math { a: u32, b: u32, obj: Counter },
+    /// `minus` — вычитание (a − b), иначе сложение.
+    Math { a: u32, b: u32, obj: Counter, minus: bool },
     /// Картинка — найти слово.
     Picture(Item),
     /// Слово — найти картинку.
@@ -153,7 +154,8 @@ pub enum View {
 /// Чем вопрос отличается от других (для «не повторять за игру»).
 pub fn key(q: &Question) -> String {
     match q {
-        Question::Math { a, b, .. } => format!("m{a}+{b}"),
+        Question::Math { a, b, minus: false, .. } => format!("m{a}+{b}"),
+        Question::Math { a, b, minus: true, .. } => format!("m{a}-{b}"),
         Question::Picture(it) | Question::Word(it) => format!("e{:?}{}", it.topic, it.i),
         Question::Count { which, .. } => format!("c{which}"),
         Question::Season(s) => format!("s{s}"),
@@ -164,6 +166,51 @@ pub fn key(q: &Question) -> String {
         Question::Fire(i) => format!("fire{i}"),
         Question::Police(i) => format!("pol{i}"),
     }
+}
+
+/// Все вопросы ракеты (их ключи) — чтобы знать, кончились ли.
+pub fn rocket_keys(math_max: u32) -> Vec<String> {
+    let max = math_max.clamp(2, 20);
+    let mut v = Vec::new();
+    for sum in 2..=max {
+        for a in 1..sum {
+            v.push(format!("m{a}+{}", sum - a));
+        }
+    }
+    for a in 2..=MINUS_MAX {
+        for b in 1..=a {
+            v.push(format!("m{a}-{b}"));
+        }
+    }
+    for topic in Topic::ALL {
+        for i in 0..topic.words().len() {
+            v.push(key(&Question::Word(Item { topic, i })));
+        }
+    }
+    v.extend((0..COUNT.len()).map(|i| format!("c{i}")));
+    v.extend((0..4).map(|i| format!("s{i}")));
+    v.extend((0..READ.len()).map(|i| format!("r{i}")));
+    v.extend((0..ANIMALS.len()).map(|i| format!("d{i}")));
+    v.extend((0..FOODS.len()).map(|i| format!("f{i}")));
+    v
+}
+
+/// Сколько ещё не было вопросов ракеты.
+pub fn rocket_left(math_max: u32, seen: &[String]) -> usize {
+    rocket_keys(math_max).iter().filter(|k| !seen.contains(k)).count()
+}
+
+/// Сколько ещё не было вопросов врача / пожарного / полицейского.
+pub fn doctor_left(seen: &[String]) -> usize {
+    (0..CASES.len()).filter(|c| !seen.contains(&format!("doc{c}"))).count()
+}
+
+pub fn fire_left(seen: &[String]) -> usize {
+    (0..fire::QUESTIONS.len()).filter(|i| !seen.contains(&format!("fire{i}"))).count()
+}
+
+pub fn police_left(seen: &[String]) -> usize {
+    (0..police::QUESTIONS.len()).filter(|i| !seen.contains(&format!("pol{i}"))).count()
 }
 
 /// Новое задание, которого ещё не было в `seen` (если все варианты уже
@@ -271,15 +318,26 @@ fn shuffle<T>(v: &mut [T]) {
     }
 }
 
-/// Пример: a + b, все числа не больше `max`.
+/// Вычитание — числа до стольких.
+pub const MINUS_MAX: u32 = 4;
+
+/// Пример: a + b (все числа не больше `max`) или, примерно каждый третий,
+/// a − b (числа до `MINUS_MAX`).
 fn math(max: u32) -> (Question, Vec<(View, bool)>) {
+    let obj = Counter::ALL[rand::gen_range(0, Counter::ALL.len())];
+    if rand::gen_range(0, 3) == 0 {
+        let a = rand::gen_range(2, MINUS_MAX + 1);
+        let b = rand::gen_range(1, a + 1);
+        let values = with_near(a - b, 0, MINUS_MAX);
+        let answers = values.into_iter().map(|v| (View::Number(v, obj), v == a - b)).collect();
+        return (Question::Math { a, b, obj, minus: true }, answers);
+    }
     let max = max.clamp(2, 20);
     let sum = rand::gen_range(2, max + 1);
     let a = rand::gen_range(1, sum);
     let values = with_near(sum, 0, max);
-    let obj = Counter::ALL[rand::gen_range(0, Counter::ALL.len())];
     let answers = values.into_iter().map(|v| (View::Number(v, obj), v == sum)).collect();
-    (Question::Math { a, b: sum - a, obj }, answers)
+    (Question::Math { a, b: sum - a, obj, minus: false }, answers)
 }
 
 /// «Сколько?»: вопрос и 4 числа от 0 до 8 рядом с ответом.
@@ -482,7 +540,38 @@ fn draw_counters(obj: Counter, at: &[Vec2], s: f32, alpha: f32) {
 /// числом или словом, или картинкой).
 pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f32, t: f32) {
     match *q {
-        Question::Math { a, b, obj } => {
+        Question::Math { a, b, obj, minus: true } => {
+            // a − b: a предметов строкой, последние b перечёркнуты.
+            // Подсказка: перечёркнутые улетают вверх и тают.
+            let answer = if solved { format!("{}", a - b) } else { "?".to_string() };
+            let l = math_layout(a, 0, &answer, field, ts);
+            let parts = [format!("{a}"), "−".to_string(), format!("{b}"), "=".to_string(), answer];
+            let widths: Vec<f32> = parts.iter().map(|p| measure_text(p, None, MATH_FS as u16, 1.0).width).collect();
+            let gap = ts * 0.8;
+            let mut x = field.x / 2.0 - (widths.iter().sum::<f32>() + gap * 4.0) / 2.0;
+            for (i, p) in parts.iter().enumerate() {
+                let col = if i == 4 && solved { GREEN } else { WHITE };
+                draw_text(p, x, l.y, MATH_FS, col);
+                x += widths[i] + gap;
+            }
+            let k = if hint && !solved { join_phase(t) } else { 0.0 };
+            // Раскладка оставляет место под «+» — сдвигаем строку к центру.
+            let shift = vec2(l.item / 0.9 / 2.0, 0.0);
+            let row: Vec<Vec2> = l.a_items.iter().map(|p| *p + shift).collect();
+            let stay: Vec<Vec2> = row[..(a - b) as usize].to_vec();
+            draw_counters(obj, &stay, l.item, 1.0);
+            let gone: Vec<Vec2> = row[(a - b) as usize..].iter().map(|p| *p - vec2(0.0, ts * 2.5 * k)).collect();
+            draw_counters(obj, &gone, l.item, 1.0 - k);
+            if k < 0.5 {
+                for p in &gone {
+                    let h = l.item * 0.45;
+                    let col = Color::new(1.0, 0.2, 0.2, 1.0 - k * 2.0);
+                    draw_line(p.x - h, p.y - h, p.x + h, p.y + h, ts * 0.12, col);
+                    draw_line(p.x - h, p.y + h, p.x + h, p.y - h, ts * 0.12, col);
+                }
+            }
+        }
+        Question::Math { a, b, obj, .. } => {
             let answer = if solved { format!("{}", a + b) } else { "?".to_string() };
             let l = math_layout(a, b, &answer, field, ts);
             let parts = [format!("{a}"), "+".to_string(), format!("{b}"), "=".to_string(), answer];
@@ -1107,6 +1196,109 @@ fn verb(i: usize, c: Vec2, s: f32, t: f32) {
             });
             note(c + vec2(0.3, -0.3) * s, s, Color::new(1.0, 0.5, 0.8, 1.0));
             note(c + vec2(-0.35, -0.1) * s, s, Color::new(0.5, 0.9, 1.0, 1.0));
+        }
+    }
+}
+
+/// Проверки, что у каждого вопроса ровно один верный ответ — и по флажку,
+/// и по смыслу (сумма, время года, хищник, фрукт…). Запуск: `cargo test`.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::quiz_learn::{ANIMALS, FOODS};
+    use crate::game::quiz_more::season_of;
+
+    fn number(v: &View) -> u32 {
+        match v {
+            View::Number(n, _) => *n,
+            _ => panic!("ожидалось число: {v:?}"),
+        }
+    }
+
+    #[test]
+    fn rocket_one_right_answer() {
+        for _ in 0..20000 {
+            let (q, a) = one_quiz(7);
+            if matches!(q, Question::Read(_)) {
+                assert!(a.is_empty());
+                continue;
+            }
+            assert_eq!(a.len(), 4, "{q:?}");
+            assert_eq!(a.iter().filter(|x| x.1).count(), 1, "{q:?}");
+            for i in 0..4 {
+                for j in i + 1..4 {
+                    assert_ne!(a[i].0, a[j].0, "одинаковые ответы: {q:?}");
+                }
+            }
+            // По смыслу: верным отмечено ровно то, что подходит, и
+            // никакой другой вариант не подходит.
+            let fits = |v: &View| -> bool {
+                match q {
+                    Question::Math { a, b, minus: false, .. } => number(v) == a + b,
+                    Question::Math { a, b, minus: true, .. } => number(v) == a - b,
+                    Question::Count { n, .. } => number(v) == n,
+                    Question::Season(s) => matches!(v, View::Month(m) if season_of(*m) == s),
+                    Question::Diet { predator, .. } => matches!(v, View::Pic(p) if ANIMALS.iter().any(|x| x.0 == *p && x.2 == predator)),
+                    Question::Food { fruit, .. } => matches!(v, View::Pic(p) if FOODS.iter().any(|x| x.0 == *p && x.2 == fruit)),
+                    Question::Picture(it) | Question::Word(it) => matches!(v, View::Word(x) | View::Picture(x) if *x == it),
+                    _ => unreachable!(),
+                }
+            };
+            for (v, ok) in &a {
+                assert_eq!(fits(v), *ok, "{q:?}: {v:?}");
+            }
+            if let Question::Math { a: x, b: y, minus: true, .. } = q {
+                assert!(x <= MINUS_MAX && y <= x);
+            }
+        }
+    }
+
+    #[test]
+    #[allow(clippy::needless_range_loop)]
+    fn professions_one_right_answer() {
+        for case in 0..CASES.len() {
+            for _ in 0..300 {
+                for step in [0u8, 1] {
+                    if step == 0 && CASES[case].part.is_none() {
+                        continue;
+                    }
+                    let (_, a) = doctor_step(case, step);
+                    assert_eq!(a.len(), 4);
+                    assert_eq!(a.iter().filter(|x| x.1).count(), 1, "врач {case}");
+                    for (v, ok) in &a {
+                        if let View::Aid(x) = v {
+                            // Безопасное и уместное — никогда не «неверно».
+                            assert!(*ok || !(matches!(x, Aid::Adult | Aid::Call112 | Aid::Doctor) || CASES[case].ok.contains(x)), "врач {case}: {x:?}");
+                        }
+                        if let View::Part(p) = v {
+                            assert_eq!(*ok, CASES[case].part == Some(*p));
+                        }
+                    }
+                }
+            }
+        }
+        for (i, (_, icons)) in fire::QUESTIONS.iter().enumerate() {
+            for x in 0..4 {
+                for y in x + 1..4 {
+                    assert_ne!(icons[x], icons[y], "пожарный {i}");
+                }
+            }
+        }
+        for (i, (_, pics)) in police::QUESTIONS.iter().enumerate() {
+            for x in 0..4 {
+                for y in x + 1..4 {
+                    assert_ne!(pics[x], pics[y], "полицейский {i}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keys_cover_all_questions() {
+        let all = rocket_keys(7);
+        for _ in 0..20000 {
+            let (q, _) = one_quiz(7);
+            assert!(all.contains(&key(&q)), "нет ключа {}", key(&q));
         }
     }
 }
