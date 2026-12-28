@@ -648,10 +648,15 @@ impl Game {
             }
             Phase::Fire(town) => {
                 trip.tank.update(dt, desired, &trip.map, &[], ts);
-                if fire_held && town.done.is_none() {
+                let c = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
+                let was_full = town.water >= 1.0;
+                // Бак: льём, пока есть вода; у гидранта — заправка.
+                if town.tank(c, fire_held && town.done.is_none(), dt, ts) {
                     let d = trip.tank.direction.vector().as_vec2();
-                    let c = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
                     town.spray(c + d * trip.tank.size * 0.6, d, dt, ts);
+                }
+                if !was_full && town.water >= 1.0 {
+                    self.sfx.push(Sfx::BonusPickup);
                 }
                 let saved = town.houses.iter().filter(|h| h.out.is_some()).count();
                 if town.step(dt, ts) {
@@ -1012,6 +1017,9 @@ impl Game {
                 }
                 fire::draw_firetruck(c, tank.size * 1.1, dir_angle(tank.direction), now);
                 fire::draw_hint_arrow(town, c, ts, now);
+                if town.done.is_none() {
+                    fire::draw_water(town, c, ts, now);
+                }
                 worlds::unclip();
                 let k = (town.left / self.tuning.fire_time.max(0.01)).clamp(0.0, 1.0);
                 draw_rectangle(ts, ts * 0.2, (field.x - 2.0 * ts) * k, ts * 0.3, Color::new(1.0, 0.6, 0.2, 0.9));

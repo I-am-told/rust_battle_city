@@ -9,6 +9,10 @@
 //! - сверху ряд значков: потушенные — зелёные, горящие — красные, ещё
 //!   не начавшиеся — серые; от машины стрелка к ближайшему пожару.
 //!
+//! Вода в баке кончается (полного бака хватает на `TANK` секунд струи):
+//! пустой — «Вода кончилась — к гидранту!», стрелка ведёт к ближайшему
+//! гидранту; встал рядом — шланг, бак наполняется за `REFILL` секунд.
+//!
 //! Потушили всё — «Потушили!»; вышло время — «Приехала подмога!» и огонь
 //! гаснет. Потом вопрос пожарного (читает родитель), верно — награда и домой.
 //!
@@ -180,6 +184,12 @@ const START_FIRES: usize = 3;
 const NEW_FIRE_EVERY: f32 = 5.0;
 
 pub const HOUSE: i32 = town::LOT;
+/// Полного бака хватает на столько секунд струи.
+pub const TANK: f32 = 6.0;
+/// За столько секунд гидрант наполняет пустой бак.
+pub const REFILL: f32 = 2.0;
+/// Гидрант заправляет, если центр машины ближе стольких клеток.
+const HYDRANT_REACH: f32 = 1.8;
 
 /// Капля воды: где, скорость, сколько ещё летит.
 pub struct Drop {
@@ -205,6 +215,24 @@ pub struct Town {
     pub next_fire: f32,
     /// Время вышло — приехала подмога.
     pub helped: bool,
+    /// Вода в баке, 0…1.
+    pub water: f32,
+    /// Машина стоит у гидранта и заправляется (гидранты — `hydrants`).
+    pub refilling: bool,
+    /// «Вода кончилась»: сколько ещё показывать.
+    pub dry: f32,
+}
+
+/// Гидранты: на тротуаре в углу участка, у дороги (клетки, дробные).
+pub fn hydrants() -> Vec<Vec2> {
+    // Участки сетки 5×5: (столбец, строка) и угол участка.
+    [(0, 1, 1.0), (3, 0, 1.0), (1, 3, 1.0), (3, 3, 1.0), (4, 1, 0.0)]
+        .iter()
+        .map(|&(cx, cy, right)| {
+            let lot = town::lots()[cy * 5 + cx].0.as_vec2();
+            vec2(lot.x + if right > 0.5 { HOUSE as f32 - 0.45 } else { 0.45 }, lot.y + HOUSE as f32 - 0.45)
+        })
+        .collect()
 }
 
 impl Town {
@@ -229,7 +257,34 @@ impl Town {
             pending: FIRES - START_FIRES as u32,
             next_fire: NEW_FIRE_EVERY,
             helped: false,
+            water: 1.0,
+            refilling: false,
+            dry: 0.0,
         }
+    }
+
+    /// Ближайший гидрант к точке `c` (пиксели) — центр, пиксели.
+    pub fn nearest_hydrant(&self, c: Vec2, ts: f32) -> Vec2 {
+        hydrants().into_iter().map(|h| h * ts).min_by(|a, b| (*a - c).length().total_cmp(&(*b - c).length())).unwrap_or(c)
+    }
+
+    /// Бак: струя тратит воду, у гидранта — заправка. `spraying` — держат
+    /// выстрел. Возвращает, можно ли сейчас лить.
+    pub fn tank(&mut self, car: Vec2, spraying: bool, dt: f32, ts: f32) -> bool {
+        self.dry = (self.dry - dt).max(0.0);
+        self.refilling = (self.nearest_hydrant(car, ts) - car).length() < HYDRANT_REACH * ts && self.water < 1.0;
+        if self.refilling {
+            self.water = (self.water + dt / REFILL).min(1.0);
+        }
+        if !spraying {
+            return false;
+        }
+        if self.water <= 0.0 {
+            self.dry = 1.5;
+            return false;
+        }
+        self.water = (self.water - dt / TANK).max(0.0);
+        true
     }
 
     pub fn burning(&self) -> usize {
@@ -355,6 +410,9 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
             }
         }
     }
+    for h in hydrants() {
+        draw_hydrant(h * ts, ts);
+    }
     for d in &town.drops {
         draw_circle(d.pos.x, d.pos.y, ts * 0.18, Color::new(0.45, 0.75, 1.0, 0.9));
     }
@@ -407,9 +465,57 @@ fn draw_fire_row(town: &Town, field: Vec2, ts: f32, t: f32) {
     }
 }
 
+/// Гидрант сверху: красная тумба с крышкой и двумя патрубками.
+fn draw_hydrant(c: Vec2, ts: f32) {
+    let red = Color::new(0.9, 0.15, 0.12, 1.0);
+    draw_circle(c.x + ts * 0.08, c.y + ts * 0.1, ts * 0.32, Color::new(0.0, 0.0, 0.0, 0.3));
+    draw_rectangle(c.x - ts * 0.42, c.y - ts * 0.1, ts * 0.84, ts * 0.2, Color::new(0.7, 0.1, 0.08, 1.0));
+    draw_circle(c.x, c.y, ts * 0.3, red);
+    draw_circle(c.x, c.y, ts * 0.17, Color::new(1.0, 0.45, 0.4, 1.0));
+    draw_circle(c.x, c.y, ts * 0.07, Color::new(0.5, 0.05, 0.05, 1.0));
+}
+
+/// Бак у машины: шланг к гидранту при заправке, полоска воды над машиной
+/// и «Вода кончилась — к гидранту!».
+pub fn draw_water(town: &Town, car: Vec2, ts: f32, t: f32) {
+    if town.refilling {
+        let h = town.nearest_hydrant(car, ts);
+        draw_line(h.x, h.y, car.x, car.y, ts * 0.16, Color::new(0.85, 0.85, 0.2, 1.0));
+        for k in 0..4 {
+            let u = (t * 2.0 + k as f32 / 4.0) % 1.0;
+            let p = h.lerp(car, u);
+            draw_circle(p.x, p.y, ts * 0.1, Color::new(0.45, 0.75, 1.0, 1.0));
+        }
+    }
+    // Полоска над машиной.
+    let (w, hh) = (ts * 1.8, ts * 0.28);
+    let p = car - vec2(w / 2.0, ts * 1.55);
+    draw_rectangle(p.x - 2.0, p.y - 2.0, w + 4.0, hh + 4.0, Color::new(0.0, 0.0, 0.0, 0.6));
+    let col = if town.water < 0.25 { Color::new(1.0, 0.45, 0.3, 1.0) } else { Color::new(0.35, 0.7, 1.0, 1.0) };
+    draw_rectangle(p.x, p.y, w * town.water, hh, col);
+    let msg = if town.refilling {
+        Some(("Заправка водой…", Color::new(0.6, 0.85, 1.0, 1.0)))
+    } else if town.dry > 0.0 || (town.water <= 0.0 && town.done.is_none()) {
+        Some(("Вода кончилась — к гидранту!", Color::new(1.0, 0.6, 0.4, 1.0)))
+    } else {
+        None
+    };
+    if let Some((m, c)) = msg {
+        let d = measure_text_nice(m, None, 32, 1.0);
+        let q = vec2(car.x - d.width / 2.0, p.y - ts * 0.55);
+        draw_rectangle(q.x - ts * 0.2, q.y - d.offset_y - ts * 0.12, d.width + ts * 0.4, d.height + ts * 0.24, Color::new(0.0, 0.0, 0.0, 0.6));
+        draw_text_nice(m, q.x, q.y, 32.0, c);
+    }
+}
+
 /// Стрелка у машины (`from`) к ближайшему горящему домику.
 pub fn draw_hint_arrow(town: &Town, from: Vec2, ts: f32, t: f32) {
     if town.done.is_some() {
+        return;
+    }
+    // Воды нет — к гидранту.
+    if town.water <= 0.02 && !town.refilling {
+        draw_arrow(from, town.nearest_hydrant(from, ts), ts, t);
         return;
     }
     let centre = |h: &House| (h.tile.as_vec2() + HOUSE as f32 / 2.0) * ts;
@@ -845,4 +951,61 @@ pub fn icon_caption(icon: Icon, c: Vec2, width: f32, alpha: f32) {
         return;
     }
     caption(icon.word(), c, width, alpha);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// К каждому гидранту можно подъехать по дороге так, чтобы он заправил.
+    #[test]
+    fn hydrants_reachable() {
+        let (w, h) = (26, 26);
+        let solid = town::solid_tiles(w, h);
+        let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && !solid.contains(&t);
+        let fits = |t: IVec2| free(t) && free(t + ivec2(1, 0)) && free(t + ivec2(0, 1)) && free(t + ivec2(1, 1));
+        let start = ivec2(12, 12);
+        let mut seen = vec![start];
+        let mut i = 0;
+        while i < seen.len() {
+            let c = seen[i];
+            for d in [ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)] {
+                let n = c + d;
+                if fits(n) && !seen.contains(&n) {
+                    seen.push(n);
+                }
+            }
+            i += 1;
+        }
+        for hy in hydrants() {
+            // Гидрант — на участке (не на дороге).
+            assert!(town::lots().iter().any(|(t, _)| Rect::new(t.x as f32, t.y as f32, HOUSE as f32, HOUSE as f32).contains(hy)), "{hy}");
+            let ok = seen.iter().any(|c| (c.as_vec2() + vec2(1.0, 1.0) - hy).length() < HYDRANT_REACH - 0.2);
+            assert!(ok, "к гидранту {hy} не подъехать");
+        }
+    }
+
+    /// Полного бака хватает на `TANK` секунд струи, у гидранта бак
+    /// наполняется, вдали — нет.
+    #[test]
+    fn tank_drains_and_refills() {
+        let ts = 32.0;
+        let mut town = Town::quiet();
+        let far = vec2(12.0, 12.0) * ts;
+        let mut sprayed = 0.0;
+        for _ in 0..600 {
+            if town.tank(far, true, 0.02, ts) {
+                sprayed += 0.02;
+            }
+        }
+        assert!((sprayed - TANK).abs() < 0.1, "{sprayed}");
+        assert!(town.water <= 0.0 && town.dry > 0.0);
+        let near = hydrants()[0] * ts + vec2(ts, 0.0);
+        let mut t = 0.0;
+        while town.water < 1.0 && t < 10.0 {
+            town.tank(near, false, 0.02, ts);
+            t += 0.02;
+        }
+        assert!((t - REFILL).abs() < 0.1, "{t}");
+    }
 }
