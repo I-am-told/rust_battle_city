@@ -3,7 +3,7 @@
 //! Каждый полёт — случайно: пример `a + b = ?`, английское слово,
 //! «Сколько лапок у паука?», «Выбери летний месяц» (см. quiz_more.rs),
 //! чтение, «Выбери хищника / травоядное», «Выбери фрукт / овощ» (см.
-//! quiz_learn.rs).
+//! quiz_learn.rs), геометрия и измерения (см. geometry.rs).
 //! В примерах вместо точек — предметы для счёта (яблоки, какашки, котята,
 //! груши…), каждый раз другие; по желанию (пункт меню HINT) — подсказка:
 //! через 4 секунды «+» исчезает и предметы на секунду съезжаются в одну
@@ -29,6 +29,7 @@ use super::quiz_learn::{draw_pic, pick_one_of, Pic, ANIMALS, FOODS, READ};
 use super::doctor::{self, Aid, Part, CASES};
 use super::fire::{self, Icon};
 use super::police;
+use super::geometry::{self, Ans};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Topic {
@@ -144,6 +145,8 @@ pub enum Question {
     Fire(usize),
     /// Полицейский (бонус «Полиция»): номер из `police::QUESTIONS`.
     Police(usize),
+    /// Геометрия и измерения: номер из `geometry::TASKS`.
+    Geo(usize),
 }
 
 /// Что нарисовано в пузыре-ответе.
@@ -163,6 +166,8 @@ pub enum View {
     Fire(Icon),
     /// Полицейский: картинка-ответ.
     Police(police::Pic),
+    /// Геометрия: фигура, число или длина.
+    Geo(Ans),
 }
 
 /// Чем вопрос отличается от других (для «не повторять за игру»).
@@ -180,6 +185,7 @@ pub fn key(q: &Question) -> String {
         Question::Doctor { case, .. } => format!("doc{case}"),
         Question::Fire(i) => format!("fire{i}"),
         Question::Police(i) => format!("pol{i}"),
+        Question::Geo(i) => format!("g{i}"),
     }
 }
 
@@ -208,6 +214,7 @@ pub fn rocket_keys(math_max: u32) -> Vec<String> {
     v.extend((0..READ.len()).map(|i| format!("r{i}")));
     v.extend((0..ANIMALS.len()).map(|i| format!("d{i}")));
     v.extend((0..FOODS.len()).map(|i| format!("f{i}")));
+    v.extend((0..geometry::TASKS.len()).map(|i| format!("g{i}")));
     v
 }
 
@@ -296,9 +303,9 @@ pub fn doctor_step(case: usize, step: u8) -> (Question, Vec<(View, bool)>) {
 
 /// Новое задание и 4 ответа (вид, верный ли) в случайном порядке.
 fn one_quiz(math_max: u32) -> (Question, Vec<(View, bool)>) {
-    // Примерно поровну математика и английский, чуть реже «Сколько?» и
-    // месяцы.
-    let (q, mut answers) = match rand::gen_range(0, 12) {
+    // Примерно поровну математика, английский, «Сколько?», чтение,
+    // геометрия; чуть реже месяцы.
+    let (q, mut answers) = match rand::gen_range(0, 14) {
         0..=1 => math(math_max),
         2..=3 => english(),
         4..=5 => count(),
@@ -311,7 +318,8 @@ fn one_quiz(math_max: u32) -> (Question, Vec<(View, bool)>) {
         }
         7..=8 => (Question::Read(rand::gen_range(0, READ.len())), Vec::new()),
         9..=10 => choose(true),
-        _ => choose(false),
+        11 => choose(false),
+        _ => geo(),
     };
     shuffle(&mut answers);
     (q, answers)
@@ -401,6 +409,13 @@ fn after() -> (Question, Vec<(View, bool)>) {
     let m = rand::gen_range(0, 12);
     let answers = [(m + 1) % 12, (m + 11) % 12, (m + 2) % 12, (m + 6) % 12].iter().enumerate().map(|(k, x)| (View::Month(*x), k == 0)).collect();
     (Question::After(m), answers)
+}
+
+/// Геометрия и измерения: случайное задание из `geometry::TASKS`.
+fn geo() -> (Question, Vec<(View, bool)>) {
+    let i = rand::gen_range(0, geometry::TASKS.len());
+    let answers = geometry::answers(i).into_iter().map(|(a, ok)| (View::Geo(a), ok)).collect();
+    (Question::Geo(i), answers)
 }
 
 /// Месяц в родительном падеже («после марта»).
@@ -753,6 +768,7 @@ pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f3
                 text_fit("?", right, ts * 4.0, 120.0, YELLOW);
             }
         }
+        Question::Geo(i) => geometry::draw_task(i, solved, field, ts, &|q| title(q, field, ts)),
         Question::Food { fruit, right } => {
             title(if fruit { "Выбери фрукт" } else { "Выбери овощ" }, field, ts);
             if solved {
@@ -820,6 +836,7 @@ fn join_phase(t: f32) -> f32 {
 pub fn bubble_color(v: &View) -> Color {
     match v {
         View::Picture(_) | View::Pic(_) | View::Part(_) | View::Aid(_) | View::Fire(_) | View::Police(_) => Color::new(0.08, 0.1, 0.22, 1.0),
+        View::Geo(a) if geometry::is_picture(*a) => Color::new(0.08, 0.1, 0.22, 1.0),
         _ => Color::new(0.2, 0.3, 0.75, 1.0),
     }
 }
@@ -865,6 +882,7 @@ pub fn draw_view(v: &View, c: Vec2, r: f32, alpha: f32, ts: f32, t: f32) {
             }
             fire::icon_caption(ic, c + vec2(0.0, r * 0.8), r * 2.1, alpha);
         }
+        View::Geo(a) => geometry::draw_ans(a, c, r, alpha),
         View::Police(p) => {
             if alpha >= 0.99 {
                 police::draw_pic(p, c, r * 1.7, t);
@@ -1297,6 +1315,7 @@ mod tests {
                     Question::Diet { predator, .. } => matches!(v, View::Pic(p) if ANIMALS.iter().any(|x| x.0 == *p && x.2 == predator)),
                     Question::Food { fruit, .. } => matches!(v, View::Pic(p) if FOODS.iter().any(|x| x.0 == *p && x.2 == fruit)),
                     Question::Picture(it) | Question::Word(it) => matches!(v, View::Word(x) | View::Picture(x) if *x == it),
+                    Question::Geo(i) => matches!(v, View::Geo(x) if geometry::fits(i, *x)),
                     _ => unreachable!(),
                 }
             };

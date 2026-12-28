@@ -15,5 +15,6 @@ pub mod heli;
 pub mod doctor;
 pub mod fire;
 pub mod police;
+pub mod geometry;
 pub mod session;
 pub mod state;
