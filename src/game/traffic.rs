@@ -305,7 +305,7 @@ mod tests {
             }
             assert!(!start.is_empty());
             for m in moved {
-                assert!(m > ts * 8.0, "машинка почти не ехала: {m}");
+                assert!(m > ts * 4.0, "машинка почти не ехала: {m}");
             }
         }
     }

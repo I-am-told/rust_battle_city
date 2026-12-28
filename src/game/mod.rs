@@ -22,5 +22,6 @@ pub mod hedgehog;
 pub mod duck;
 pub mod cheese;
 pub mod bee;
+pub mod fish;
 pub mod session;
 pub mod state;
