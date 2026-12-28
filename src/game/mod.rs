@@ -18,5 +18,6 @@ pub mod police;
 pub mod geometry;
 pub mod town;
 pub mod traffic;
+pub mod hedgehog;
 pub mod session;
 pub mod state;

@@ -3,7 +3,8 @@
 //! Сначала колесо (как волчок в настольной игре): ребёнок жмёт выстрел —
 //! колесо крутится, жмёт ещё раз — плавно тормозит (сам не нажал — само).
 //! Где остановилось, тем он и играет: большая картинка «Ты — кошка!
-//! Догони папу!» или «Ты — мышка! Убегай от папы!».
+//! Догони папу!», «Ты — мышка! Убегай от папы!» или «Ты — ёжик!» (тогда
+//! не салки, а «Ёжик идёт домой» — hedgehog.rs).
 //!
 //! На время забега с поля пропадают все танки (и игроков, и врагов),
 //! пули, бонусы и звёздочки — остаются только стены. Ребёнок управляет
@@ -31,6 +32,7 @@ use crate::map::Tile;
 use crate::sound::Sfx;
 use crate::ui_text::{draw_text_nice, measure_text_nice};
 use super::show::Show;
+use super::hedgehog::{draw_hedgehog, Hedge};
 use super::state::{player_color, Game};
 
 /// «Приготовились»: сколько секунд оба стоят и видна надпись.
@@ -52,11 +54,13 @@ const CAT_REST: f32 = 1.2;
 pub enum Animal {
     Cat,
     Mouse,
+    /// «Ёжик идёт домой» (hedgehog.rs).
+    Hedgehog,
 }
 
 /// Зверёк в секторе `k` колеса.
 fn sector_animal(k: usize) -> Animal {
-    if k.is_multiple_of(2) { Animal::Cat } else { Animal::Mouse }
+    [Animal::Cat, Animal::Mouse, Animal::Hedgehog][k % 3]
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -197,6 +201,8 @@ pub struct RunShow {
     child: Animal,
     /// Где начинают: ребёнок и второй зверёк.
     start: (IVec2, IVec2),
+    /// Ёжик идёт домой (если выпал ёжик).
+    hedge: Option<Box<Hedge>>,
     /// Конец и сколько прошло после него.
     end: Option<(End, f32)>,
 }
@@ -280,7 +286,7 @@ impl Game {
         self.quiet_enemy_bullets();
         self.bullets.clear();
         let wheel = Wheel { angle: rand::gen_range(0.0, std::f32::consts::TAU), speed: 0.0, brake: 1.0, stage: Stage::Wait, t: 0.0 };
-        let mut r = RunShow { t: 0.0, cat: Mover::new(cat_at), mouse: Mover::new(mouse_at), parent, wheel: Some(wheel), child: Animal::Cat, start: (cat_at, mouse_at), end: None };
+        let mut r = RunShow { t: 0.0, cat: Mover::new(cat_at), mouse: Mover::new(mouse_at), parent, wheel: Some(wheel), child: Animal::Cat, start: (cat_at, mouse_at), hedge: None, end: None };
         r.place(Animal::Cat);
         self.show = Some(Show::Run(r));
     }
@@ -359,6 +365,27 @@ impl Game {
         Some(opts[rand::gen_range(0, opts.len())])
     }
 
+    /// Кадр «Ёжик идёт домой»: стрелки ребёнка, выстрел родителя — как
+    /// будто дошёл; дома — награда, чуть погодя — конец.
+    fn hedge_tick(&mut self, dt: f32) {
+        let ts = self.tile_size;
+        let want = self.players.get_mut(self.child).and_then(|p| p.dir_input.update(&p.keys));
+        let skip = self.players.len() > 1 && self.players.get(1 - self.child.min(1)).is_some_and(|p| p.keys.fire_pressed());
+        let Some(Show::Run(r)) = &mut self.show else { return };
+        r.t += dt;
+        let ready = r.t < READY;
+        let Some(h) = r.hedge.as_mut() else { return };
+        let arrived = h.tick(dt, want, skip, ready);
+        let at = h.me.pos(ts);
+        let finished = h.home_t.is_some_and(|a| a >= AFTER * 2.0);
+        if arrived {
+            self.run_won(at);
+        }
+        if finished {
+            self.show = None;
+        }
+    }
+
     /// Компьютер за кошку: по кратчайшему пути к мышке, но иногда
     /// присаживается передохнуть (None — сидит).
     fn cat_ai(&self, r: &RunShow) -> Option<Direction> {
@@ -397,8 +424,15 @@ impl Game {
                 if let Some(Show::Run(r)) = &mut self.show {
                     r.wheel = None;
                     r.place(a);
+                    if a == Animal::Hedgehog {
+                        r.hedge = Some(Box::new(Hedge::new()));
+                    }
                 }
             }
+            return;
+        }
+        if matches!(&self.show, Some(Show::Run(r)) if r.hedge.is_some()) {
+            self.hedge_tick(dt);
             return;
         }
         let ts = self.tile_size;
@@ -488,6 +522,24 @@ impl Game {
             self.draw_wheel(w, field);
             return;
         }
+        if let Some(h) = &r.hedge {
+            h.draw(ts);
+            let msg: Vec<&str> = if r.t < READY {
+                vec!["Иди домой, ёжик!", "Замри или спрячься в листьях"]
+            } else if h.home_t.is_some() {
+                if h.seen == 0 { vec!["Ёжик дома!", "Сова ни разу не заметила!"] } else { vec!["Ёжик дома!"] }
+            } else {
+                vec![]
+            };
+            for (k, m) in msg.iter().enumerate() {
+                let size = if k == 0 { ts * 1.6 } else { ts * 1.0 };
+                let d = measure_text_nice(m, None, size as u16, 1.0);
+                let (x, y) = (field.x / 2.0 - d.width / 2.0, field.y * 0.45 + k as f32 * ts * 1.8);
+                draw_rectangle(x - ts * 0.5, y - d.offset_y - ts * 0.3, d.width + ts, d.height + ts * 0.6, Color::new(0.0, 0.0, 0.0, 0.6));
+                draw_text_nice(m, x, y, size, if k == 0 { YELLOW } else { WHITE });
+            }
+            return;
+        }
         let child_col = player_color(self.child);
         let other_col = match r.parent {
             Some(p) => player_color(p),
@@ -553,6 +605,7 @@ impl Game {
         let tint = |a: Animal| match a {
             Animal::Cat => Color::new(0.98, 0.84, 0.66, 1.0),
             Animal::Mouse => Color::new(0.8, 0.84, 0.92, 1.0),
+            Animal::Hedgehog => Color::new(0.8, 0.9, 0.76, 1.0),
         };
         if let Stage::Result(a, _) = w.stage {
             // Итог: зверёк крупно и что делать.
@@ -560,11 +613,13 @@ impl Game {
             let (pic, title, task) = match a {
                 Animal::Cat => (Animal::Cat, "Ты — кошка!", if self.runner_parent() { "Догони папу!".to_string() } else { "Догони мышку!".to_string() }),
                 Animal::Mouse => (Animal::Mouse, "Ты — мышка!", format!("Убегай от {who}!")),
+                Animal::Hedgehog => (Animal::Hedgehog, "Ты — ёжик!", "Иди домой, прячься от совы!".to_string()),
             };
             draw_circle(c.x, c.y, rad * 0.75, tint(pic));
             match pic {
                 Animal::Cat => draw_cat(c, ts * 8.0, w.t, false, player_color(self.child)),
                 Animal::Mouse => draw_mouse(c, ts * 7.0, w.t, false, player_color(self.child)),
+                Animal::Hedgehog => draw_hedgehog(c, ts * 7.0, false, false),
             }
             for (k, (text, size)) in [(title, 1.8), (task.as_str(), 1.3)].iter().enumerate() {
                 let fs = ts * size;
@@ -589,6 +644,7 @@ impl Game {
             match sector_animal(k) {
                 Animal::Cat => draw_cat(m, ts * 3.0, 0.0, false, Color::new(0.6, 0.6, 0.65, 1.0)),
                 Animal::Mouse => draw_mouse(m, ts * 2.6, 0.0, false, Color::new(0.6, 0.6, 0.65, 1.0)),
+                Animal::Hedgehog => draw_hedgehog(m, ts * 2.4, false, false),
             }
         }
         draw_circle_lines(c.x, c.y, rad, 4.0, Color::new(0.35, 0.35, 0.4, 1.0));
