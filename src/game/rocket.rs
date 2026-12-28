@@ -669,7 +669,7 @@ impl Game {
                     self.sfx.push(Sfx::HitSteel);
                 }
                 if town.houses.iter().filter(|h| h.out.is_some()).count() > saved {
-                    self.sfx.push(Sfx::BonusPickup);
+                    self.sfx.push(Sfx::Extinguish);
                 }
                 town.left -= dt;
                 // Родитель выстрелил — как будто всё потушили сами.
@@ -727,7 +727,7 @@ impl Game {
                     for th in ch.thieves.iter_mut().filter(|t| t.caught.is_none()) {
                         th.caught = Some(0.0);
                     }
-                    self.sfx.push(Sfx::LifeUp);
+                    self.sfx.push(Sfx::Caught);
                 }
                 if ch.caught.is_none() {
                     let car = (cc / ts).floor().as_ivec2();
@@ -760,7 +760,7 @@ impl Game {
                         }
                         if hit {
                             th.caught = Some(0.0);
-                            self.sfx.push(Sfx::LifeUp);
+                            self.sfx.push(Sfx::Caught);
                         }
                     }
                     ch.nets.retain(|n| n.2 > 0.0);

@@ -19,5 +19,7 @@ pub mod geometry;
 pub mod town;
 pub mod traffic;
 pub mod hedgehog;
+pub mod duck;
+pub mod cheese;
 pub mod session;
 pub mod state;

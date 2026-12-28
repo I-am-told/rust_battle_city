@@ -55,6 +55,16 @@ pub enum Sfx {
     SirenAmbulance,
     SirenFire,
     SirenPolice,
+    /// Пожарный потушил дом: «пшшш» пара и выдох.
+    Extinguish,
+    /// Полицейский поймал воришку: свисток и щелчок наручников.
+    Caught,
+    /// Машина бибикает (утёнок не по зебре).
+    Honk,
+    /// Утка крякает (утёнок пришёл к маме).
+    Quack,
+    /// Кот проснулся: «мя-а-у».
+    Meow,
 }
 
 const RATE: u32 = 22_050;
@@ -280,6 +290,60 @@ fn samples(s: Sfx) -> Vec<f32> {
             let v: Vec<Tone> = (0..9).map(|i| t(Triangle, 650.0, 1400.0, 0.17, 0.4, if i == 8 { 1.0 } else { 0.0 })).collect();
             tones(&v)
         }
+        // Пар над потушенным домом: долгое «пшшш» сверху вниз и мягкий выдох.
+        Sfx::Extinguish => mix(
+            tones(&[t(Noise, 9000.0, 2500.0, 0.8, 0.28, 1.3)]),
+            tones(&[t(Triangle, 520.0, 200.0, 0.3, 0.15, 1.0)]),
+        ),
+        // Свисток-трель и два щелчка наручников.
+        Sfx::Caught => {
+            let mut v: Vec<Tone> = (0..10).map(|i| t(Triangle, if i % 2 == 0 { 2700.0 } else { 3150.0 }, if i % 2 == 0 { 2750.0 } else { 3100.0 }, 0.035, 0.32, 0.0)).collect();
+            v.push(t(Triangle, 2900.0, 2600.0, 0.18, 0.3, 1.0));
+            v.push(t(Noise, 100.0, 100.0, 0.08, 0.0, 1.0));
+            v.push(t(Noise, 7000.0, 4000.0, 0.03, 0.45, 2.0));
+            v.push(t(Noise, 100.0, 100.0, 0.05, 0.0, 1.0));
+            v.push(t(Noise, 7000.0, 4000.0, 0.035, 0.45, 2.0));
+            tones(&v)
+        }
+        // Би-би: два коротких аккорда клаксона.
+        Sfx::Honk => {
+            let beep = |gap: bool| {
+                if gap {
+                    vec![t(Square(0.5), 100.0, 100.0, 0.07, 0.0, 1.0)]
+                } else {
+                    vec![t(Square(0.5), 415.0, 415.0, 0.14, 0.16, 0.2)]
+                }
+            };
+            let mut a = beep(false);
+            a.extend(beep(true));
+            a.extend(beep(false));
+            let b: Vec<Tone> = vec![
+                t(Square(0.5), 523.0, 523.0, 0.14, 0.12, 0.2),
+                t(Square(0.5), 100.0, 100.0, 0.07, 0.0, 1.0),
+                t(Square(0.5), 523.0, 523.0, 0.14, 0.12, 0.2),
+            ];
+            mix(tones(&a), tones(&b))
+        }
+        // Кря-кря: гнусавый спуск два раза.
+        Sfx::Quack => mix(
+            tones(&[
+                t(Square(0.3), 720.0, 460.0, 0.13, 0.25, 0.8),
+                t(Square(0.3), 100.0, 100.0, 0.06, 0.0, 1.0),
+                t(Square(0.3), 760.0, 480.0, 0.15, 0.25, 0.8),
+            ]),
+            tones(&[t(Noise, 2500.0, 1200.0, 0.34, 0.08, 0.6)]),
+        ),
+        // «Мя-а-у»: вверх, потом вниз, с лёгкой гнусавостью.
+        Sfx::Meow => mix(
+            tones(&[
+                t(Triangle, 520.0, 900.0, 0.18, 0.35, 0.0),
+                t(Triangle, 900.0, 430.0, 0.42, 0.35, 1.0),
+            ]),
+            tones(&[
+                t(Square(0.25), 520.0, 900.0, 0.18, 0.08, 0.0),
+                t(Square(0.25), 900.0, 430.0, 0.42, 0.08, 1.0),
+            ]),
+        ),
         // Грустный спуск.
         Sfx::GameOver => mix(
             tones(&melody(&[(G5, 0.22), (E5, 0.22), (D5, 0.22), (C5, 0.6)], 0.5, 0.22)),
@@ -329,12 +393,13 @@ pub fn wav_bytes(samples: &[f32]) -> Vec<u8> {
     b
 }
 
-pub const ALL_SFX: [Sfx; 22] = [
+pub const ALL_SFX: [Sfx; 27] = [
     Sfx::Shot, Sfx::HitBrick, Sfx::HitSteel, Sfx::HitArmor, Sfx::EnemyBoom,
     Sfx::PlayerBoom, Sfx::BaseBoom, Sfx::BonusAppear, Sfx::BonusPickup,
     Sfx::LifeUp, Sfx::Pause, Sfx::LevelStart, Sfx::GameOver, Sfx::Teleport,
     Sfx::Fart, Sfx::Splash, Sfx::Magic, Sfx::Bark,
     Sfx::RocketLaunch, Sfx::SirenAmbulance, Sfx::SirenFire, Sfx::SirenPolice,
+    Sfx::Extinguish, Sfx::Caught, Sfx::Honk, Sfx::Quack, Sfx::Meow,
 ];
 
 // ---------- воспроизведение ----------
