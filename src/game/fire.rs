@@ -12,11 +12,12 @@
 //! Потушили всё — «Потушили!»; вышло время — «Приехала подмога!» и огонь
 //! гаснет. Потом вопрос пожарного (читает родитель), верно — награда и домой.
 //!
-//! Сама поездка — в rocket.rs.
+//! Городок (улицы, дома, районы) — в town.rs, сама поездка — в rocket.rs.
 
 use macroquad::prelude::*;
 use crate::ui_text::{draw_text_nice, measure_text_nice};
 use super::doctor::{caption, draw_kid};
+use super::town::{self, Lot};
 
 /// Картинки-ответы на вопросы пожарного.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -164,7 +165,10 @@ pub const QUESTIONS: [(&str, [Icon; 4]); 18] = [
 pub struct House {
     pub tile: IVec2,
     pub fire: f32,
-    pub color: Color,
+    /// Что за здание (горят только домики и магазины).
+    pub lot: Lot,
+    /// Номер участка — для разных крыш и вывесок.
+    pub i: usize,
     /// Потушили: сколько прошло (искорки). Потушенный больше не горит.
     pub out: Option<f32>,
 }
@@ -175,7 +179,7 @@ const START_FIRES: usize = 3;
 /// Новый пожар — не раньше, чем через столько секунд после прошлого.
 const NEW_FIRE_EVERY: f32 = 5.0;
 
-pub const HOUSE: i32 = 4;
+pub const HOUSE: i32 = town::LOT;
 
 /// Капля воды: где, скорость, сколько ещё летит.
 pub struct Drop {
@@ -204,15 +208,11 @@ pub struct Town {
 }
 
 impl Town {
-    /// Домики по сетке 3×3 (средний ряд — без центра, там машина),
-    /// сначала горят три.
+    /// Все здания городка (см. town.rs); сначала горят три домика или
+    /// магазина.
     pub fn new(time: f32) -> Self {
-        let cols = [Color::new(0.95, 0.85, 0.55, 1.0), Color::new(0.7, 0.85, 1.0, 1.0), Color::new(1.0, 0.75, 0.75, 1.0), Color::new(0.8, 1.0, 0.75, 1.0)];
-        let mut houses = Vec::new();
-        for (k, (x, y)) in [(3, 3), (11, 3), (19, 3), (3, 11), (19, 11), (3, 19), (11, 19), (19, 19)].into_iter().enumerate() {
-            houses.push(House { tile: ivec2(x, y), fire: 0.0, color: cols[k % cols.len()], out: None });
-        }
-        let mut idx: Vec<usize> = (0..houses.len()).collect();
+        let mut houses: Vec<House> = town::lots().into_iter().enumerate().filter(|(_, (_, lot))| lot.solid()).map(|(i, (tile, lot))| House { tile, fire: 0.0, lot, i, out: None }).collect();
+        let mut idx: Vec<usize> = (0..houses.len()).filter(|&i| houses[i].lot.burns()).collect();
         for i in (1..idx.len()).rev() {
             idx.swap(i, rand::gen_range(0, i + 1));
         }
@@ -299,7 +299,7 @@ impl Town {
                 self.next_fire = self.next_fire.min(1.5);
             }
             if self.pending > 0 && self.next_fire <= 0.0 && self.burning() < START_FIRES {
-                let calm: Vec<usize> = (0..self.houses.len()).filter(|&i| self.houses[i].fire <= 0.0 && self.houses[i].out.is_none()).collect();
+                let calm: Vec<usize> = (0..self.houses.len()).filter(|&i| self.houses[i].lot.burns() && self.houses[i].fire <= 0.0 && self.houses[i].out.is_none()).collect();
                 if calm.is_empty() {
                     self.pending = 0;
                 } else {
@@ -330,26 +330,16 @@ impl Town {
     }
 }
 
-/// Городок: трава, дорожки, домики с огнём и дымом, капли, пар.
+/// Городок: улицы и здания (town.rs), огонь и дым, капли, пар.
 pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
-    draw_rectangle(0.0, 0.0, field.x, field.y, Color::new(0.35, 0.62, 0.3, 1.0));
-    // Дорожки между домиками.
-    let road = Color::new(0.55, 0.55, 0.58, 1.0);
-    for k in [8.0f32, 16.0] {
-        draw_rectangle(0.0, k * ts, field.x, ts * 2.5, road);
-        draw_rectangle(k * ts, 0.0, ts * 2.5, field.y, road);
-    }
+    town::draw_ground(field, ts, t);
     for h in &town.houses {
         let (x, y, s) = (h.tile.x as f32 * ts, h.tile.y as f32 * ts, HOUSE as f32 * ts);
-        // Дом: стены, крыша, окна, дверь.
-        draw_rectangle(x + s * 0.1, y + s * 0.4, s * 0.8, s * 0.6, h.color);
-        draw_triangle(vec2(x, y + s * 0.42), vec2(x + s, y + s * 0.42), vec2(x + s * 0.5, y + s * 0.02), Color::new(0.75, 0.25, 0.2, 1.0));
-        let glow = if h.fire > 0.0 { Color::new(1.0, 0.6, 0.2, 1.0) } else { Color::new(0.6, 0.85, 1.0, 1.0) };
-        draw_rectangle(x + s * 0.2, y + s * 0.52, s * 0.2, s * 0.18, glow);
-        draw_rectangle(x + s * 0.6, y + s * 0.52, s * 0.2, s * 0.18, glow);
-        draw_rectangle(x + s * 0.42, y + s * 0.72, s * 0.16, s * 0.28, Color::new(0.45, 0.28, 0.15, 1.0));
+        town::draw_building(h.lot, x, y, s, h.i, ts);
         if h.fire > 0.0 {
-            draw_fire(vec2(x + s * 0.5, y + s * 0.45), s * (0.5 + 0.6 * h.fire), h.fire, t + x * 0.01);
+            // Крыша в саже, сверху огонь.
+            draw_rectangle(x + s * 0.15, y + s * 0.15, s * 0.7, s * 0.6, Color::new(0.15, 0.1, 0.08, 0.45 * h.fire.min(1.0) + 0.2));
+            draw_fire(vec2(x + s * 0.5, y + s * 0.7), s * (0.5 + 0.6 * h.fire), h.fire, t + x * 0.01);
         } else if let Some(o) = h.out {
             // Потушили: белый дымок вверх и звёздочки.
             if o < 1.5 {

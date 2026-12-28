@@ -16,5 +16,6 @@ pub mod doctor;
 pub mod fire;
 pub mod police;
 pub mod geometry;
+pub mod town;
 pub mod session;
 pub mod state;

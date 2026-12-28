@@ -47,7 +47,7 @@ use super::quiz::{self, Question, View};
 use super::worlds::{self, Decor, Place};
 use super::doctor;
 use super::geometry;
-use super::fire::{self, Town, HOUSE};
+use super::fire::{self, Town};
 use super::police::{self, Chase};
 use super::state::{player_color, Game};
 
@@ -375,14 +375,10 @@ impl Game {
                     trip.map = open_map(self.map.width, self.map.height);
                     place_tank_center(&mut trip.tank, field);
                     if matches!(trip.job, Job::Fire | Job::Police) {
-                        // Городок: домики — препятствия для машины (и воришки).
+                        // Городок: здания — препятствия для машины (и воришки).
                         let town = Town::new(self.tuning.fire_time);
-                        for h in &town.houses {
-                            for y in 0..HOUSE {
-                                for x in 0..HOUSE {
-                                    trip.map.set_tile(h.tile.x + x, h.tile.y + y, Tile::Steel);
-                                }
-                            }
+                        for c in super::town::solid_tiles(self.map.width, self.map.height) {
+                            trip.map.set_tile(c.x, c.y, Tile::Steel);
                         }
                         if trip.job == Job::Fire {
                             next = Some(Phase::Fire(Box::new(town)));
