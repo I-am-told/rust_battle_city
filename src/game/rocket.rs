@@ -714,30 +714,47 @@ impl Game {
                 let cc = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
                 if ch.caught.is_none() {
                     let car = (cc / ts).floor().as_ivec2();
-                    let want = ch.flee(w, h, car, &free);
                     let speed = self.tuning.thief_speed;
-                    ch.thief.step(want, speed, dt, false, &free);
+                    for k in 0..ch.thieves.len() {
+                        if ch.thieves[k].caught.is_some() {
+                            continue;
+                        }
+                        let want = ch.want(k, w, h, car, &free);
+                        ch.thieves[k].m.step(want, speed, dt, false, &free);
+                    }
                     // Сетка: одна за раз, летит недалеко.
                     if fire && ch.nets.is_empty() {
                         let d = trip.tank.direction.vector().as_vec2();
                         ch.nets.push((cc + d * trip.tank.size * 0.6, d * ts * 12.0, 0.7));
                         self.sfx.push(Sfx::Shot);
                     }
-                    let tp = ch.thief.pos(ts);
-                    let mut hit = (tp - cc).length() < ts * 1.5;
                     for n in ch.nets.iter_mut() {
                         n.0 += n.1 * dt;
                         n.2 -= dt;
-                        if (n.0 - tp).length() < ts * 1.1 {
-                            hit = true;
-                            n.2 = 0.0;
+                    }
+                    for th in ch.thieves.iter_mut().filter(|t| t.caught.is_none()) {
+                        let tp = th.m.pos(ts);
+                        let mut hit = (tp - cc).length() < ts * 1.5;
+                        for n in ch.nets.iter_mut() {
+                            if n.2 > 0.0 && (n.0 - tp).length() < ts * 1.1 {
+                                hit = true;
+                                n.2 = 0.0;
+                            }
+                        }
+                        if hit {
+                            th.caught = Some(0.0);
+                            self.sfx.push(Sfx::LifeUp);
                         }
                     }
                     ch.nets.retain(|n| n.2 > 0.0);
-                    if hit {
+                    for th in ch.thieves.iter_mut() {
+                        if let Some(c) = &mut th.caught {
+                            *c += dt;
+                        }
+                    }
+                    if ch.thieves.iter().all(|t| t.caught.is_some()) {
                         ch.caught = Some(0.0);
                         ch.nets.clear();
-                        self.sfx.push(Sfx::LifeUp);
                     }
                 } else if let Some(c) = &mut ch.caught {
                     *c += dt;
@@ -1069,18 +1086,25 @@ impl Game {
                     let tk = &trip.tank;
                     tr.draw(tk.pos + vec2(tk.size, tk.size) / 2.0, ts);
                 }
-                police::draw_thief(ch.thief.pos(ts), ts * 2.6, now, ch.caught.is_some());
+                let tank = &trip.tank;
+                let c = tank.pos + vec2(tank.size, tank.size) / 2.0;
+                for (k, th) in ch.thieves.iter().enumerate() {
+                    if ch.hidden(k, c, ts) {
+                        police::draw_bush(th.m.pos(ts), ts, now + k as f32);
+                    } else {
+                        police::draw_thief(th.m.pos(ts), ts * 2.6, now, th.caught.is_some());
+                    }
+                }
                 for n in &ch.nets {
                     police::draw_net(n.0, ts);
                 }
-                let tank = &trip.tank;
-                let c = tank.pos + vec2(tank.size, tank.size) / 2.0;
                 police::draw_police_car(c, tank.size * 1.1, dir_angle(tank.direction), now);
                 worlds::unclip();
+                police::draw_minimap(ch, c, field, ts, now);
                 if ch.caught.is_some() {
-                    police::banner("Поймал!", field, ts, Color::new(0.5, 0.8, 1.0, 1.0));
+                    police::banner(if ch.thieves.len() > 1 { "Поймал обоих!" } else { "Поймал!" }, field, ts, Color::new(0.5, 0.8, 1.0, 1.0));
                 } else {
-                    let k = (ch.left / self.tuning.police_time.max(0.01)).clamp(0.0, 1.0);
+                    let k = (ch.left / ch.time.max(0.01)).clamp(0.0, 1.0);
                     draw_rectangle(ts, ts * 0.4, (field.x - 2.0 * ts) * k, ts * 0.35, Color::new(0.4, 0.6, 1.0, 0.9));
                 }
                 true
