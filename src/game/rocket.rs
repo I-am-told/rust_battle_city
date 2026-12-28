@@ -136,7 +136,7 @@ const CALL_ARRIVE: f32 = 1.5;
 impl Call {
     /// Теперь — в больницу.
     fn go_hospital(&mut self) {
-        self.target = self.town.houses.iter().position(|h| h.lot == super::town::Lot::Hospital).unwrap_or(0);
+        self.target = self.town.houses.iter().position(|h| h.lot() == super::town::Lot::Hospital).unwrap_or(0);
         self.to_hospital = true;
         self.left = CALL_TIME;
         self.arrived = None;
@@ -144,9 +144,7 @@ impl Call {
 
     /// Левый верхний угол и сторона цели, пиксели.
     fn target_rect(&self, ts: f32) -> Rect {
-        let h = &self.town.houses[self.target];
-        let s = fire::HOUSE as f32 * ts;
-        Rect::new(h.tile.x as f32 * ts, h.tile.y as f32 * ts, s, s)
+        self.town.houses[self.target].rect(ts)
     }
 }
 
@@ -425,37 +423,42 @@ impl Game {
                 if trip.t >= LAUNCH {
                     trip.map = open_map(self.map.width, self.map.height);
                     place_tank_center(&mut trip.tank, field);
-                    if trip.job != Job::Rocket {
-                        trip.traffic = Some(Traffic::new(ts, self.map.width));
+                    // Городок (каждый выезд новый): здания — препятствия
+                    // для машины (и воришки); на улицах машинки.
+                    let town = match trip.job {
+                        Job::Fire => Some(Town::new(self.tuning.fire_time)),
+                        Job::Police | Job::Doctor => Some(Town::quiet()),
+                        Job::Rocket => None,
+                    };
+                    if let Some(town) = &town {
+                        trip.map = self.town_map(&town.layout);
+                        trip.traffic = Some(Traffic::new(&town.layout));
                     }
-                    if trip.job == Job::Doctor {
-                        // Скорая: к дому больного (вопрос выбран сразу —
-                        // мальчик или девочка лежит у дома).
-                        trip.map = self.town_map();
-                        let town = Town::quiet();
-                        let homes: Vec<usize> = (0..town.houses.len()).filter(|&i| town.houses[i].lot == super::town::Lot::Home).collect();
-                        let target = homes[rand::gen_range(0, homes.len())];
-                        let task = self.new_task(field, Job::Doctor);
-                        let girl = match task.question {
-                            Question::Doctor { case, .. } => doctor::CASES[case].girl,
-                            _ => false,
-                        };
-                        next = Some(Phase::Call(Box::new(Call { town, target, to_hospital: false, left: CALL_TIME, arrived: None, pending: Some(task), girl, car: trip.tank.pos })));
-                    } else if matches!(trip.job, Job::Fire | Job::Police) {
-                        // Городок: здания — препятствия для машины (и воришки).
-                        let town = Town::new(self.tuning.fire_time);
-                        trip.map = self.town_map();
-                        if trip.job == Job::Fire {
-                            next = Some(Phase::Fire(Box::new(town)));
-                        } else {
-                            let (w, h) = (self.map.width, self.map.height);
-                            let map = &trip.map;
-                            let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && map.get_tile(t.x, t.y) == Tile::Empty;
-                            let car = ((trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0) / ts).floor().as_ivec2();
-                            next = Some(Phase::Police(Box::new(Chase::new(w, h, car, self.tuning.police_time, &free))));
+                    match (trip.job, town) {
+                        (Job::Doctor, Some(town)) => {
+                            // Скорая: к дому больного (вопрос выбран сразу —
+                            // мальчик или девочка лежит у дома).
+                            let homes: Vec<usize> = (0..town.houses.len()).filter(|&i| town.houses[i].lot() == super::town::Lot::Home).collect();
+                            let target = homes[rand::gen_range(0, homes.len())];
+                            let task = self.new_task(field, Job::Doctor);
+                            let girl = match task.question {
+                                Question::Doctor { case, .. } => doctor::CASES[case].girl,
+                                _ => false,
+                            };
+                            next = Some(Phase::Call(Box::new(Call { town, target, to_hospital: false, left: CALL_TIME, arrived: None, pending: Some(task), girl, car: trip.tank.pos })));
                         }
-                    } else {
-                        next = Some(Phase::Task(self.new_task(field, trip.job)));
+                        (_, Some(town)) => {
+                            if trip.job == Job::Fire {
+                                next = Some(Phase::Fire(Box::new(town)));
+                            } else {
+                                let (w, h) = (self.map.width, self.map.height);
+                                let map = &trip.map;
+                                let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && map.get_tile(t.x, t.y) == Tile::Empty;
+                                let car = ((trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0) / ts).floor().as_ivec2();
+                                next = Some(Phase::Police(Box::new(Chase::new(w, h, car, self.tuning.police_time, town, &free))));
+                            }
+                        }
+                        (_, None) => next = Some(Phase::Task(self.new_task(field, trip.job))),
                     }
                 }
             }
@@ -777,7 +780,7 @@ impl Game {
         // Городок: светофоры и машинки (машину ребёнка не пустят на красный).
         if matches!(trip.phase, Phase::Fire(_) | Phase::Police(_) | Phase::Call(_)) {
             if let Some(tr) = &mut trip.traffic {
-                if tr.step(dt, &mut trip.tank, field, ts) {
+                if tr.step(dt, &mut trip.tank, ts) {
                     self.sfx.push(Sfx::HitArmor);
                 }
             }
@@ -816,7 +819,7 @@ impl Game {
                     // Больного — в скорую, и в больницу.
                     call.pending = Some(task);
                     call.go_hospital();
-                    trip.map = self.town_map();
+                    trip.map = self.town_map(&call.town.layout);
                     trip.tank.pos = call.car;
                     trip.tank.prev_pos = call.car;
                     trip.tank.slide_target = None;
@@ -840,10 +843,10 @@ impl Game {
         self.trip = Some(trip);
     }
 
-    /// Карта городка: здания (и полоска у края) — сталь.
-    fn town_map(&self) -> GameMap {
+    /// Карта городка: всё, кроме улиц и скверов, — сталь.
+    fn town_map(&self, layout: &super::town::Layout) -> GameMap {
         let mut m = open_map(self.map.width, self.map.height);
-        for c in super::town::solid_tiles(self.map.width, self.map.height) {
+        for c in layout.solid_tiles() {
             m.set_tile(c.x, c.y, Tile::Steel);
         }
         m

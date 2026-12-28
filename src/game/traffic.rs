@@ -1,24 +1,24 @@
-//! Машины на дорогах городка и светофоры (пожарный, полицейский, врач).
+//! Машинки на улицах городка и светофоры (пожарный, полицейский, врач).
 //!
-//! - На четырёх перекрёстках вокруг площади — светофоры: 4 с зелёный по
-//!   вертикали, 1 с жёлтый, потом так же по горизонтали.
-//! - Машина ребёнка на красный и жёлтый на перекрёсток не въедет — стоит
-//!   у зебры, над ней «Красный — стоим!». Уже въехал — спокойно проезжает.
-//! - Маленькие машинки ездят по правой полосе прямо (уехала за край —
-//!   появляется с другой стороны), на красный стоят, друг в друга и в
-//!   машину ребёнка не въезжают. Машина ребёнка сквозь них тоже не едет.
+//! - На нескольких перекрёстках — светофоры: 4 с зелёный по вертикали,
+//!   1 с жёлтый, потом так же по горизонтали.
+//! - Машина ребёнка на красный и жёлтый на такой перекрёсток не въедет —
+//!   стоит перед ним, над ней «Красный — стоим!». Уже въехал — проезжает.
+//! - Несколько машинок спокойных цветов ездят по правой полосе: на
+//!   перекрёстке выбирают, куда свернуть, на красный стоят, друг в друга и
+//!   в машину ребёнка не въезжают. Машина ребёнка сквозь них тоже не едет.
 
 use macroquad::prelude::*;
 use crate::entities::direction::Direction;
 use crate::entities::tank::Tank;
 use crate::ui_text::{draw_text_nice, measure_text_nice};
-use super::town;
+use super::town::{self, Layout, CELL};
 
 const GREEN: f32 = 4.0;
 const YELLOW: f32 = 1.0;
-/// Скорость машинок, клеток в секунду.
+/// Скорость машинок, клеток (обычных) в секунду.
 const SPEED: f32 = 2.4;
-const CARS: usize = 8;
+const CARS: usize = 5;
 /// Сколько показываем «Красный — стоим!».
 const WARN: f32 = 1.5;
 
@@ -29,10 +29,15 @@ pub enum Light {
     Red,
 }
 
+/// Машинка едет из крупной клетки `from` в соседнюю `to`.
 pub struct Car {
-    /// Центр, пиксели.
-    pub pos: Vec2,
+    pub from: IVec2,
+    pub to: IVec2,
+    /// Пройдено, 0..1.
+    pub u: f32,
     pub dir: Direction,
+    /// Сдвиг к правой полосе (плавно меняется на поворотах), клетки.
+    pub off: Vec2,
     pub color: Color,
     /// Сколько стоит (если долго — пропускает только светофор).
     wait: f32,
@@ -43,6 +48,8 @@ pub struct Traffic {
     pub t: f32,
     /// «Красный — стоим!»: сколько ещё показывать.
     pub warn: f32,
+    /// Улицы и светофоры этого городка.
+    layout: Layout,
 }
 
 fn vertical(d: Direction) -> bool {
@@ -63,18 +70,28 @@ pub fn light(t: f32, vert: bool) -> Light {
     }
 }
 
-/// Перекрёсток со светофором, пиксели.
-fn crossings(ts: f32) -> Vec<Rect> {
-    town::lit_crossings().into_iter().map(|c| Rect::new(c.x as f32 * ts, c.y as f32 * ts, ts * 2.0, ts * 2.0)).collect()
+/// Центр крупной клетки, пиксели.
+fn center(c: IVec2, ts: f32) -> Vec2 {
+    ((c * CELL).as_vec2() + vec2(1.0, 1.0)) * ts
+}
+
+/// Правая полоса: сдвиг от середины дороги (клетки).
+fn lane(d: Direction) -> Vec2 {
+    let v = d.vector().as_vec2();
+    vec2(-v.y, v.x) * 0.5
 }
 
 impl Car {
+    pub fn pos(&self, ts: f32) -> Vec2 {
+        center(self.from, ts).lerp(center(self.to, ts), self.u) + self.off * ts
+    }
     fn size(&self, ts: f32) -> Vec2 {
         if vertical(self.dir) { vec2(ts * 0.8, ts * 1.5) } else { vec2(ts * 1.5, ts * 0.8) }
     }
     fn rect(&self, ts: f32) -> Rect {
         let s = self.size(ts);
-        Rect::new(self.pos.x - s.x / 2.0, self.pos.y - s.y / 2.0, s.x, s.y)
+        let p = self.pos(ts);
+        Rect::new(p.x - s.x / 2.0, p.y - s.y / 2.0, s.x, s.y)
     }
     /// Полоска перед машиной — там не должно быть никого.
     fn ahead(&self, ts: f32) -> Rect {
@@ -85,57 +102,58 @@ impl Car {
 }
 
 impl Traffic {
-    /// Машинки по полосам, не друг на друге.
-    pub fn new(ts: f32, w: i32) -> Self {
-        let roads = town::road_lines();
+    /// Машинки на улицах, подальше от середины (там машина ребёнка).
+    pub fn new(layout: &Layout) -> Self {
         let cols = [
-            Color::new(0.95, 0.85, 0.25, 1.0),
-            Color::new(0.3, 0.75, 0.95, 1.0),
-            Color::new(0.95, 0.5, 0.75, 1.0),
-            Color::new(0.55, 0.85, 0.35, 1.0),
-            Color::new(0.95, 0.6, 0.2, 1.0),
-            Color::new(0.75, 0.55, 0.95, 1.0),
+            Color::new(0.72, 0.7, 0.62, 1.0),
+            Color::new(0.5, 0.58, 0.68, 1.0),
+            Color::new(0.66, 0.52, 0.48, 1.0),
+            Color::new(0.56, 0.62, 0.52, 1.0),
+            Color::new(0.8, 0.8, 0.78, 1.0),
         ];
+        let mut spots: Vec<IVec2> = (0..town::GRID * town::GRID)
+            .map(|i| ivec2(i % town::GRID, i / town::GRID))
+            .filter(|c| layout.road(*c) && (*c - town::START).abs().element_sum() > 2 && !layout.lights.contains(c))
+            .collect();
+        for i in (1..spots.len()).rev() {
+            spots.swap(i, rand::gen_range(0, i + 1));
+        }
         let mut cars: Vec<Car> = Vec::new();
-        let mut tries = 0;
-        while cars.len() < CARS && tries < 400 {
-            tries += 1;
-            let k = roads[rand::gen_range(0, roads.len())] as f32;
-            let along = rand::gen_range(1.0, w as f32 - 1.0) * ts;
-            let dir = [Direction::Up, Direction::Down, Direction::Left, Direction::Right][rand::gen_range(0, 4)];
-            // Правая полоса: вниз — левая клетка, вверх — правая; вправо —
-            // нижняя, влево — верхняя.
-            let lane = match dir {
-                Direction::Down | Direction::Left => k + 0.5,
-                Direction::Up | Direction::Right => k + 1.5,
-            } * ts;
-            let pos = if vertical(dir) { vec2(lane, along) } else { vec2(along, lane) };
-            let car = Car { pos, dir, color: cols[cars.len() % cols.len()], wait: 0.0 };
-            // Не на других и не на площади в середине (там машина ребёнка).
-            let r = car.rect(ts);
-            let mid = Rect::new(ts * 10.0, ts * 10.0, ts * 6.0, ts * 6.0);
-            if cars.iter().any(|c| c.rect(ts).overlaps(&expand(r, ts * 0.8))) || mid.overlaps(&r) {
+        for c in spots {
+            if cars.len() == CARS {
+                break;
+            }
+            if cars.iter().any(|o| (o.from - c).abs().element_sum() < 3) {
                 continue;
             }
-            cars.push(car);
+            let dirs = layout.road_dirs(c);
+            let Some(&dir) = dirs.get(rand::gen_range(0, dirs.len().max(1))) else { continue };
+            cars.push(Car { from: c, to: c + dir.vector(), u: 0.0, dir, off: lane(dir), color: cols[cars.len() % cols.len()], wait: 0.0 });
         }
-        Self { cars, t: 0.0, warn: 0.0 }
+        Self { cars, t: 0.0, warn: 0.0, layout: layout.clone() }
+    }
+
+    /// Перекрёстки со светофорами, пиксели.
+    fn crossings(&self, ts: f32) -> Vec<Rect> {
+        let s = CELL as f32 * ts;
+        self.layout.lights.iter().map(|c| Rect::new((c.x * CELL) as f32 * ts, (c.y * CELL) as f32 * ts, s, s)).collect()
     }
 
     /// Шаг: свет, машинки, и не пустить машину ребёнка на красный или
     /// сквозь машинки (тогда она возвращается туда, где была до кадра).
     /// Возвращает true, если только что остановили на красный.
-    pub fn step(&mut self, dt: f32, tank: &mut Tank, field: Vec2, ts: f32) -> bool {
+    pub fn step(&mut self, dt: f32, tank: &mut Tank, ts: f32) -> bool {
         self.t += dt;
         self.warn = (self.warn - dt).max(0.0);
         let me = Rect::new(tank.pos.x, tank.pos.y, tank.size, tank.size);
         let was = Rect::new(tank.prev_pos.x, tank.prev_pos.y, tank.size, tank.size);
+        let lit = self.crossings(ts);
         let mut stopped_red = false;
         let mut blocked = false;
         if tank.pos != tank.prev_pos {
             let vert = (tank.pos.y - tank.prev_pos.y).abs() > (tank.pos.x - tank.prev_pos.x).abs();
-            for c in crossings(ts) {
-                if light(self.t, vert) != Light::Green && inner(c, ts).overlaps(&me) && !inner(c, ts).overlaps(&was) {
+            for c in &lit {
+                if light(self.t, vert) != Light::Green && inner(*c, ts).overlaps(&me) && !inner(*c, ts).overlaps(&was) {
                     blocked = true;
                     stopped_red = true;
                 }
@@ -154,46 +172,49 @@ impl Traffic {
         }
         // Машинки.
         let me = Rect::new(tank.pos.x, tank.pos.y, tank.size, tank.size);
-        let lit = crossings(ts);
         for i in 0..self.cars.len() {
             let car = &self.cars[i];
             let ahead = car.ahead(ts);
-            let red = light(self.t, vertical(car.dir)) != Light::Green && lit.iter().any(|c| inner(*c, ts).overlaps(&ahead) && !inner(*c, ts).overlaps(&car.rect(ts)));
+            // Перед перекрёстком со светофором (ещё не въехала) — на
+            // красный и жёлтый ждёт.
+            let red = car.u < 0.1 && self.layout.lights.contains(&car.to) && !self.layout.lights.contains(&car.from) && light(self.t, vertical(car.dir)) != Light::Green;
             let someone = me.overlaps(&ahead) || (car.wait < 3.0 && self.cars.iter().enumerate().any(|(j, o)| j != i && o.rect(ts).overlaps(&ahead)));
             let car = &mut self.cars[i];
+            let k = (dt * 5.0).min(1.0);
+            car.off += (lane(car.dir) - car.off) * k;
             if red || someone {
                 car.wait += dt;
                 continue;
             }
             car.wait = 0.0;
-            car.pos += car.dir.vector().as_vec2() * SPEED * ts * dt;
-            // За краем — с другой стороны.
-            let m = ts * 1.5;
-            if car.pos.x < -m {
-                car.pos.x = field.x + m;
-            } else if car.pos.x > field.x + m {
-                car.pos.x = -m;
-            }
-            if car.pos.y < -m {
-                car.pos.y = field.y + m;
-            } else if car.pos.y > field.y + m {
-                car.pos.y = -m;
+            car.u += SPEED / CELL as f32 * dt;
+            if car.u >= 1.0 {
+                // Приехала в клетку: куда дальше (назад — только если некуда).
+                car.u -= 1.0;
+                car.from = car.to;
+                let dirs = self.layout.road_dirs(car.from);
+                let fwd: Vec<Direction> = dirs.iter().copied().filter(|d| *d != car.dir.opposite()).collect();
+                let pick = if fwd.is_empty() { dirs } else { fwd };
+                if let Some(&d) = pick.get(rand::gen_range(0, pick.len().max(1))) {
+                    car.dir = d;
+                    car.to = car.from + d.vector();
+                } else {
+                    car.to = car.from;
+                }
             }
         }
         first
     }
 
-    /// Светофоры (на каждом углу — для едущих к нему), машинки и надпись
-    /// над машиной ребёнка, если она стоит на красный.
+    /// Светофоры (маленькие, в углах перекрёстка), машинки и надпись над
+    /// машиной ребёнка, если она стоит на красный.
     pub fn draw(&self, tank_center: Vec2, ts: f32) {
-        for c in crossings(ts) {
+        for c in self.crossings(ts) {
             let (x, y, w) = (c.x, c.y, c.w);
-            // Угол у въезда: сверху и снизу — вертикальный свет, слева и
-            // справа — горизонтальный.
-            draw_light(vec2(x - ts * 0.4, y - ts * 0.5), ts, light(self.t, true));
-            draw_light(vec2(x + w + ts * 0.4, y + w + ts * 0.5), ts, light(self.t, true));
-            draw_light(vec2(x - ts * 0.4, y + w + ts * 0.5), ts, light(self.t, false));
-            draw_light(vec2(x + w + ts * 0.4, y - ts * 0.5), ts, light(self.t, false));
+            let m = ts * 0.3;
+            // Два светофора: для едущих по вертикали и по горизонтали.
+            draw_light(vec2(x + m, y + m), ts, light(self.t, true));
+            draw_light(vec2(x + w - m, y + w - m), ts, light(self.t, false));
         }
         for car in &self.cars {
             draw_car(car, ts);
@@ -208,7 +229,7 @@ impl Traffic {
     }
 }
 
-/// Перекрёсток чуть меньше (чтобы стоящий у зебры не считался въехавшим).
+/// Перекрёсток чуть меньше (чтобы стоящий перед ним не считался въехавшим).
 fn inner(r: Rect, ts: f32) -> Rect {
     shrink(r, ts * 0.05)
 }
@@ -217,44 +238,32 @@ fn shrink(r: Rect, k: f32) -> Rect {
     Rect::new(r.x + k, r.y + k, r.w - 2.0 * k, r.h - 2.0 * k)
 }
 
-fn expand(r: Rect, k: f32) -> Rect {
-    shrink(r, -k)
-}
-
+/// Светофор: тёмная коробочка и одна горящая лампа (остальные тусклые).
 fn draw_light(p: Vec2, ts: f32, l: Light) {
-    draw_rectangle(p.x - ts * 0.2, p.y - ts * 0.5, ts * 0.4, ts * 1.0, Color::new(0.1, 0.1, 0.1, 1.0));
-    let dim = |r: f32, g: f32, b: f32| Color::new(r * 0.3, g * 0.3, b * 0.3, 1.0);
-    let on = |r: f32, g: f32, b: f32| Color::new(r, g, b, 1.0);
-    let (red, yel, grn) = ((1.0, 0.2, 0.15), (1.0, 0.85, 0.1), (0.2, 1.0, 0.35));
-    let pick = |c: (f32, f32, f32), lit: bool| if lit { on(c.0, c.1, c.2) } else { dim(c.0, c.1, c.2) };
-    draw_circle(p.x, p.y - ts * 0.3, ts * 0.12, pick(red, l == Light::Red));
-    draw_circle(p.x, p.y, ts * 0.12, pick(yel, l == Light::Yellow));
-    draw_circle(p.x, p.y + ts * 0.3, ts * 0.12, pick(grn, l == Light::Green));
+    draw_rectangle(p.x - ts * 0.14, p.y - ts * 0.34, ts * 0.28, ts * 0.68, Color::new(0.15, 0.15, 0.15, 1.0));
+    let dim = Color::new(0.3, 0.3, 0.3, 1.0);
+    let lamp = |k: f32, on: bool, c: Color| draw_circle(p.x, p.y + k * ts * 0.2, ts * 0.08, if on { c } else { dim });
+    lamp(-1.0, l == Light::Red, Color::new(0.95, 0.25, 0.2, 1.0));
+    lamp(0.0, l == Light::Yellow, Color::new(0.95, 0.8, 0.2, 1.0));
+    lamp(1.0, l == Light::Green, Color::new(0.3, 0.85, 0.4, 1.0));
 }
 
-/// Машинка сверху: кузов, крыша, стёкла, фары.
+/// Машинка сверху: кузов, крыша, лобовое стекло.
 fn draw_car(car: &Car, ts: f32) {
     let r = car.rect(ts);
-    draw_rectangle(r.x + ts * 0.1, r.y + ts * 0.12, r.w, r.h, Color::new(0.0, 0.0, 0.0, 0.3));
+    draw_rectangle(r.x + ts * 0.08, r.y + ts * 0.1, r.w, r.h, Color::new(0.0, 0.0, 0.0, 0.18));
     draw_rectangle(r.x, r.y, r.w, r.h, car.color);
     let c = car.color;
-    let roof = Color::new(c.r * 0.75, c.g * 0.75, c.b * 0.75, 1.0);
-    let glass = Color::new(0.6, 0.85, 1.0, 1.0);
+    let roof = Color::new(c.r * 0.85, c.g * 0.85, c.b * 0.85, 1.0);
     let d = car.dir.vector().as_vec2();
     let center = r.center();
     let long = r.w.max(r.h);
     let short = r.w.min(r.h);
-    // Крыша посередине, лобовое стекло — по ходу.
     let rs = if vertical(car.dir) { vec2(short * 0.8, long * 0.4) } else { vec2(long * 0.4, short * 0.8) };
     draw_rectangle(center.x - rs.x / 2.0, center.y - rs.y / 2.0, rs.x, rs.y, roof);
     let g = center + d * long * 0.25;
     let gs = if vertical(car.dir) { vec2(short * 0.75, long * 0.1) } else { vec2(long * 0.1, short * 0.75) };
-    draw_rectangle(g.x - gs.x / 2.0, g.y - gs.y / 2.0, gs.x, gs.y, glass);
-    let side = vec2(-d.y, d.x) * short * 0.3;
-    for k in [-1.0f32, 1.0] {
-        let f = center + d * long * 0.47 + side * k;
-        draw_circle(f.x, f.y, ts * 0.08, Color::new(1.0, 1.0, 0.8, 1.0));
-    }
+    draw_rectangle(g.x - gs.x / 2.0, g.y - gs.y / 2.0, gs.x, gs.y, Color::new(0.55, 0.65, 0.72, 1.0));
 }
 
 #[cfg(test)]
@@ -273,5 +282,32 @@ mod tests {
             t += 0.05;
         }
         assert!(saw[0] && saw[1]);
+    }
+
+    /// Машинки едут только по улицам и не стоят вечно.
+    #[test]
+    fn cars_stay_on_roads_and_move() {
+        let ts = 32.0;
+        for _ in 0..20 {
+            let l = Layout::generate();
+            let mut tr = Traffic::new(&l);
+            // Машина ребёнка далеко (стоящая на дороге честно задерживает машинки).
+            let mut tank = Tank::new(vec2(-100.0, -100.0) * ts, Direction::Up, 2.0 * ts, 0.0);
+            let start: Vec<Vec2> = tr.cars.iter().map(|c| c.pos(ts)).collect();
+            let mut moved = vec![0.0f32; tr.cars.len()];
+            for _ in 0..(30 * 30) {
+                let before: Vec<Vec2> = tr.cars.iter().map(|c| c.pos(ts)).collect();
+                tank.prev_pos = tank.pos;
+                tr.step(1.0 / 30.0, &mut tank, ts);
+                for (i, c) in tr.cars.iter().enumerate() {
+                    assert!(l.road(c.from) && l.road(c.to), "машинка съехала с дороги");
+                    moved[i] += (c.pos(ts) - before[i]).length();
+                }
+            }
+            assert!(!start.is_empty());
+            for m in moved {
+                assert!(m > ts * 8.0, "машинка почти не ехала: {m}");
+            }
+        }
     }
 }

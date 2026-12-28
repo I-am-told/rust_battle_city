@@ -2,7 +2,7 @@
 //! становится полицейской машиной. В городке убегает воришка (бегает по
 //! клеткам, как мышка в салках, но медленнее машины). Догнать и коснуться
 //! или выстрелить сеткой — поймал. Воришка хитрый: пока машина далеко,
-//! бежит прятаться в парк или на детскую площадку (там видно только
+//! бежит прятаться в сквер (там видно только
 //! шевелящийся куст), подъехала близко — выбегает. Иногда воришек двое.
 //! Мини-карта в углу показывает, где машина и где воришки. Потом вопрос полицейского (читает
 //! родитель), верно — награда и домой.
@@ -16,7 +16,7 @@ use crate::ui_text::{draw_text_nice, measure_text_nice};
 use super::doctor::{caption, draw_kid};
 use super::fire::{self, Icon};
 use super::runner_show::Mover;
-use super::town::{self, Lot};
+use super::town::{self, Ground, Lot};
 
 /// Картинки-ответы полицейского.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -128,21 +128,6 @@ const HIDE_FAR: i32 = 9;
 /// Спрятавшийся выбегает, если машина ближе.
 const HIDE_NEAR: i32 = 5;
 
-/// Где можно спрятаться: парк и детская площадка (клетки).
-pub fn hide_cells() -> Vec<IVec2> {
-    let mut v = Vec::new();
-    for (t, lot) in town::lots() {
-        if matches!(lot, Lot::Park | Lot::Playground) {
-            for y in 0..town::LOT {
-                for x in 0..town::LOT {
-                    v.push(t + ivec2(x, y));
-                }
-            }
-        }
-    }
-    v
-}
-
 /// Расстояния по клеткам от `from` (-1 — не дойти).
 pub fn grid_dist(w: i32, h: i32, from: IVec2, free: &impl Fn(IVec2) -> bool) -> Vec<i32> {
     let idx = |t: IVec2| (t.x + t.y * w) as usize;
@@ -190,13 +175,14 @@ fn multi_dist(w: i32, h: i32, from: &[IVec2], free: &impl Fn(IVec2) -> bool) -> 
 
 impl Chase {
     /// Воришки — подальше от машины (`car` — клетка машины) и друг от
-    /// друга; двое — в 4 случаях из 10, тогда и времени больше.
-    pub fn new(w: i32, h: i32, car: IVec2, time: f32, free: &impl Fn(IVec2) -> bool) -> Self {
+    /// друга; двое — в 4 случаях из 10, тогда и времени больше. `town` —
+    /// городок этого выезда (по нему уже построена карта `free`).
+    pub fn new(w: i32, h: i32, car: IVec2, time: f32, town: fire::Town, free: &impl Fn(IVec2) -> bool) -> Self {
         let n = if rand::gen_range(0, 10) < 4 { 2 } else { 1 };
-        Self::with_thieves(w, h, car, time, n, free)
+        Self::with_thieves(w, h, car, time, n, town, free)
     }
 
-    pub fn with_thieves(w: i32, h: i32, car: IVec2, time: f32, n: usize, free: &impl Fn(IVec2) -> bool) -> Self {
+    pub fn with_thieves(w: i32, h: i32, car: IVec2, time: f32, n: usize, town: fire::Town, free: &impl Fn(IVec2) -> bool) -> Self {
         let dist = grid_dist(w, h, car, free);
         let cells: Vec<(IVec2, i32)> = (0..w).flat_map(|x| (0..h).map(move |y| ivec2(x, y))).map(|t| (t, dist[(t.x + t.y * w) as usize])).filter(|(_, d)| *d > 0).collect();
         let mut thieves: Vec<Thief> = Vec::new();
@@ -210,7 +196,7 @@ impl Chase {
             thieves.push(Thief { m: Mover::new(at), caught: None });
         }
         let left = time * (1.0 + 0.6 * (n as f32 - 1.0));
-        Self { town: fire::Town::quiet(), thieves, nets: Vec::new(), left, time: left, caught: None }
+        Self { town, thieves, nets: Vec::new(), left, time: left, caught: None }
     }
 
     /// Куда бежать воришке `k`: машина далеко — в парк или на площадку
@@ -222,7 +208,7 @@ impl Chase {
         let at = m.to;
         let at_d = dist[(at.x + at.y * w) as usize];
         let car_d = if at_d < 0 { 99 } else { at_d };
-        let hides = hide_cells();
+        let hides = self.town.layout.hide_cells();
         if hides.contains(&at) && car_d > HIDE_NEAR {
             return None;
         }
@@ -259,13 +245,13 @@ impl Chase {
     /// Воришка `k` спрятался: сидит в парке или на площадке, машина далеко.
     pub fn hidden(&self, k: usize, car: Vec2, ts: f32) -> bool {
         let t = &self.thieves[k];
-        t.caught.is_none() && !t.m.moving() && hide_cells().contains(&t.m.to) && (t.m.pos(ts) - car).length() > HIDE_NEAR as f32 * ts
+        t.caught.is_none() && !t.m.moving() && self.town.layout.hide_cells().contains(&t.m.to) && (t.m.pos(ts) - car).length() > HIDE_NEAR as f32 * ts
     }
 }
 
 /// Спрятавшийся воришка: куст шевелится, из него выглядывают глаза в маске.
 pub fn draw_bush(c: Vec2, ts: f32, t: f32) {
-    let sh = (t * 9.0).sin() * ts * 0.08;
+    let sh = (t * 3.0).sin() * ts * 0.05;
     let dark = Color::new(0.12, 0.42, 0.16, 1.0);
     let light = Color::new(0.28, 0.62, 0.25, 1.0);
     draw_circle(c.x + sh, c.y, ts * 0.9, dark);
@@ -291,16 +277,24 @@ pub fn draw_minimap(ch: &Chase, car: Vec2, field: Vec2, ts: f32, t: f32) {
     let o = vec2(field.x + ts * 0.2, ts * 0.4);
     draw_rectangle(o.x - 3.0, o.y - 3.0, size + 6.0, size + 6.0, Color::new(0.0, 0.0, 0.0, 0.85));
     draw_rectangle(o.x, o.y, size, size, Color::new(0.3, 0.3, 0.33, 1.0));
-    for (tile, lot) in town::lots() {
-        let p = o + tile.as_vec2() * ts * k;
-        let s = town::LOT as f32 * ts * k;
-        let col = match lot {
-            Lot::Park | Lot::Playground => Color::new(0.3, 0.7, 0.3, 1.0),
-            Lot::Square => Color::new(0.7, 0.68, 0.62, 1.0),
-            Lot::Police => Color::new(0.3, 0.45, 0.9, 1.0),
-            _ => Color::new(0.75, 0.72, 0.66, 1.0),
-        };
-        draw_rectangle(p.x, p.y, s, s, col);
+    let l = &ch.town.layout;
+    let cs = town::CELL as f32 * ts * k;
+    for y in 0..town::GRID {
+        for x in 0..town::GRID {
+            let c = ivec2(x, y);
+            let col = match l.at(c) {
+                Some(Ground::Road) => continue,
+                Some(Ground::Park) => Color::new(0.35, 0.7, 0.35, 1.0),
+                Some(Ground::Building) => Color::new(0.75, 0.72, 0.66, 1.0),
+                _ => Color::new(0.45, 0.58, 0.42, 1.0),
+            };
+            let p = o + (c * town::CELL).as_vec2() * ts * k;
+            draw_rectangle(p.x, p.y, cs + 0.5, cs + 0.5, col);
+        }
+    }
+    for b in l.buildings.iter().filter(|b| b.lot == Lot::Police) {
+        let p = o + b.tile.as_vec2() * ts * k;
+        draw_rectangle(p.x, p.y, b.size.x as f32 * ts * k, b.size.y as f32 * ts * k, Color::new(0.3, 0.45, 0.9, 1.0));
     }
     let c = o + car * k;
     draw_circle(c.x, c.y, ts * 0.22, Color::new(0.4, 0.7, 1.0, 1.0));
@@ -629,17 +623,18 @@ mod tests {
     #[test]
     fn chase_is_winnable_and_thieves_hide() {
         let (w, h) = (26, 26);
-        let solid = town::solid_tiles(w, h);
-        let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && !solid.contains(&t);
-        let fits = |t: IVec2| free(t) && free(t + ivec2(1, 0)) && free(t + ivec2(0, 1)) && free(t + ivec2(1, 1));
-        let hides = hide_cells();
         let mut caught_runs = 0;
         let mut hid_runs = 0;
         let runs = 30;
         for run in 0..runs {
+            let town = fire::Town::quiet();
+            let solid = town.layout.solid_tiles();
+            let hides = town.layout.hide_cells();
+            let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && !solid.contains(&t);
+            let fits = |t: IVec2| free(t) && free(t + ivec2(1, 0)) && free(t + ivec2(0, 1)) && free(t + ivec2(1, 1));
             let n = 1 + run % 2;
             let mut car = ivec2(12, 12);
-            let mut ch = Chase::with_thieves(w, h, car + ivec2(1, 1), 25.0, n, &free);
+            let mut ch = Chase::with_thieves(w, h, car + ivec2(1, 1), 25.0, n, town, &free);
             let dt = 1.0 / 30.0;
             let mut car_u = 0.0;
             let mut hid = false;

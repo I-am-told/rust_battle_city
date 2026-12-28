@@ -167,12 +167,10 @@ pub const QUESTIONS: [(&str, [Icon; 4]); 18] = [
 
 /// Домик: левый верхний угол в тайлах (домик — 4×4 тайла), огонь 0..1.
 pub struct House {
-    pub tile: IVec2,
+    /// Здание городка: где, какого размера, что за здание (горят только
+    /// домики и магазины).
+    pub b: town::Building,
     pub fire: f32,
-    /// Что за здание (горят только домики и магазины).
-    pub lot: Lot,
-    /// Номер участка — для разных крыш и вывесок.
-    pub i: usize,
     /// Потушили: сколько прошло (искорки). Потушенный больше не горит.
     pub out: Option<f32>,
 }
@@ -183,7 +181,6 @@ const START_FIRES: usize = 3;
 /// Новый пожар — не раньше, чем через столько секунд после прошлого.
 const NEW_FIRE_EVERY: f32 = 5.0;
 
-pub const HOUSE: i32 = town::LOT;
 /// Полного бака хватает на столько секунд струи.
 pub const TANK: f32 = 6.0;
 /// За столько секунд гидрант наполняет пустой бак.
@@ -199,6 +196,8 @@ pub struct Drop {
 }
 
 pub struct Town {
+    /// Улицы, дворы, гидранты (каждый выезд — новый городок).
+    pub layout: town::Layout,
     pub houses: Vec<House>,
     pub drops: Vec<Drop>,
     /// Пар там, куда попала вода.
@@ -217,30 +216,28 @@ pub struct Town {
     pub helped: bool,
     /// Вода в баке, 0…1.
     pub water: f32,
-    /// Машина стоит у гидранта и заправляется (гидранты — `hydrants`).
+    /// Машина стоит у гидранта и заправляется.
     pub refilling: bool,
     /// «Вода кончилась»: сколько ещё показывать.
     pub dry: f32,
 }
 
-/// Гидранты: на тротуаре в углу участка, у дороги (клетки, дробные).
-pub fn hydrants() -> Vec<Vec2> {
-    // Участки сетки 5×5: (столбец, строка) и угол участка.
-    [(0, 1, 1.0), (3, 0, 1.0), (1, 3, 1.0), (3, 3, 1.0), (4, 1, 0.0)]
-        .iter()
-        .map(|&(cx, cy, right)| {
-            let lot = town::lots()[cy * 5 + cx].0.as_vec2();
-            vec2(lot.x + if right > 0.5 { HOUSE as f32 - 0.45 } else { 0.45 }, lot.y + HOUSE as f32 - 0.45)
-        })
-        .collect()
+impl House {
+    /// Прямоугольник здания, пиксели.
+    pub fn rect(&self, ts: f32) -> Rect {
+        Rect::new(self.b.tile.x as f32 * ts, self.b.tile.y as f32 * ts, self.b.size.x as f32 * ts, self.b.size.y as f32 * ts)
+    }
+    pub fn lot(&self) -> Lot {
+        self.b.lot
+    }
 }
 
 impl Town {
-    /// Все здания городка (см. town.rs); сначала горят три домика или
-    /// магазина.
+    /// Новый городок (town.rs); сначала горят три домика или магазина.
     pub fn new(time: f32) -> Self {
-        let mut houses: Vec<House> = town::lots().into_iter().enumerate().filter(|(_, (_, lot))| lot.solid()).map(|(i, (tile, lot))| House { tile, fire: 0.0, lot, i, out: None }).collect();
-        let mut idx: Vec<usize> = (0..houses.len()).filter(|&i| houses[i].lot.burns()).collect();
+        let layout = town::Layout::generate();
+        let mut houses: Vec<House> = layout.buildings.iter().map(|b| House { b: b.clone(), fire: 0.0, out: None }).collect();
+        let mut idx: Vec<usize> = (0..houses.len()).filter(|&i| houses[i].lot().burns()).collect();
         for i in (1..idx.len()).rev() {
             idx.swap(i, rand::gen_range(0, i + 1));
         }
@@ -248,6 +245,7 @@ impl Town {
             houses[i].fire = 0.6;
         }
         Self {
+            layout,
             houses,
             drops: Vec::new(),
             steam: Vec::new(),
@@ -265,7 +263,7 @@ impl Town {
 
     /// Ближайший гидрант к точке `c` (пиксели) — центр, пиксели.
     pub fn nearest_hydrant(&self, c: Vec2, ts: f32) -> Vec2 {
-        hydrants().into_iter().map(|h| h * ts).min_by(|a, b| (*a - c).length().total_cmp(&(*b - c).length())).unwrap_or(c)
+        self.layout.hydrants.iter().map(|h| *h * ts).min_by(|a, b| (*a - c).length().total_cmp(&(*b - c).length())).unwrap_or(c)
     }
 
     /// Бак: струя тратит воду, у гидранта — заправка. `spraying` — держат
@@ -319,7 +317,7 @@ impl Town {
     /// Шаг: капли летят и гасят; иногда начинается новый пожар.
     /// Возвращает, начался ли новый пожар.
     pub fn step(&mut self, dt: f32, ts: f32) -> bool {
-        let rect = |h: &House| Rect::new(h.tile.x as f32 * ts, h.tile.y as f32 * ts, HOUSE as f32 * ts, HOUSE as f32 * ts);
+        let rect = |h: &House| h.rect(ts);
         for d in self.drops.iter_mut() {
             d.pos += d.vel * dt;
             d.life -= dt;
@@ -354,7 +352,7 @@ impl Town {
                 self.next_fire = self.next_fire.min(1.5);
             }
             if self.pending > 0 && self.next_fire <= 0.0 && self.burning() < START_FIRES {
-                let calm: Vec<usize> = (0..self.houses.len()).filter(|&i| self.houses[i].lot.burns() && self.houses[i].fire <= 0.0 && self.houses[i].out.is_none()).collect();
+                let calm: Vec<usize> = (0..self.houses.len()).filter(|&i| self.houses[i].lot().burns() && self.houses[i].fire <= 0.0 && self.houses[i].out.is_none()).collect();
                 if calm.is_empty() {
                     self.pending = 0;
                 } else {
@@ -387,14 +385,16 @@ impl Town {
 
 /// Городок: улицы и здания (town.rs), огонь и дым, капли, пар.
 pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
-    town::draw_ground(field, ts, t);
+    town::draw_ground(&town.layout, field, ts);
     for h in &town.houses {
-        let (x, y, s) = (h.tile.x as f32 * ts, h.tile.y as f32 * ts, HOUSE as f32 * ts);
-        town::draw_building(h.lot, x, y, s, h.i, ts);
+        let r = h.rect(ts);
+        town::draw_building(&h.b, r, ts);
+        // Огонь и дымок — по меньшей стороне здания.
+        let (x, y, s) = (r.x + (r.w - r.w.min(r.h)) / 2.0, r.y + (r.h - r.w.min(r.h)) / 2.0, r.w.min(r.h));
         if h.fire > 0.0 {
             // Крыша в саже, сверху огонь.
-            draw_rectangle(x + s * 0.15, y + s * 0.15, s * 0.7, s * 0.6, Color::new(0.15, 0.1, 0.08, 0.45 * h.fire.min(1.0) + 0.2));
-            draw_fire(vec2(x + s * 0.5, y + s * 0.7), s * (0.5 + 0.6 * h.fire), h.fire, t + x * 0.01);
+            draw_rectangle(r.x + ts * 0.25, r.y + ts * 0.25, r.w - ts * 0.5, r.h - ts * 0.5, Color::new(0.15, 0.1, 0.08, 0.45 * h.fire.min(1.0) + 0.2));
+            draw_fire(vec2(x + s * 0.5, y + s * 0.7), s * (0.6 + 0.6 * h.fire), h.fire, t + x * 0.01);
         } else if let Some(o) = h.out {
             // Потушили: белый дымок вверх и звёздочки.
             if o < 1.5 {
@@ -410,8 +410,11 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
             }
         }
     }
-    for h in hydrants() {
-        draw_hydrant(h * ts, ts);
+    // Гидранты — только у пожарного (полицейскому и врачу они ни к чему).
+    if town.left > 0.0 || town.done.is_some() {
+        for h in &town.layout.hydrants {
+            draw_hydrant(*h * ts, ts);
+        }
     }
     for d in &town.drops {
         draw_circle(d.pos.x, d.pos.y, ts * 0.18, Color::new(0.45, 0.75, 1.0, 0.9));
@@ -518,7 +521,7 @@ pub fn draw_hint_arrow(town: &Town, from: Vec2, ts: f32, t: f32) {
         draw_arrow(from, town.nearest_hydrant(from, ts), ts, t);
         return;
     }
-    let centre = |h: &House| (h.tile.as_vec2() + HOUSE as f32 / 2.0) * ts;
+    let centre = |h: &House| h.rect(ts).center();
     let Some(h) = town.houses.iter().filter(|h| h.fire > 0.0).min_by(|a, b| (centre(a) - from).length().total_cmp(&(centre(b) - from).length())) else { return };
     draw_arrow(from, centre(h), ts, t);
 }
@@ -957,31 +960,18 @@ pub fn icon_caption(icon: Icon, c: Vec2, width: f32, alpha: f32) {
 mod tests {
     use super::*;
 
-    /// К каждому гидранту можно подъехать по дороге так, чтобы он заправил.
+    /// Гидранты — во дворе (не на дороге и не на здании), и с дороги рядом
+    /// до них достаёт шланг.
     #[test]
     fn hydrants_reachable() {
-        let (w, h) = (26, 26);
-        let solid = town::solid_tiles(w, h);
-        let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && !solid.contains(&t);
-        let fits = |t: IVec2| free(t) && free(t + ivec2(1, 0)) && free(t + ivec2(0, 1)) && free(t + ivec2(1, 1));
-        let start = ivec2(12, 12);
-        let mut seen = vec![start];
-        let mut i = 0;
-        while i < seen.len() {
-            let c = seen[i];
-            for d in [ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1)] {
-                let n = c + d;
-                if fits(n) && !seen.contains(&n) {
-                    seen.push(n);
-                }
+        for _ in 0..100 {
+            let l = town::Layout::generate();
+            for hy in &l.hydrants {
+                let cell = (*hy / town::CELL as f32).floor().as_ivec2();
+                assert_eq!(l.at(cell), Some(town::Ground::Yard), "{hy}");
+                let ok = (0..town::GRID * town::GRID).map(|i| ivec2(i % town::GRID, i / town::GRID)).filter(|c| l.road(*c)).any(|c| ((c * town::CELL).as_vec2() + vec2(1.0, 1.0) - *hy).length() < HYDRANT_REACH - 0.2);
+                assert!(ok, "к гидранту {hy} не подъехать");
             }
-            i += 1;
-        }
-        for hy in hydrants() {
-            // Гидрант — на участке (не на дороге).
-            assert!(town::lots().iter().any(|(t, _)| Rect::new(t.x as f32, t.y as f32, HOUSE as f32, HOUSE as f32).contains(hy)), "{hy}");
-            let ok = seen.iter().any(|c| (c.as_vec2() + vec2(1.0, 1.0) - hy).length() < HYDRANT_REACH - 0.2);
-            assert!(ok, "к гидранту {hy} не подъехать");
         }
     }
 
@@ -991,7 +981,15 @@ mod tests {
     fn tank_drains_and_refills() {
         let ts = 32.0;
         let mut town = Town::quiet();
-        let far = vec2(12.0, 12.0) * ts;
+        // Точка подальше от всех гидрантов.
+        let far = (0..26 * 26)
+            .map(|i| vec2((i % 26) as f32, (i / 26) as f32))
+            .max_by(|a, b| {
+                let d = |p: &Vec2| town.layout.hydrants.iter().map(|h| (*h - *p).length()).fold(f32::MAX, f32::min);
+                d(a).total_cmp(&d(b))
+            })
+            .unwrap()
+            * ts;
         let mut sprayed = 0.0;
         for _ in 0..600 {
             if town.tank(far, true, 0.02, ts) {
@@ -1000,7 +998,7 @@ mod tests {
         }
         assert!((sprayed - TANK).abs() < 0.1, "{sprayed}");
         assert!(town.water <= 0.0 && town.dry > 0.0);
-        let near = hydrants()[0] * ts + vec2(ts, 0.0);
+        let near = town.layout.hydrants[0] * ts + vec2(ts * 0.5, 0.0);
         let mut t = 0.0;
         while town.water < 1.0 && t < 10.0 {
             town.tank(near, false, 0.02, ts);
