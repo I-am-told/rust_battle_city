@@ -592,6 +592,84 @@ fn wrap(text: &str, max: usize) -> Vec<String> {
     lines
 }
 
+/// «Проведи танком»: вопрос, точки (в клетках поля), замкнуть ли (в конце
+/// — обратно в A), что получилось.
+pub struct Drawing {
+    pub title: &'static str,
+    pub points: &'static [(f32, f32)],
+    pub closed: bool,
+    pub done: &'static str,
+}
+
+const fn dr(title: &'static str, points: &'static [(f32, f32)], closed: bool, done: &'static str) -> Drawing {
+    Drawing { title, points, closed, done }
+}
+
+/// Танк едет по клеткам (вверх-вниз, влево-вправо), а линия рисуется
+/// прямо от точки к точке — доехал до точки, отрезок готов.
+pub const DRAWINGS: [Drawing; 12] = [
+    dr("Проведи отрезок AB", &[(5.0, 9.0), (21.0, 17.0)], false, "Отрезок AB: у него два конца"),
+    dr("Проведи отрезок AB", &[(6.0, 20.0), (20.0, 7.0)], false, "Отрезок AB: у него два конца"),
+    dr("Проведи ломаную ABCD", &[(4.0, 18.0), (9.0, 8.0), (15.0, 18.0), (21.0, 8.0)], false, "Ломаная из трёх отрезков"),
+    dr("Проведи ломаную ABCDE", &[(4.0, 9.0), (8.0, 19.0), (13.0, 9.0), (18.0, 19.0), (22.0, 9.0)], false, "Ломаная из четырёх отрезков"),
+    dr("Нарисуй треугольник ABC", &[(13.0, 6.0), (21.0, 20.0), (5.0, 20.0)], true, "Треугольник: 3 стороны, 3 вершины"),
+    dr("Нарисуй квадрат ABCD", &[(7.0, 7.0), (19.0, 7.0), (19.0, 19.0), (7.0, 19.0)], true, "Квадрат: 4 равные стороны, 4 прямых угла"),
+    dr("Нарисуй прямоугольник ABCD", &[(4.0, 9.0), (22.0, 9.0), (22.0, 18.0), (4.0, 18.0)], true, "Прямоугольник: 4 прямых угла"),
+    dr("Нарисуй прямой угол ABC", &[(6.0, 6.0), (6.0, 20.0), (20.0, 20.0)], false, "Прямой угол ABC, вершина — B"),
+    dr("Нарисуй острый угол ABC", &[(20.0, 6.0), (5.0, 19.0), (21.0, 19.0)], false, "Острый угол ABC: меньше прямого"),
+    dr("Нарисуй тупой угол ABC", &[(4.0, 8.0), (13.0, 18.0), (22.0, 18.0)], false, "Тупой угол ABC: больше прямого"),
+    dr("Нарисуй трапецию ABCD", &[(9.0, 8.0), (17.0, 8.0), (22.0, 19.0), (4.0, 19.0)], true, "Трапеция: AB и DC параллельны"),
+    dr("Замкни ломаную ABCDE", &[(13.0, 6.0), (21.0, 12.0), (18.0, 21.0), (8.0, 21.0), (5.0, 12.0)], true, "Замкнутая ломаная: пришли туда, откуда начали"),
+];
+
+const LETTERS: [&str; 6] = ["A", "B", "C", "D", "E", "F"];
+
+impl Drawing {
+    /// По порядку, куда доехать (у замкнутой — в конце снова A), в пикселях.
+    pub fn route(&self, ts: f32) -> Vec<Vec2> {
+        let mut v: Vec<Vec2> = self.points.iter().map(|(x, y)| vec2(*x, *y) * ts).collect();
+        if self.closed {
+            v.push(v[0]);
+        }
+        v
+    }
+}
+
+/// Поле «Проведи танком»: вопрос, точки с буквами, след танка, готовые
+/// отрезки; следующая точка мигает. `done` — сколько точек маршрута
+/// пройдено, `finished` — всё готово (зелёным и что получилось).
+pub fn draw_drawing(i: usize, done: usize, trail: &[Vec2], finished: bool, field: Vec2, ts: f32, t: f32) {
+    let d = &DRAWINGS[i];
+    let route = d.route(ts);
+    text_fit(d.title, vec2(field.x / 2.0, ts * 1.0), field.x * 0.92, 48.0, WHITE);
+    // След танка — тонкий и бледный.
+    for w in trail.windows(2) {
+        draw_line(w[0].x, w[0].y, w[1].x, w[1].y, ts * 0.12, Color::new(0.6, 0.7, 1.0, 0.25));
+    }
+    let col = if finished { GREEN_INK } else { INK };
+    for k in 1..done.min(route.len()) {
+        let (a, b) = (route[k - 1], route[k]);
+        draw_line(a.x, a.y, b.x, b.y, ts * 0.3, col);
+    }
+    for (k, p) in d.points.iter().enumerate() {
+        let c = vec2(p.0, p.1) * ts;
+        let reached = k < done;
+        let next = !finished && (k == done || (done == route.len() - 1 && d.closed && k == 0));
+        if next {
+            let pulse = 0.5 + 0.5 * (t * 6.0).sin();
+            draw_circle(c.x, c.y, ts * (0.9 + 0.4 * pulse), Color::new(1.0, 1.0, 0.5, 0.35));
+        }
+        draw_circle(c.x, c.y, ts * 0.45, if reached { col } else { WHITE });
+        // Буква — снаружи фигуры (от центра точек).
+        let mid = d.points.iter().fold(Vec2::ZERO, |m, q| m + vec2(q.0, q.1)) / d.points.len() as f32 * ts;
+        let out = (c - mid).normalize_or(vec2(0.0, -1.0));
+        text_fit(LETTERS[k], c + out * ts * 1.3, ts * 2.0, 44.0, WHITE);
+    }
+    if finished {
+        text_fit(d.done, vec2(field.x / 2.0, ts * 3.0), field.x * 0.92, 44.0, GREEN);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -612,6 +690,43 @@ mod tests {
                 assert!(a[0].1, "задание {i}: верный должен быть первым");
             }
         }
+    }
+
+    #[test]
+    fn drawings_fit_and_are_right() {
+        for (i, d) in DRAWINGS.iter().enumerate() {
+            assert!(d.points.len() >= 2 && d.points.len() <= LETTERS.len(), "рисунок {i}");
+            // Ниже заголовка, внутри поля 26×26 (танк доезжает центром).
+            for (x, y) in d.points {
+                assert!((2.0..=24.0).contains(x) && (5.0..=24.0).contains(y), "рисунок {i}: точка {x},{y}");
+            }
+            for (k, a) in d.points.iter().enumerate() {
+                for b in &d.points[k + 1..] {
+                    assert!(vec2(a.0 - b.0, a.1 - b.1).length() >= 5.0, "рисунок {i}: точки слишком близко");
+                }
+            }
+        }
+        let angle = |i: usize| {
+            let p: Vec<Vec2> = DRAWINGS[i].points.iter().map(|(x, y)| vec2(*x, *y)).collect();
+            (p[0] - p[1]).angle_between(p[2] - p[1]).abs().to_degrees()
+        };
+        assert!((angle(7) - 90.0).abs() < 0.01);
+        assert!(angle(8) < 75.0);
+        assert!(angle(9) > 105.0 && angle(9) < 180.0);
+        // Квадрат — равные стороны и прямые углы; трапеция — ровно одна пара
+        // параллельных сторон.
+        let sides = |i: usize| {
+            let p = DRAWINGS[i].points;
+            (0..p.len()).map(|k| vec2(p[(k + 1) % p.len()].0 - p[k].0, p[(k + 1) % p.len()].1 - p[k].1)).collect::<Vec<_>>()
+        };
+        let sq = sides(5);
+        assert!(sq.iter().all(|s| (s.length() - sq[0].length()).abs() < 0.01));
+        assert!((0..4).all(|k| sq[k].dot(sq[(k + 1) % 4]).abs() < 0.01));
+        let rect = sides(6);
+        assert!((0..4).all(|k| rect[k].dot(rect[(k + 1) % 4]).abs() < 0.01));
+        let tr = sides(10);
+        let par = (0..4).flat_map(|a| (a + 1..4).map(move |b| (a, b))).filter(|(a, b)| tr[*a].perp_dot(tr[*b]).abs() < 0.01).count();
+        assert_eq!(par, 1);
     }
 
     #[test]

@@ -46,6 +46,7 @@ use crate::sound::Sfx;
 use super::quiz::{self, Question, View};
 use super::worlds::{self, Decor, Place};
 use super::doctor;
+use super::geometry;
 use super::fire::{self, Town, HOUSE};
 use super::police::{self, Chase};
 use super::state::{player_color, Game};
@@ -62,6 +63,8 @@ const SOLVED_PAUSE: f32 = 3.4;
 const DOCTOR_PAUSE: f32 = 2.2;
 /// За сколько секунд танк затягивает в дыру.
 const SUCK: f32 = 1.8;
+/// «Проведи танком»: сколько секунд показываем готовый рисунок.
+const DRAW_ADMIRE: f32 = 2.5;
 /// К этому времени дыра закрывает весь экран.
 const FILL: f32 = 3.0;
 /// Радиус пузыря-ответа, тайлов.
@@ -124,6 +127,11 @@ struct Task {
     from: Vec2,
     /// На каком пузыре стоит танк (подсветка: «теперь стреляй»).
     over: Option<usize>,
+    /// «Проведи танком»: сколько точек маршрута пройдено, след танка и
+    /// сколько любуемся готовым рисунком.
+    done: usize,
+    trail: Vec<Vec2>,
+    admire: Option<f32>,
 }
 
 struct Answer {
@@ -429,6 +437,30 @@ impl Game {
                         }
                         task.over = None;
                     }
+                    // «Проведи танком»: доехал до следующей точки — отрезок
+                    // готов; всё — 2 с любуемся рисунком, потом дыра.
+                    if let Question::Draw(i) = task.question {
+                        if task.trail.last().is_none_or(|p| (*p - tc).length() > ts * 0.3) && task.trail.len() < 2000 {
+                            task.trail.push(tc);
+                        }
+                        let route = geometry::DRAWINGS[i].route(ts);
+                        if task.done < route.len() && (route[task.done] - tc).length() < ts * 1.1 {
+                            task.done += 1;
+                            self.sfx.push(if task.done == route.len() { Sfx::LifeUp } else { Sfx::BonusPickup });
+                            if task.done == route.len() {
+                                task.admire = Some(0.0);
+                                self.medal_fx.push((vec2(field.x / 2.0, field.y * 0.55), 0.0));
+                            }
+                        }
+                        if let Some(a) = &mut task.admire {
+                            *a += dt;
+                            if *a >= DRAW_ADMIRE {
+                                task.solved = Some(0.0);
+                                task.hole = route[route.len() - 1];
+                                task.from = tc;
+                            }
+                        }
+                    }
                     // Чтение: засчитывает родитель своим выстрелом.
                     if matches!(task.question, Question::Read(_)) && parent_fire {
                         task.solved = Some(0.0);
@@ -705,7 +737,7 @@ impl Game {
             .zip(spots)
             .map(|((view, correct), s)| Answer { view, correct, pos: s * ts, popped: None })
             .collect();
-        Task { question, answers, solved: None, hole: Vec2::ZERO, from: Vec2::ZERO, over: None }
+        Task { question, answers, solved: None, hole: Vec2::ZERO, from: Vec2::ZERO, over: None, done: 0, trail: Vec::new(), admire: None }
     }
 
     /// Новая планета: вид, кратеры/ураганы, узор, бонусы.
@@ -907,6 +939,9 @@ impl Game {
                     draw_circle(p.x, p.y, sz * 0.6, Color::new(1.0, 1.0, 1.0, b));
                 }
                 draw_task(task, trip.t, field, ts, self.hint, false);
+                if let Question::Draw(i) = task.question {
+                    geometry::draw_drawing(i, task.done, &task.trail, task.admire.is_some(), field, ts, trip.t);
+                }
                 match task.solved {
                     None => trip.tank.draw(),
                     Some(s) => {

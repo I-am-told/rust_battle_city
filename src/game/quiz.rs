@@ -147,6 +147,9 @@ pub enum Question {
     Police(usize),
     /// Геометрия и измерения: номер из `geometry::TASKS`.
     Geo(usize),
+    /// «Проведи танком»: номер из `geometry::DRAWINGS` (ответов нет —
+    /// надо объехать точки по порядку; рисует rocket.rs).
+    Draw(usize),
 }
 
 /// Что нарисовано в пузыре-ответе.
@@ -186,6 +189,7 @@ pub fn key(q: &Question) -> String {
         Question::Fire(i) => format!("fire{i}"),
         Question::Police(i) => format!("pol{i}"),
         Question::Geo(i) => format!("g{i}"),
+        Question::Draw(i) => format!("p{i}"),
     }
 }
 
@@ -215,6 +219,7 @@ pub fn rocket_keys(math_max: u32) -> Vec<String> {
     v.extend((0..ANIMALS.len()).map(|i| format!("d{i}")));
     v.extend((0..FOODS.len()).map(|i| format!("f{i}")));
     v.extend((0..geometry::TASKS.len()).map(|i| format!("g{i}")));
+    v.extend((0..geometry::DRAWINGS.len()).map(|i| format!("p{i}")));
     v
 }
 
@@ -304,8 +309,8 @@ pub fn doctor_step(case: usize, step: u8) -> (Question, Vec<(View, bool)>) {
 /// Новое задание и 4 ответа (вид, верный ли) в случайном порядке.
 fn one_quiz(math_max: u32) -> (Question, Vec<(View, bool)>) {
     // Примерно поровну математика, английский, «Сколько?», чтение,
-    // геометрия; чуть реже месяцы.
-    let (q, mut answers) = match rand::gen_range(0, 14) {
+    // геометрия; чуть реже месяцы и «Проведи танком».
+    let (q, mut answers) = match rand::gen_range(0, 15) {
         0..=1 => math(math_max),
         2..=3 => english(),
         4..=5 => count(),
@@ -319,7 +324,8 @@ fn one_quiz(math_max: u32) -> (Question, Vec<(View, bool)>) {
         7..=8 => (Question::Read(rand::gen_range(0, READ.len())), Vec::new()),
         9..=10 => choose(true),
         11 => choose(false),
-        _ => geo(),
+        12..=13 => geo(),
+        _ => (Question::Draw(rand::gen_range(0, geometry::DRAWINGS.len())), Vec::new()),
     };
     shuffle(&mut answers);
     (q, answers)
@@ -769,6 +775,8 @@ pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f3
             }
         }
         Question::Geo(i) => geometry::draw_task(i, solved, field, ts, &|q| title(q, field, ts)),
+        // Точки, след и отрезки рисует ракета (там видно, куда доехал танк).
+        Question::Draw(_) => {}
         Question::Food { fruit, right } => {
             title(if fruit { "Выбери фрукт" } else { "Выбери овощ" }, field, ts);
             if solved {
@@ -1292,7 +1300,7 @@ mod tests {
     fn rocket_one_right_answer() {
         for _ in 0..20000 {
             let (q, a) = one_quiz(7);
-            if matches!(q, Question::Read(_)) {
+            if matches!(q, Question::Read(_) | Question::Draw(_)) {
                 assert!(a.is_empty());
                 continue;
             }
