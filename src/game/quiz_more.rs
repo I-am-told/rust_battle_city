@@ -11,7 +11,7 @@ use macroquad::prelude::*;
 
 /// Вопросы «Сколько?» и ответы. Для цветка число лепестков случайное
 /// (ответ берётся из задания).
-pub const COUNT: [(&str, u32); 15] = [
+pub const COUNT: [(&str, u32); 30] = [
     ("Сколько лапок у паука?", 8),
     ("Сколько лапок у жука?", 6),
     ("Сколько лап у кошки?", 4),
@@ -29,7 +29,26 @@ pub const COUNT: [(&str, u32); 15] = [
     // Тот же вопрос, но верблюд одногорбый (дромадер): ребёнок должен
     // смотреть на картинку, а не отвечать по памяти.
     ("Сколько горбов у верблюда?", 1),
+    // 15–29.
+    ("Сколько лап у собаки?", 4),
+    ("Сколько колёс у велосипеда?", 2),
+    ("Сколько колёс у машины?", 4),
+    ("Сколько лучей у звезды?", 5),
+    ("Сколько ножек у стула?", 4),
+    ("Сколько лап у утки?", 2),
+    ("Сколько колёс у самоката?", 2),
+    ("Сколько ног у муравья?", 6),
+    ("Сколько крыльев у птицы?", 2),
+    ("Сколько точек у божьей коровки?", 0),
+    ("Сколько шариков?", 0),
+    ("Сколько хвостов у кошки?", 1),
+    ("Сколько свечек на торте?", 0),
+    ("Сколько клешней у рака?", 2),
+    ("Сколько ножек у табуретки?", 3),
 ];
+
+/// Вопросы, где число на картинке случайное (номер, от, до).
+pub const RANDOM_N: [(usize, u32, u32); 4] = [(FLOWER, 4, 8), (24, 2, 7), (25, 2, 7), (27, 1, 7)];
 
 /// Номер вопроса про цветок (лепестков — случайно 4–8).
 pub const FLOWER: usize = 11;
@@ -329,6 +348,175 @@ pub fn draw_count(i: usize, n: u32, c: Vec2, s: f32, t: f32) {
             draw_ellipse(c.x + s * 0.38, c.y - s * 0.24, s * 0.09, s * 0.05, 0.0, col);
             draw_circle(c.x + s * 0.38, c.y - s * 0.26, s * 0.018, BLACK);
             draw_line(c.x - s * 0.3, c.y + s * 0.03, c.x - s * 0.36, c.y + s * 0.2, s * 0.025, col);
+        }
+        15 => {
+            // Собака сбоку: 4 лапы.
+            let fur = Color::new(0.75, 0.55, 0.3, 1.0);
+            for x in [-0.22f32, -0.12, 0.12, 0.22] {
+                draw_rectangle(c.x + x * s - s * 0.025, c.y + s * 0.08, s * 0.05, s * 0.25, fur);
+            }
+            draw_ellipse(c.x, c.y + s * 0.05, s * 0.3, s * 0.12, 0.0, fur);
+            draw_circle(c.x + s * 0.3, c.y - s * 0.1, s * 0.12, fur);
+            draw_ellipse(c.x + s * 0.24, c.y - s * 0.12, s * 0.05, s * 0.1, 20.0, Color::new(0.5, 0.35, 0.2, 1.0));
+            draw_circle(c.x + s * 0.42, c.y - s * 0.08, s * 0.03, BLACK);
+            eyes(p(0.32, -0.14), s * 0.025, s * 0.04);
+            draw_line(c.x - s * 0.28, c.y, c.x - s * 0.4, c.y - s * 0.15 + (t * 8.0).sin() * s * 0.03, s * 0.04, fur);
+        }
+        16 | 21 => {
+            // Велосипед (16) или самокат (21): 2 колеса.
+            let w = Color::new(0.2, 0.2, 0.22, 1.0);
+            let frame = if i == 16 { Color::new(0.9, 0.2, 0.2, 1.0) } else { Color::new(0.2, 0.6, 0.95, 1.0) };
+            for x in [-0.25f32, 0.25] {
+                draw_circle_lines(c.x + x * s, c.y + s * 0.15, s * 0.15, s * 0.03, w);
+                draw_circle(c.x + x * s, c.y + s * 0.15, s * 0.02, w);
+            }
+            if i == 16 {
+                draw_line(c.x - s * 0.25, c.y + s * 0.15, c.x, c.y - s * 0.05, s * 0.03, frame);
+                draw_line(c.x, c.y - s * 0.05, c.x + s * 0.25, c.y + s * 0.15, s * 0.03, frame);
+                draw_line(c.x, c.y - s * 0.05, c.x + s * 0.2, c.y - s * 0.12, s * 0.03, frame);
+                draw_line(c.x + s * 0.2, c.y - s * 0.12, c.x + s * 0.25, c.y + s * 0.15, s * 0.03, frame);
+                draw_rectangle(c.x - s * 0.07, c.y - s * 0.1, s * 0.12, s * 0.04, BLACK);
+            } else {
+                draw_rectangle(c.x - s * 0.27, c.y + s * 0.06, s * 0.5, s * 0.05, frame);
+                draw_line(c.x + s * 0.22, c.y + s * 0.08, c.x + s * 0.18, c.y - s * 0.3, s * 0.03, frame);
+                draw_line(c.x + s * 0.1, c.y - s * 0.3, c.x + s * 0.26, c.y - s * 0.3, s * 0.03, frame);
+            }
+        }
+        17 => {
+            // Машина сверху: 4 колеса.
+            for (x, y) in [(-0.2f32, -0.22f32), (0.2, -0.22), (-0.2, 0.22), (0.2, 0.22)] {
+                draw_rectangle(c.x + x * s - s * 0.05, c.y + y * s - s * 0.08, s * 0.1, s * 0.16, Color::new(0.15, 0.15, 0.15, 1.0));
+            }
+            draw_rectangle(c.x - s * 0.15, c.y - s * 0.35, s * 0.3, s * 0.7, Color::new(0.2, 0.5, 0.95, 1.0));
+            draw_rectangle(c.x - s * 0.12, c.y - s * 0.2, s * 0.24, s * 0.1, Color::new(0.6, 0.85, 1.0, 1.0));
+            draw_rectangle(c.x - s * 0.12, c.y + s * 0.12, s * 0.24, s * 0.08, Color::new(0.6, 0.85, 1.0, 1.0));
+        }
+        18 => {
+            // Звезда: 5 лучей.
+            let gold = Color::new(1.0, 0.82, 0.2, 1.0);
+            for k in 0..5 {
+                let a = -std::f32::consts::FRAC_PI_2 + k as f32 / 5.0 * std::f32::consts::TAU;
+                let tip = c + Vec2::from_angle(a) * s * 0.38;
+                draw_triangle(tip, c + Vec2::from_angle(a - 0.63) * s * 0.15, c + Vec2::from_angle(a + 0.63) * s * 0.15, gold);
+            }
+            draw_circle(c.x, c.y, s * 0.15, gold);
+        }
+        19 | 29 => {
+            // Стул (19, 4 ножки) или табуретка (29, 3 ножки) — немного сверху.
+            let wood = Color::new(0.65, 0.42, 0.22, 1.0);
+            let dark = Color::new(0.5, 0.3, 0.15, 1.0);
+            let legs: &[(f32, f32)] = if i == 19 { &[(-0.24, 0.0), (0.24, 0.0), (-0.08, -0.06), (0.08, -0.06)] } else { &[(-0.2, 0.0), (0.2, 0.0), (0.0, -0.08)] };
+            for (x, y) in legs {
+                draw_line(c.x + x * s, c.y + y * s, c.x + x * s, c.y + (y + 0.35) * s, s * 0.04, dark);
+            }
+            draw_ellipse(c.x, c.y - s * 0.04, s * 0.26, s * 0.08, 0.0, wood);
+            if i == 19 {
+                draw_rectangle(c.x - s * 0.2, c.y - s * 0.42, s * 0.4, s * 0.06, wood);
+                for x in [-0.18f32, 0.14] {
+                    draw_rectangle(c.x + x * s, c.y - s * 0.42, s * 0.04, s * 0.36, wood);
+                }
+            }
+        }
+        20 => {
+            // Утка сбоку: 2 лапы.
+            let y = Color::new(1.0, 0.85, 0.2, 1.0);
+            let o = Color::new(1.0, 0.55, 0.1, 1.0);
+            for x in [-0.06f32, 0.06] {
+                draw_line(c.x + x * s, c.y + s * 0.12, c.x + x * s, c.y + s * 0.3, s * 0.03, o);
+                draw_triangle(p(x - 0.06, 0.32), p(x + 0.08, 0.32), p(x, 0.28), o);
+            }
+            draw_ellipse(c.x, c.y + s * 0.03, s * 0.25, s * 0.14, 0.0, y);
+            draw_circle(c.x + s * 0.2, c.y - s * 0.15, s * 0.11, y);
+            draw_triangle(p(0.29, -0.15), p(0.42, -0.12), p(0.29, -0.1), o);
+            eyes(p(0.22, -0.18), s * 0.02, s * 0.0);
+        }
+        22 => {
+            // Муравей сверху: 6 ног.
+            let col = Color::new(0.35, 0.18, 0.12, 1.0);
+            for side in [-1.0f32, 1.0] {
+                for k in 0..3 {
+                    let y = -0.06 + k as f32 * 0.08;
+                    limb(p(side * 0.04, y), p(side * 0.18, y - 0.06), p(side * 0.3, y + 0.06), s * 0.025, col);
+                }
+            }
+            draw_circle(c.x, c.y - s * 0.2, s * 0.08, col);
+            draw_circle(c.x, c.y, s * 0.07, col);
+            draw_ellipse(c.x, c.y + s * 0.2, s * 0.1, s * 0.13, 0.0, col);
+            draw_line(c.x - s * 0.03, c.y - s * 0.27, c.x - s * 0.1, c.y - s * 0.38, s * 0.015, col);
+            draw_line(c.x + s * 0.03, c.y - s * 0.27, c.x + s * 0.1, c.y - s * 0.38, s * 0.015, col);
+        }
+        23 => {
+            // Птица в полёте спереди: 2 крыла.
+            let col = Color::new(0.3, 0.55, 0.95, 1.0);
+            let flap = (t * 6.0).sin() * 0.06;
+            for k in [-1.0f32, 1.0] {
+                draw_triangle(p(k * 0.05, -0.02), p(k * 0.42, -0.18 + flap), p(k * 0.38, 0.06), col);
+            }
+            draw_ellipse(c.x, c.y, s * 0.08, s * 0.14, 0.0, col);
+            draw_circle(c.x, c.y - s * 0.15, s * 0.07, col);
+            draw_triangle(p(-0.025, -0.12), p(0.025, -0.12), p(0.0, -0.06), Color::new(1.0, 0.6, 0.1, 1.0));
+        }
+        24 => {
+            // Божья коровка: n точек.
+            draw_circle(c.x, c.y - s * 0.26, s * 0.1, BLACK);
+            draw_circle(c.x, c.y, s * 0.28, Color::new(0.9, 0.15, 0.1, 1.0));
+            draw_line(c.x, c.y - s * 0.28, c.x, c.y + s * 0.28, s * 0.02, BLACK);
+            let spots = [(-0.12, -0.12), (0.12, -0.12), (-0.15, 0.03), (0.15, 0.03), (-0.1, 0.17), (0.1, 0.17), (0.0, 0.08)];
+            for (x, y) in spots.iter().take(n as usize) {
+                draw_circle(c.x + x * s, c.y + y * s, s * 0.045, BLACK);
+            }
+        }
+        25 => {
+            // Связка шариков: n штук.
+            let cols = [Color::new(0.95, 0.25, 0.3, 1.0), Color::new(0.3, 0.6, 1.0, 1.0), Color::new(1.0, 0.8, 0.2, 1.0), Color::new(0.4, 0.85, 0.4, 1.0)];
+            let hand = p(0.0, 0.42);
+            for k in 0..n {
+                let a = -std::f32::consts::FRAC_PI_2 + (k as f32 - (n as f32 - 1.0) / 2.0) * 0.32;
+                let b = hand + Vec2::from_angle(a) * s * 0.6;
+                draw_line(hand.x, hand.y, b.x, b.y + s * 0.1, 1.5, Color::new(0.8, 0.8, 0.8, 1.0));
+                draw_ellipse(b.x, b.y, s * 0.08, s * 0.1, 0.0, cols[k as usize % cols.len()]);
+            }
+        }
+        26 => {
+            // Кошка сзади: хвост — 1.
+            let fur = Color::new(0.55, 0.55, 0.6, 1.0);
+            draw_ellipse(c.x, c.y + s * 0.12, s * 0.2, s * 0.2, 0.0, fur);
+            draw_circle(c.x, c.y - s * 0.17, s * 0.13, fur);
+            draw_triangle(p(-0.12, -0.22), p(-0.04, -0.26), p(-0.12, -0.34), fur);
+            draw_triangle(p(0.12, -0.22), p(0.04, -0.26), p(0.12, -0.34), fur);
+            let sway = (t * 2.0).sin() * 0.05;
+            let mut prev = p(0.15, 0.25);
+            for k in 1..=6 {
+                let u = k as f32 / 6.0;
+                let q = p(0.15 + u * 0.15 + sway * u, 0.25 - u * 0.35);
+                draw_line(prev.x, prev.y, q.x, q.y, s * 0.05, fur);
+                prev = q;
+            }
+        }
+        27 => {
+            // Торт: n свечек.
+            draw_rectangle(c.x - s * 0.3, c.y, s * 0.6, s * 0.28, Color::new(0.95, 0.75, 0.8, 1.0));
+            draw_rectangle(c.x - s * 0.3, c.y, s * 0.6, s * 0.06, Color::new(1.0, 1.0, 1.0, 1.0));
+            for k in 0..n {
+                let x = c.x - s * 0.24 + (k as f32 + 0.5) * s * 0.48 / n as f32;
+                draw_rectangle(x - s * 0.015, c.y - s * 0.16, s * 0.03, s * 0.16, Color::new(0.4, 0.7, 1.0, 1.0));
+                draw_circle(x, c.y - s * 0.19 + (t * 9.0 + k as f32).sin() * s * 0.005, s * 0.025, Color::new(1.0, 0.7, 0.1, 1.0));
+            }
+        }
+        28 => {
+            // Рак: 2 клешни.
+            let red = Color::new(0.85, 0.25, 0.15, 1.0);
+            draw_ellipse(c.x, c.y + s * 0.1, s * 0.12, s * 0.25, 0.0, red);
+            for k in [-1.0f32, 1.0] {
+                draw_line(c.x + k * s * 0.08, c.y - s * 0.08, c.x + k * s * 0.2, c.y - s * 0.22, s * 0.04, red);
+                draw_triangle(p(k * 0.16, -0.22), p(k * 0.3, -0.24), p(k * 0.22, -0.4), red);
+                draw_triangle(p(k * 0.2, -0.22), p(k * 0.3, -0.24), p(k * 0.3, -0.36), Color::new(0.7, 0.18, 0.1, 1.0));
+                for j in 0..3 {
+                    let y = 0.02 + j as f32 * 0.08;
+                    draw_line(c.x + k * s * 0.1, c.y + y * s, c.x + k * s * 0.22, c.y + (y + 0.05) * s, s * 0.015, red);
+                }
+            }
+            eyes(p(0.0, -0.12), s * 0.02, s * 0.05);
         }
         _ => {
             // Рыбка — как в английском (без ног).

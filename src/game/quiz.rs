@@ -24,7 +24,7 @@
 use macroquad::prelude::*;
 // Все надписи заданий — шрифтом с русскими буквами (Nunito).
 use crate::ui_text::{draw_text_nice as draw_text, measure_text_nice as measure_text};
-use super::quiz_more::{draw_count, draw_season, season_of, COUNT, FLOWER, MONTHS, SEASON_ADJ};
+use super::quiz_more::{draw_count, draw_season, season_of, COUNT, MONTHS, RANDOM_N, SEASON_ADJ};
 use super::quiz_learn::{draw_pic, pick_one_of, Pic, ANIMALS, FOODS, READ};
 use super::doctor::{self, Aid, Part, CASES};
 use super::fire::{self, Icon};
@@ -35,15 +35,22 @@ pub enum Topic {
     Colors,
     Animals,
     Verbs,
+    Food,
+    Numbers,
 }
 
 impl Topic {
-    pub const ALL: [Topic; 3] = [Topic::Colors, Topic::Animals, Topic::Verbs];
+    pub const ALL: [Topic; 5] = [Topic::Colors, Topic::Animals, Topic::Verbs, Topic::Food, Topic::Numbers];
 
     fn words(self) -> &'static [&'static str] {
         match self {
             Topic::Colors => &["RED", "YELLOW", "GREEN", "BLUE", "ORANGE", "PINK", "PURPLE", "BROWN", "WHITE", "BLACK"],
-            Topic::Animals => &["CAT", "DOG", "FISH", "BIRD", "FROG", "PIG", "COW", "DUCK", "LION", "BEAR"],
+            Topic::Animals => &[
+                "CAT", "DOG", "FISH", "BIRD", "FROG", "PIG", "COW", "DUCK", "LION", "BEAR", "WOLF", "GIRAFFE", "ELEPHANT", "SHEEP", "FOX", "TIGER", "OWL", "SHARK", "HORSE",
+                "ZEBRA",
+            ],
+            Topic::Food => &["APPLE", "PEAR", "BANANA", "ORANGE", "LEMON", "CARROT", "POTATO", "CABBAGE", "ONION", "CUCUMBER"],
+            Topic::Numbers => &["ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE"],
             Topic::Verbs => &["RUN", "JUMP", "SWIM", "SLEEP", "EAT", "DRINK", "SIT", "READ", "DANCE"],
         }
     }
@@ -52,7 +59,12 @@ impl Topic {
     fn russian(self) -> &'static [&'static str] {
         match self {
             Topic::Colors => &["красный", "жёлтый", "зелёный", "синий", "оранжевый", "розовый", "фиолетовый", "коричневый", "белый", "чёрный"],
-            Topic::Animals => &["кошка", "собака", "рыба", "птица", "лягушка", "свинья", "корова", "утка", "лев", "медведь"],
+            Topic::Animals => &[
+                "кошка", "собака", "рыба", "птица", "лягушка", "свинья", "корова", "утка", "лев", "медведь", "волк", "жираф", "слон", "овечка", "лиса", "тигр", "сова",
+                "акула", "лошадь", "зебра",
+            ],
+            Topic::Food => &["яблоко", "груша", "банан", "апельсин", "лимон", "морковь", "картошка", "капуста", "лук", "огурец"],
+            Topic::Numbers => &["один", "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять"],
             Topic::Verbs => &["бежать", "прыгать", "плавать", "спать", "есть", "пить", "сидеть", "читать", "танцевать"],
         }
     }
@@ -116,6 +128,8 @@ pub enum Question {
     Count { which: usize, n: u32 },
     /// «Выбери летний месяц» — время года (0 зима … 3 осень).
     Season(usize),
+    /// «Какой месяц идёт после марта?» — номер месяца (0 — январь).
+    After(usize),
     /// Чтение: предложение из `READ`; «прочитано» — выстрел родителя.
     Read(usize),
     /// «Выбери хищника» (true) / «травоядное» (false); `right` — верное
@@ -159,6 +173,7 @@ pub fn key(q: &Question) -> String {
         Question::Picture(it) | Question::Word(it) => format!("e{:?}{}", it.topic, it.i),
         Question::Count { which, .. } => format!("c{which}"),
         Question::Season(s) => format!("s{s}"),
+        Question::After(m) => format!("n{m}"),
         Question::Read(i) => format!("r{i}"),
         Question::Diet { right, .. } => format!("d{right}"),
         Question::Food { right, .. } => format!("f{right}"),
@@ -189,6 +204,7 @@ pub fn rocket_keys(math_max: u32) -> Vec<String> {
     }
     v.extend((0..COUNT.len()).map(|i| format!("c{i}")));
     v.extend((0..4).map(|i| format!("s{i}")));
+    v.extend((0..12).map(|i| format!("n{i}")));
     v.extend((0..READ.len()).map(|i| format!("r{i}")));
     v.extend((0..ANIMALS.len()).map(|i| format!("d{i}")));
     v.extend((0..FOODS.len()).map(|i| format!("f{i}")));
@@ -286,7 +302,13 @@ fn one_quiz(math_max: u32) -> (Question, Vec<(View, bool)>) {
         0..=1 => math(math_max),
         2..=3 => english(),
         4..=5 => count(),
-        6 => season(),
+        6 => {
+            if rand::gen_range(0, 2) == 0 {
+                season()
+            } else {
+                after()
+            }
+        }
         7..=8 => (Question::Read(rand::gen_range(0, READ.len())), Vec::new()),
         9..=10 => choose(true),
         _ => choose(false),
@@ -343,7 +365,10 @@ fn math(max: u32) -> (Question, Vec<(View, bool)>) {
 /// «Сколько?»: вопрос и 4 числа от 0 до 8 рядом с ответом.
 fn count() -> (Question, Vec<(View, bool)>) {
     let which = rand::gen_range(0, COUNT.len());
-    let n = if which == FLOWER { rand::gen_range(4, 9) } else { COUNT[which].1 };
+    let n = match RANDOM_N.iter().find(|r| r.0 == which) {
+        Some((_, lo, hi)) => rand::gen_range(*lo, *hi + 1),
+        None => COUNT[which].1,
+    };
     let values = with_near(n, 0, 8);
     let answers = values.into_iter().map(|v| (View::Number(v, Counter::Dot), v == n)).collect();
     (Question::Count { which, n }, answers)
@@ -369,6 +394,17 @@ fn season() -> (Question, Vec<(View, bool)>) {
     let answers = (0..4).map(|k| (View::Month(pick(k)), k == s)).collect();
     (Question::Season(s), answers)
 }
+
+/// «Какой месяц идёт после …?»: верный — следующий, неверные — предыдущий,
+/// через один и напротив (все разные).
+fn after() -> (Question, Vec<(View, bool)>) {
+    let m = rand::gen_range(0, 12);
+    let answers = [(m + 1) % 12, (m + 11) % 12, (m + 2) % 12, (m + 6) % 12].iter().enumerate().map(|(k, x)| (View::Month(*x), k == 0)).collect();
+    (Question::After(m), answers)
+}
+
+/// Месяц в родительном падеже («после марта»).
+const MONTHS_GEN: [&str; 12] = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"];
 
 /// Английский: тема, слово и три других слова из той же темы.
 fn english() -> (Question, Vec<(View, bool)>) {
@@ -641,6 +677,14 @@ pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f3
                 text_fit(&months.join(", "), vec2(field.x / 2.0, ts * 7.4), field.x * 0.9, 48.0, GREEN);
             }
         }
+        Question::After(m) => {
+            // «Какой месяц идёт после марта?»; значок времени года; после
+            // ответа — «март, потом апрель».
+            title(&format!("Какой месяц идёт после {}?", MONTHS_GEN[m]), field, ts);
+            draw_season(season_of(m), vec2(field.x / 2.0 - ts * 5.0, ts * 4.3), ts * 3.6, t);
+            let line = if solved { format!("{}, потом {}", MONTHS[m], MONTHS[(m + 1) % 12]) } else { format!("{}, потом ?", MONTHS[m]) };
+            text_fit(&line, vec2(field.x / 2.0 + ts * 3.5, ts * 4.3), ts * 12.0, 72.0, if solved { GREEN } else { WHITE });
+        }
         Question::Read(i) => {
             // Предложение крупно, по строкам; снизу — подсказка для взрослого.
             title("Прочитай", field, ts);
@@ -850,8 +894,19 @@ pub fn draw_item(it: Item, c: Vec2, s: f32, t: f32) {
             let (r, g, b) = COLORS[it.i];
             splash(c, s, Color::new(r, g, b, 1.0));
         }
+        // Новые звери, еда — рисунки из «выбери» (quiz_learn).
+        Topic::Animals if it.i >= 10 => draw_pic(Pic::Own([0, 1, 2, 3, 4, 5, 6, 7, 30, 34][it.i - 10]), c, s, t),
         Topic::Animals => animal(it.i, c, s, t),
         Topic::Verbs => verb(it.i, c, s, t),
+        Topic::Food => draw_pic(Pic::Own([10, 11, 12, 13, 14, 20, 21, 22, 23, 24][it.i]), c, s, t),
+        Topic::Numbers => {
+            // Столько кружочков, сколько говорит число.
+            let n = it.i as u32 + 1;
+            let step = s * 0.2;
+            let rows = n.div_ceil(5) as f32;
+            let at = grid(n, c - vec2(0.0, (rows - 1.0) * step / 2.0), step);
+            draw_counters(Counter::Dot, &at, s * 0.17, 1.0);
+        }
     }
 }
 
@@ -1238,6 +1293,7 @@ mod tests {
                     Question::Math { a, b, minus: true, .. } => number(v) == a - b,
                     Question::Count { n, .. } => number(v) == n,
                     Question::Season(s) => matches!(v, View::Month(m) if season_of(*m) == s),
+                    Question::After(m) => matches!(v, View::Month(x) if *x == (m + 1) % 12),
                     Question::Diet { predator, .. } => matches!(v, View::Pic(p) if ANIMALS.iter().any(|x| x.0 == *p && x.2 == predator)),
                     Question::Food { fruit, .. } => matches!(v, View::Pic(p) if FOODS.iter().any(|x| x.0 == *p && x.2 == fruit)),
                     Question::Picture(it) | Question::Word(it) => matches!(v, View::Word(x) | View::Picture(x) if *x == it),
