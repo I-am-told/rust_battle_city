@@ -292,6 +292,23 @@ struct Storm {
 
 impl Game {
     /// Что сейчас с ракетой (для отладки): none, launch, task, planet, land.
+    /// Какая сирена должна звучать: машина экстренной службы едет по
+    /// городку (пока задание не сделано). 0 — скорая, 1 — пожарная,
+    /// 2 — полиция (как `sound::siren_loop_samples`).
+    pub fn siren(&self) -> Option<usize> {
+        let trip = self.trip.as_ref()?;
+        let moving = trip.tank.pos != trip.tank.prev_pos;
+        if !moving || self.paused {
+            return None;
+        }
+        match &trip.phase {
+            Phase::Call(c) if c.arrived.is_none() => Some(0),
+            Phase::Fire(t) if t.done.is_none() => Some(1),
+            Phase::Police(ch) if ch.caught.is_none() => Some(2),
+            _ => None,
+        }
+    }
+
     pub fn trip_phase(&self) -> &'static str {
         match self.trip.as_ref().map(|t| &t.phase) {
             None => "none",

@@ -370,6 +370,33 @@ fn engine_samples() -> Vec<f32> {
         .collect()
 }
 
+/// Сирена в дороге (зацикленная): 0 — скорая, 1 — пожарная, 2 — полиция.
+/// Частоты подобраны так, чтобы за круг укладывалось целое число
+/// периодов — на стыке не щёлкает.
+pub const SIREN_LOOPS: usize = 3;
+
+fn siren_loop_samples(kind: usize) -> Vec<f32> {
+    let rate = RATE as f32;
+    // Частота в момент t (секунды) и длина круга.
+    let (len, f): (f32, Box<dyn Fn(f32) -> f32>) = match kind {
+        // Скорая: «уи-уу» — 960 и 770 Гц по полсекунды.
+        0 => (1.0, Box::new(|t: f32| if t < 0.5 { 960.0 } else { 770.0 })),
+        // Пожарная: плавный вой 450↔1100 Гц за 2 секунды.
+        1 => (2.0, Box::new(|t: f32| 450.0 + 650.0 * (0.5 - 0.5 * (t / 2.0 * std::f32::consts::TAU).cos()))),
+        // Полиция: быстрые «уи» 650→1400 Гц по 0.24 с.
+        _ => (0.96, Box::new(|t: f32| 650.0 + 750.0 * ((t % 0.24) / 0.24))),
+    };
+    let n = (len * rate) as usize;
+    let mut phase = 0.0f32;
+    (0..n)
+        .map(|i| {
+            phase = (phase + f(i as f32 / rate) / rate).fract();
+            let tri = 4.0 * (phase - 0.5).abs() - 1.0;
+            tri * 0.3
+        })
+        .collect()
+}
+
 /// WAV (PCM 16 бит, моно) из сэмплов -1..1.
 pub fn wav_bytes(samples: &[f32]) -> Vec<u8> {
     let data_len = (samples.len() * 2) as u32;
@@ -408,6 +435,9 @@ pub struct Audio {
     sounds: HashMap<Sfx, Sound>,
     engine: Option<Sound>,
     engine_on: bool,
+    /// Сирены в дороге (зацикленные) и какая сейчас играет.
+    sirens: Vec<Sound>,
+    siren_on: Option<usize>,
     volume: f32,
 }
 
@@ -418,6 +448,7 @@ impl Audio {
         let volume = volume.clamp(0.0, 1.0);
         let mut sounds = HashMap::new();
         let mut engine_sound = None;
+        let mut sirens = Vec::new();
         if volume > 0.0 {
             for s in ALL_SFX {
                 match load_sound_from_bytes(&wav_bytes(&samples(s))).await {
@@ -430,13 +461,32 @@ impl Audio {
             if engine {
                 engine_sound = load_sound_from_bytes(&wav_bytes(&engine_samples())).await.ok();
             }
+            for k in 0..SIREN_LOOPS {
+                if let Ok(snd) = load_sound_from_bytes(&wav_bytes(&siren_loop_samples(k))).await {
+                    sirens.push(snd);
+                }
+            }
         }
-        Self { sounds, engine: engine_sound, engine_on: false, volume }
+        Self { sounds, engine: engine_sound, engine_on: false, sirens, siren_on: None, volume }
     }
 
     pub fn play(&self, s: Sfx) {
         if let Some(snd) = self.sounds.get(&s) {
             play_sound(snd, PlaySoundParams { looped: false, volume: self.volume });
+        }
+    }
+
+    /// Сирена в дороге: `Some(k)` — играть сирену `k` по кругу, None — тихо.
+    pub fn set_siren(&mut self, kind: Option<usize>) {
+        if kind == self.siren_on {
+            return;
+        }
+        if let Some(old) = self.siren_on.and_then(|k| self.sirens.get(k)) {
+            stop_sound(old);
+        }
+        self.siren_on = kind;
+        if let Some(snd) = kind.and_then(|k| self.sirens.get(k)) {
+            play_sound(snd, PlaySoundParams { looped: true, volume: self.volume * 0.35 });
         }
     }
 

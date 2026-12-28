@@ -6,8 +6,9 @@
 //! получаются кварталы неправильной формы. Тупики потом убираются, чтобы
 //! по улицам можно было ездить по кругу. Вдоль улиц ставятся дома разного
 //! размера (у каждого есть выход к дороге), пожарная часть, больница и
-//! полиция, два сквера (там можно проехать и спрятаться воришке); в
-//! остальных дворах — трава и деревья.
+//! полиция, два сквера (там можно проехать и спрятаться воришке). Большие
+//! пустые места: самое большое — пруд с утками и камышом, остальные —
+//! лесок с тропинкой; в мелких дворах — трава и деревья.
 //!
 //! Картинка спокойная: приглушённые цвета, ничего не мигает и не
 //! двигается, надписи только на пожарной части и полиции.
@@ -47,6 +48,8 @@ pub enum Ground {
     Building,
     Yard,
     Park,
+    /// Пруд (не проехать).
+    Water,
 }
 
 /// Здание: левый верхний угол и размер — в обычных клетках.
@@ -69,6 +72,10 @@ pub struct Layout {
     pub lights: Vec<IVec2>,
     /// Деревья во дворах: центр (обычные клетки) и размер.
     pub trees: Vec<(Vec2, f32)>,
+    /// Утки на пруду (обычные клетки).
+    pub ducks: Vec<Vec2>,
+    /// Тропинки в лесках: отрезки (обычные клетки).
+    pub paths: Vec<(Vec2, Vec2)>,
 }
 
 fn idx(c: IVec2) -> usize {
@@ -317,12 +324,89 @@ impl Layout {
                 lights.push(c);
             }
         }
-        // Деревья: в каждом втором пустом дворе (не на гидранте).
+        // Большие пустые места (связные дворы от 6 крупных клеток): самое
+        // большое — пруд (его клетки не у дороги), остальные — лесок.
+        let mut comps: Vec<Vec<IVec2>> = Vec::new();
+        let mut seen = vec![false; (GRID * GRID) as usize];
+        for i in 0..GRID * GRID {
+            let c = ivec2(i % GRID, i / GRID);
+            if g[idx(c)] != Ground::Yard || seen[idx(c)] {
+                continue;
+            }
+            let mut comp = vec![c];
+            seen[idx(c)] = true;
+            let mut k = 0;
+            while k < comp.len() {
+                for d in Direction::all() {
+                    let n = comp[k] + d.vector();
+                    if inside(n) && g[idx(n)] == Ground::Yard && !seen[idx(n)] {
+                        seen[idx(n)] = true;
+                        comp.push(n);
+                    }
+                }
+                k += 1;
+            }
+            if comp.len() >= 6 {
+                comps.push(comp);
+            }
+        }
+        comps.sort_by_key(|c| std::cmp::Reverse(c.len()));
+        let near_hydrant = |c: IVec2| hydrants.iter().any(|h| (*h - ((c * CELL).as_vec2() + vec2(1.0, 1.0))).length() < 2.2);
+        let mut ducks = Vec::new();
+        let mut forests: Vec<Vec<IVec2>> = Vec::new();
+        for (k, comp) in comps.into_iter().enumerate() {
+            let mut inner: Vec<IVec2> = comp.iter().copied().filter(|c| !by_road(&g, *c) && !near_hydrant(*c)).collect();
+            if k == 0 && inner.len() >= 3 {
+                // Пруд не больше 8 крупных клеток (ближайшие к середине),
+                // остальное — лесок вокруг пруда.
+                let mid = inner.iter().fold(Vec2::ZERO, |m, c| m + c.as_vec2()) / inner.len() as f32;
+                inner.sort_by(|a, b| (a.as_vec2() - mid).length().total_cmp(&(b.as_vec2() - mid).length()));
+                inner.truncate(8);
+                for c in &inner {
+                    g[idx(*c)] = Ground::Water;
+                }
+                let rest: Vec<IVec2> = comp.iter().copied().filter(|c| !inner.contains(c)).collect();
+                if rest.len() >= 4 {
+                    forests.push(rest);
+                }
+                for c in inner.iter().take(3) {
+                    ducks.push((*c * CELL).as_vec2() + vec2(rand::gen_range(0.6, 1.4), rand::gen_range(0.6, 1.4)));
+                }
+            } else {
+                forests.push(comp);
+            }
+        }
+        // Деревья: в каждом втором пустом дворе (не на гидранте); в лесках —
+        // гуще, с тропинкой через лесок.
         let mut trees = Vec::new();
+        let mut paths = Vec::new();
+        for comp in &forests {
+            let a = (comp[0] * CELL).as_vec2() + vec2(1.0, 1.0);
+            let b = (comp[comp.len() - 1] * CELL).as_vec2() + vec2(1.0, 1.0);
+            // Тропинка — только если вся идёт по леску.
+            let along = (0..=20).all(|k| {
+                let p = a.lerp(b, k as f32 / 20.0);
+                comp.contains(&(p / CELL as f32).floor().as_ivec2())
+            });
+            let (a, b) = if along { paths.push((a, b)); (a, b) } else { (vec2(-99.0, -99.0), vec2(-98.0, -98.0)) };
+            for c in comp {
+                if near_hydrant(*c) {
+                    continue;
+                }
+                for _ in 0..2 {
+                    let p = (*c * CELL).as_vec2() + vec2(rand::gen_range(0.3, 1.7), rand::gen_range(0.3, 1.7));
+                    // Не на тропинке.
+                    let t = ((p - a).dot(b - a) / (b - a).length_squared().max(1e-3)).clamp(0.0, 1.0);
+                    if (a + (b - a) * t - p).length() > 0.8 {
+                        trees.push((p, rand::gen_range(0.5, 0.75)));
+                    }
+                }
+            }
+        }
         for y in 0..GRID {
             for x in 0..GRID {
                 let c = ivec2(x, y);
-                if g[idx(c)] == Ground::Yard && rand::gen_range(0, 2) == 0 {
+                if g[idx(c)] == Ground::Yard && !forests.iter().any(|f| f.contains(&c)) && rand::gen_range(0, 2) == 0 {
                     let p = (c * CELL).as_vec2() + vec2(rand::gen_range(0.7, 1.3), rand::gen_range(0.7, 1.3));
                     if hydrants.iter().all(|h| (*h - p).length() > 1.2) {
                         trees.push((p, rand::gen_range(0.55, 0.8)));
@@ -330,7 +414,7 @@ impl Layout {
                 }
             }
         }
-        Some(Self { ground: g, buildings, hydrants, lights, trees })
+        Some(Self { ground: g, buildings, hydrants, lights, trees, ducks, paths })
     }
 }
 
@@ -425,6 +509,41 @@ pub fn draw_ground(l: &Layout, field: Vec2, ts: f32) {
                 _ => {}
             }
         }
+    }
+    // Пруд: клетки воды скруглены кругами, по краю камыш, на воде утки.
+    let water = Color::new(0.45, 0.62, 0.78, 1.0);
+    for y in 0..GRID {
+        for x in 0..GRID {
+            let c = ivec2(x, y);
+            if l.ground[idx(c)] == Ground::Water {
+                let m = ((c * CELL).as_vec2() + vec2(1.0, 1.0)) * ts;
+                draw_circle(m.x, m.y, s * 0.72, water);
+                // Соседняя вода справа и снизу — перемычка между кругами.
+                if l.at(c + ivec2(1, 0)) == Some(Ground::Water) {
+                    draw_rectangle(m.x, m.y - s * 0.72, s, s * 1.44, water);
+                }
+                if l.at(c + ivec2(0, 1)) == Some(Ground::Water) {
+                    draw_rectangle(m.x - s * 0.72, m.y, s * 1.44, s, water);
+                }
+                for d in Direction::all() {
+                    if l.at(c + d.vector()) != Some(Ground::Water) {
+                        let e = m + d.vector().as_vec2() * s * 0.62;
+                        let side = vec2(-d.vector().y as f32, d.vector().x as f32);
+                        for k in -1..=1 {
+                            let q = e + side * k as f32 * ts * 0.35;
+                            draw_line(q.x, q.y, q.x + ts * 0.05, q.y - ts * 0.4, 2.0, Color::new(0.35, 0.5, 0.3, 1.0));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for d in &l.ducks {
+        super::duck::draw_duck(*d * ts, ts * 0.9, true, 0.0, false);
+    }
+    // Тропинки в лесках.
+    for (a, b) in &l.paths {
+        draw_line(a.x * ts, a.y * ts, b.x * ts, b.y * ts, ts * 0.45, Color::new(0.72, 0.64, 0.48, 1.0));
     }
     for (p, r) in &l.trees {
         tree(*p * ts, *r * ts);

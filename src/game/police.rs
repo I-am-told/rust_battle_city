@@ -285,6 +285,7 @@ pub fn draw_minimap(ch: &Chase, car: Vec2, field: Vec2, ts: f32, t: f32) {
             let col = match l.at(c) {
                 Some(Ground::Road) => continue,
                 Some(Ground::Park) => Color::new(0.35, 0.7, 0.35, 1.0),
+                Some(Ground::Water) => Color::new(0.45, 0.62, 0.8, 1.0),
                 Some(Ground::Building) => Color::new(0.75, 0.72, 0.66, 1.0),
                 _ => Color::new(0.45, 0.58, 0.42, 1.0),
             };

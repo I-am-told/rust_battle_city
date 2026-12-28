@@ -182,6 +182,7 @@ async fn main() {
                     next = Some(Screen::Game(Box::new(Game::new_at(&cfg, keys, Rc::new(lv), hiscore, settings(difficulty, helper, builders, runner, child, hint), stage))));
                 }
                 audio.set_engine(false);
+                audio.set_siren(None);
                 menu.draw(&all_keys);
                 draw_quit_hint(false, &sys, quit_held);
             }
@@ -230,6 +231,7 @@ async fn main() {
                     }
                 }
                 audio.set_engine(game.player_moving());
+                audio.set_siren(game.siren());
                 // Новый рекорд сохраняем, когда уровень закончился
                 // (победа или поражение), а не на каждом выстреле.
                 if game.state != GameState::Playing && game.hiscore > hiscore {
