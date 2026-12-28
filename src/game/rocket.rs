@@ -49,6 +49,7 @@ use super::doctor;
 use super::geometry;
 use super::fire::{self, Town};
 use super::police::{self, Chase};
+use super::story;
 use super::traffic::Traffic;
 use super::wallet;
 use super::state::{player_color, Game};
@@ -109,6 +110,11 @@ pub struct Trip {
     stash: Option<Box<Call>>,
     /// Городок: машинки и светофоры.
     traffic: Option<Traffic>,
+    /// Ремень пристёгнут (в начале выезда в городок — «Пристегнись!»).
+    belt: bool,
+    /// Что случилось с ремнём: пристегнулся (true) или штраф, и сколько
+    /// показываем.
+    belt_msg: Option<(bool, f32)>,
 }
 
 /// Врач едет по городку: к дому больного или (с больным) в больницу.
@@ -128,6 +134,9 @@ struct Call {
     /// Где стояла скорая (вернуться туда после вопроса).
     car: Vec2,
 }
+
+/// Сколько показываем «Клац! Пристегнулся» или «Штраф».
+const BELT_MSG: f32 = 2.2;
 
 /// Врач: секунд на дорогу (сердечко) в каждую сторону.
 const CALL_TIME: f32 = 25.0;
@@ -178,6 +187,8 @@ struct Task {
     done: usize,
     trail: Vec<Vec2>,
     admire: Option<f32>,
+    /// Врач: сначала история (номер, кадр, сколько идёт кадр).
+    story: Option<(usize, usize, f32)>,
 }
 
 struct Answer {
@@ -380,6 +391,8 @@ impl Game {
             flyby: new_flyby(),
             stash: None,
             traffic: None,
+            belt: false,
+            belt_msg: None,
         });
         // Ракета — гул взлёта, профессии — своя сирена.
         self.sfx.push(match job {
@@ -438,7 +451,42 @@ impl Game {
         let mut next: Option<Phase> = None;
         let mut to_planet = false;
         let mut call_done = false;
+        if let Some((_, t)) = &mut trip.belt_msg {
+            *t += dt;
+            if *t > BELT_MSG {
+                trip.belt_msg = None;
+            }
+        }
         match &mut trip.phase {
+            // История у врача: кадр 3,5 с или выстрел — следующий; потом вопрос.
+            Phase::Task(task) if task.story.is_some() => {
+                if let Some((_, k, t)) = &mut task.story {
+                    *t += dt;
+                    if (fire && *t > 0.4) || *t >= story::FRAME {
+                        if *k == 0 {
+                            *k = 1;
+                            *t = 0.0;
+                        } else {
+                            task.story = None;
+                        }
+                    }
+                }
+            }
+            // В городке сначала ремень: выстрел — «Клац!» (+1 монетка);
+            // поехал не пристегнувшись — штраф (−1 монетка), ремень сам.
+            Phase::Fire(_) | Phase::Police(_) | Phase::Call(_) if !trip.belt => {
+                if fire {
+                    trip.belt = true;
+                    trip.belt_msg = Some((true, 0.0));
+                    self.sfx.push(Sfx::Buckle);
+                    self.wallet_fx.push(wallet::change(wallet::Kind::Coin, 1));
+                } else if desired.is_some() {
+                    trip.belt = true;
+                    trip.belt_msg = Some((false, 0.0));
+                    self.sfx.push(Sfx::Caught);
+                    self.wallet_fx.push(wallet::change(wallet::Kind::Coin, -1));
+                }
+            }
             Phase::Launch => {
                 if trip.t >= LAUNCH {
                     trip.map = open_map(self.map.width, self.map.height);
@@ -460,7 +508,11 @@ impl Game {
                             // мальчик или девочка лежит у дома).
                             let homes: Vec<usize> = (0..town.houses.len()).filter(|&i| town.houses[i].lot() == super::town::Lot::Home).collect();
                             let target = homes[rand::gen_range(0, homes.len())];
-                            let task = self.new_task(field, Job::Doctor);
+                            let mut task = self.new_task(field, Job::Doctor);
+                        // Есть история про этот случай — сначала она.
+                        if let Question::Doctor { case, .. } = task.question {
+                            task.story = story::for_case(case).map(|i| (i, 0, 0.0));
+                        }
                             let girl = match task.question {
                                 Question::Doctor { case, .. } => doctor::CASES[case].girl,
                                 _ => false,
@@ -933,7 +985,7 @@ impl Game {
             .zip(spots)
             .map(|((view, correct), s)| Answer { view, correct, pos: s * ts, popped: None })
             .collect();
-        Task { question, answers, solved: None, hole: Vec2::ZERO, from: Vec2::ZERO, over: None, done: 0, trail: Vec::new(), admire: None }
+        Task { question, answers, solved: None, hole: Vec2::ZERO, from: Vec2::ZERO, over: None, done: 0, trail: Vec::new(), admire: None, story: None }
     }
 
     /// Новая планета: вид, кратеры/ураганы, узор, бонусы.
@@ -1056,7 +1108,13 @@ impl Game {
         let Some(trip) = &self.trip else { return false };
         let ts = self.tile_size;
         let field = vec2(self.map.width as f32, self.map.height as f32) * ts;
-        match &trip.phase {
+        let drawn = match &trip.phase {
+            Phase::Task(task) if task.story.is_some() => {
+                if let Some((i, k, t)) = task.story {
+                    story::draw(i, k, t, field, ts);
+                }
+                true
+            }
             Phase::Fire(town) => {
                 let now = get_time() as f32;
                 let cam = super::hud::game_camera(ts, self.map.width, self.map.height);
@@ -1287,7 +1345,11 @@ impl Game {
                 true
             }
             Phase::Launch | Phase::Land => false,
+        };
+        if matches!(trip.phase, Phase::Fire(_) | Phase::Police(_) | Phase::Call(_)) {
+            draw_belt(trip, field, ts, get_time() as f32);
         }
+        drawn
     }
 
     /// Взлёт и посадка: поверх основной карты — затемнение и ракета.
@@ -1416,6 +1478,39 @@ fn new_flyby() -> (Vec3, f32, Color) {
 /// Чёрная дыра на месте верного ответа: растёт, вокруг крутится светящийся
 /// диск, танк по спирали уменьшается и исчезает в ней, потом всё темнеет.
 /// С какой попытки ответили (1 — с первой): лопнувшие неверные + 1.
+/// Ремень безопасности: пока не пристегнулся — «Пристегни ремень!» с
+/// картинкой (ремень и пряжка мигают); потом — «Клац! Молодец» или
+/// «Штраф: не пристегнулся».
+fn draw_belt(trip: &Trip, field: Vec2, ts: f32, t: f32) {
+    let text = |m: &str, y: f32, fs: f32, col: Color| {
+        let d = crate::ui_text::measure_text_nice(m, None, fs as u16, 1.0);
+        crate::ui_text::draw_text_nice(m, field.x / 2.0 - d.width / 2.0, y, fs, col);
+    };
+    if !trip.belt {
+        draw_rectangle(0.0, 0.0, field.x, field.y, Color::new(0.0, 0.0, 0.0, 0.55));
+        // Сиденье и ремень через грудь, пряжка мигает.
+        let c = vec2(field.x / 2.0, field.y * 0.42);
+        draw_rectangle(c.x - ts * 3.0, c.y - ts * 4.0, ts * 6.0, ts * 8.0, Color::new(0.35, 0.35, 0.4, 1.0));
+        draw_circle(c.x, c.y - ts * 2.6, ts * 1.2, Color::new(0.98, 0.8, 0.65, 1.0));
+        draw_rectangle(c.x - ts * 1.8, c.y - ts * 1.3, ts * 3.6, ts * 4.0, Color::new(0.35, 0.55, 0.95, 1.0));
+        let blink = (t * 3.0).fract() < 0.6;
+        let belt = if blink { Color::new(1.0, 0.85, 0.2, 1.0) } else { Color::new(0.2, 0.2, 0.2, 1.0) };
+        draw_line(c.x - ts * 2.6, c.y - ts * 2.0, c.x + ts * 2.0, c.y + ts * 2.6, ts * 0.5, belt);
+        draw_rectangle(c.x + ts * 1.6, c.y + ts * 2.2, ts * 1.0, ts * 0.8, Color::new(0.7, 0.7, 0.75, 1.0));
+        text("Пристегни ремень!", field.y * 0.76, ts * 1.6, YELLOW);
+        text("Нажми выстрел", field.y * 0.84, ts * 1.1, WHITE);
+        return;
+    }
+    if let Some((good, s)) = trip.belt_msg {
+        let a = (1.0 - (s - BELT_MSG + 0.4).max(0.0) / 0.4).clamp(0.0, 1.0);
+        let (m, col) = if good { ("Клац! Пристегнулся — молодец!", Color::new(0.5, 1.0, 0.55, a)) } else { ("Штраф: не пристегнулся!", Color::new(1.0, 0.5, 0.45, a)) };
+        let fs = ts * 1.2;
+        let d = crate::ui_text::measure_text_nice(m, None, fs as u16, 1.0);
+        draw_rectangle(field.x / 2.0 - d.width / 2.0 - ts * 0.5, field.y * 0.5 - ts * 1.4, d.width + ts, ts * 2.0, Color::new(0.0, 0.0, 0.0, 0.6 * a));
+        text(m, field.y * 0.5, fs, col);
+    }
+}
+
 /// Сердечко срочности и куда едем — сверху; «Приехали!» на месте.
 fn draw_call_hud(call: &Call, field: Vec2, ts: f32, t: f32) {
     let k = (call.left / CALL_TIME).clamp(0.0, 1.0);

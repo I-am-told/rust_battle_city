@@ -154,7 +154,7 @@ pub struct Case {
     pub near: &'static [Part],
 }
 
-pub const CASES: [Case; 30] = [
+pub const CASES: [Case; 32] = [
     Case { text: "Мальчик порезал палец", girl: false, part: Some(Part::Arm), ok: &[Aid::Plaster, Aid::Water], trap: None, near: &[] },
     Case { text: "Девочка ударилась лбом", girl: true, part: Some(Part::Head), ok: &[Aid::Cold, Aid::Water], trap: Some(Aid::Play), near: &[Part::Eye, Part::Nose] },
     Case { text: "Мальчик обжёг руку", girl: false, part: Some(Part::Arm), ok: &[Aid::Water, Aid::Cold], trap: Some(Aid::Oil), near: &[] },
@@ -187,6 +187,9 @@ pub const CASES: [Case; 30] = [
     Case { text: "Мальчик проглотил монетку", girl: false, part: None, ok: &[Aid::Adult, Aid::Call112, Aid::Doctor], trap: Some(Aid::Candy), near: &[] },
     Case { text: "У девочки шатается зуб после удара", girl: true, part: Some(Part::Tooth), ok: &[Aid::Dentist], trap: Some(Aid::Candy), near: &[Part::Head, Part::Throat] },
     Case { text: "Мальчик обгорел на солнце", girl: false, part: Some(Part::Arm), ok: &[Aid::Shade, Aid::Cold, Aid::Water], trap: Some(Aid::Oil), near: &[] },
+    // Для историй (story.rs): розетка и ремень безопасности.
+    Case { text: "Мальчика ударило током из розетки", girl: false, part: Some(Part::Arm), ok: &[Aid::Adult, Aid::Call112, Aid::Doctor], trap: Some(Aid::Play), near: &[] },
+    Case { text: "Мальчик не пристегнулся и ударился лбом", girl: false, part: Some(Part::Head), ok: &[Aid::Cold, Aid::Water, Aid::Doctor], trap: Some(Aid::Play), near: &[Part::Eye, Part::Nose] },
 ];
 
 /// Перемешать (Фишер — Йейтс).
@@ -576,6 +579,21 @@ fn draw_patient_body(case: usize, c: Vec2, s: f32, healed: bool, t: f32) {
             draw_circle(m.x, m.y, s * 0.015, red);
             let z = at(0.16, -0.18);
             draw_rectangle(z.x - s * 0.02, z.y - s * 0.025, s * 0.04, s * 0.05, WHITE);
+        }
+        30 => {
+            // Молния у руки.
+            let h = at(0.24, 0.05);
+            let mut p = h;
+            for j in 0..4 {
+                let q = p + vec2(s * 0.05, if j % 2 == 0 { -s * 0.05 } else { s * 0.05 });
+                draw_line(p.x, p.y, q.x, q.y, s * 0.015, Color::new(1.0, 0.8, 0.1, 1.0));
+                p = q;
+            }
+        }
+        31 => {
+            // Шишка на лбу.
+            let m = at(0.04, -0.36);
+            draw_circle(m.x, m.y, s * 0.035, Color::new(0.9, 0.35, 0.35, 1.0));
         }
         29 => {
             // Солнце и красные руки.

@@ -24,5 +24,6 @@ pub mod cheese;
 pub mod bee;
 pub mod fish;
 pub mod wallet;
+pub mod story;
 pub mod session;
 pub mod state;

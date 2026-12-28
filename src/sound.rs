@@ -65,6 +65,8 @@ pub enum Sfx {
     Quack,
     /// Кот проснулся: «мя-а-у».
     Meow,
+    /// Ремень пристегнулся: «клац».
+    Buckle,
 }
 
 const RATE: u32 = 22_050;
@@ -333,6 +335,12 @@ fn samples(s: Sfx) -> Vec<f32> {
             ]),
             tones(&[t(Noise, 2500.0, 1200.0, 0.34, 0.08, 0.6)]),
         ),
+        // Пряжка ремня: два металлических щелчка.
+        Sfx::Buckle => tones(&[
+            t(Square(0.5), 2400.0, 1800.0, 0.025, 0.35, 1.5),
+            t(Noise, 100.0, 100.0, 0.05, 0.0, 1.0),
+            t(Noise, 6000.0, 3000.0, 0.04, 0.4, 2.0),
+        ]),
         // «Мя-а-у»: вверх, потом вниз, с лёгкой гнусавостью.
         Sfx::Meow => mix(
             tones(&[
@@ -420,13 +428,13 @@ pub fn wav_bytes(samples: &[f32]) -> Vec<u8> {
     b
 }
 
-pub const ALL_SFX: [Sfx; 27] = [
+pub const ALL_SFX: [Sfx; 28] = [
     Sfx::Shot, Sfx::HitBrick, Sfx::HitSteel, Sfx::HitArmor, Sfx::EnemyBoom,
     Sfx::PlayerBoom, Sfx::BaseBoom, Sfx::BonusAppear, Sfx::BonusPickup,
     Sfx::LifeUp, Sfx::Pause, Sfx::LevelStart, Sfx::GameOver, Sfx::Teleport,
     Sfx::Fart, Sfx::Splash, Sfx::Magic, Sfx::Bark,
     Sfx::RocketLaunch, Sfx::SirenAmbulance, Sfx::SirenFire, Sfx::SirenPolice,
-    Sfx::Extinguish, Sfx::Caught, Sfx::Honk, Sfx::Quack, Sfx::Meow,
+    Sfx::Extinguish, Sfx::Caught, Sfx::Honk, Sfx::Quack, Sfx::Meow, Sfx::Buckle,
 ];
 
 // ---------- воспроизведение ----------
