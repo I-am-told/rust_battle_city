@@ -4,39 +4,8 @@
 //! Все размеры — в тайлах поля (тайл = половина танка), поэтому
 //! картинка одинаковая при любом tile_size.
 
-use std::sync::atomic::{AtomicU32, Ordering};
 use macroquad::prelude::*;
 use crate::ui_text::draw_text;
-
-/// Золотые медальки ребёнка: за верный ответ с первой попытки (ракета и
-/// профессии). Копятся, пока игра запущена (и между уровнями, и в новой
-/// игре), после выхода — с нуля.
-pub static MEDALS: AtomicU32 = AtomicU32::new(0);
-
-pub fn medals() -> u32 {
-    MEDALS.load(Ordering::Relaxed)
-}
-
-pub fn add_medal() {
-    MEDALS.fetch_add(1, Ordering::Relaxed);
-}
-
-/// Где на рамке (слева от поля) лежат медальки — туда прилетает новая.
-pub fn medal_spot(ts: f32) -> Vec2 {
-    vec2(-FRAME_LEFT * ts / 2.0, ts * 2.4)
-}
-
-/// Медальки — на рамке слева от поля: медалька и число под ней.
-pub fn draw_medals(ts: f32, n: u32) {
-    if n == 0 {
-        return;
-    }
-    let m = medal_spot(ts);
-    draw_medal(m, ts * 1.6);
-    let t = n.to_string();
-    let d = measure_text(&t, None, (ts * 1.6) as u16, 1.0);
-    draw_text(t, m.x - d.width / 2.0, m.y + ts * 2.4, ts * 1.6, INK);
-}
 
 /// Золотая медалька на ленточке (`c` — центр медали, `s` — диаметр).
 pub fn draw_medal(c: Vec2, s: f32) {
@@ -134,8 +103,6 @@ pub struct PanelInfo<'a> {
     pub shovel_timer: f32,
     /// Сколько ещё действует «мама» (обезьянка).
     pub mama_timer: f32,
-    /// Золотые медальки ребёнка.
-    pub medals: u32,
 }
 
 /// Сетка значков запаса врагов: (шаг клетки, столбцов, отступ слева от
@@ -168,8 +135,6 @@ pub fn draw_panel(tile_size: f32, grid_w: i32, grid_h: i32, info: &PanelInfo) {
     let ts = tile_size;
     let x0 = grid_w as f32 * ts; // левый край панели
     let gh = grid_h as f32;
-
-    draw_medals(ts, info.medals);
 
     // Значки врагов, которые ещё не вышли, сверху вниз. Обычно — 2 столбца
     // по тайлу; если врагов больше, чем помещается (на уровне их много),

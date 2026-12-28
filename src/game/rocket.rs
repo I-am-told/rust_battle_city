@@ -50,6 +50,7 @@ use super::geometry;
 use super::fire::{self, Town};
 use super::police::{self, Chase};
 use super::traffic::Traffic;
+use super::wallet;
 use super::state::{player_color, Game};
 
 /// Взлёт и посадка, секунд.
@@ -663,6 +664,8 @@ impl Game {
                 for c in coins_got {
                     self.sfx.push(Sfx::BonusPickup);
                     self.award(child, COIN_POINTS, c);
+                    // Монетка — в копилку.
+                    self.wallet_fx.push(wallet::change(wallet::Kind::Coin, 1));
                 }
                 if pl.left <= 0.0 {
                     next = Some(Phase::Land);
@@ -1492,14 +1495,31 @@ impl Game {
         }
         self.medal_fx.retain(|m| m.1 < MEDAL_SHOW + MEDAL_FLY);
         for _ in 0..landed {
-            super::hud::add_medal();
+            self.wallet_fx.push(wallet::change(wallet::Kind::Medal, 1));
             self.sfx.push(Sfx::BonusPickup);
+        }
+        // Примеры копилки — по одному.
+        if let Some(c) = self.wallet_fx.first_mut() {
+            c.t += dt;
+            if c.t >= wallet::SHOW {
+                self.wallet_fx.remove(0);
+            }
+        }
+    }
+
+    /// Копилка на рамке и текущий пример над полем.
+    pub(crate) fn draw_wallet(&self) {
+        let ts = self.tile_size;
+        wallet::draw(ts, self.wallet_fx.first());
+        if let Some(c) = self.wallet_fx.first() {
+            let field = vec2(self.map.width as f32, self.map.height as f32) * ts;
+            wallet::draw_example(c, field, ts);
         }
     }
 
     pub(crate) fn draw_medal_fx(&self) {
         let ts = self.tile_size;
-        let to = super::hud::medal_spot(ts);
+        let to = wallet::spot(wallet::Kind::Medal, ts);
         for (from, t) in &self.medal_fx {
             let (p, s) = if *t < MEDAL_SHOW {
                 let k = (*t / 0.3).min(1.0);

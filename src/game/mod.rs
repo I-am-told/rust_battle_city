@@ -23,5 +23,6 @@ pub mod duck;
 pub mod cheese;
 pub mod bee;
 pub mod fish;
+pub mod wallet;
 pub mod session;
 pub mod state;
