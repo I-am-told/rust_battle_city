@@ -1,4 +1,5 @@
-//! Герои бонуса «Бегун» — салки: кот (ребёнок) ловит мышку (родитель или
+//! Герои бонуса «Зверята» — салки: кошка ловит мышку (ребёнок — тот, кто
+//! выпал на колесе; второго ведёт родитель или
 //! компьютер). Рисуем сбоку, мордой вправо; влево — отражаем камерой
 //! (см. runner_show.rs).
 
@@ -99,21 +100,4 @@ pub fn draw_mouse(c: Vec2, s: f32, t: f32, running: bool, collar: Color) {
         draw_line(nose.x, nose.y, nose.x + s * 0.1, nose.y + dy * s * 2.0, s * 0.007, Color::new(0.3, 0.3, 0.3, 1.0));
     }
     draw_line(h.x - s * 0.08, h.y + s * 0.07, h.x + s * 0.02, h.y + s * 0.1, s * 0.03, collar);
-}
-
-/// Мордочка кота — значок бонуса «Бегун».
-pub fn draw_cat_face(c: Vec2, s: f32) {
-    let fur = Color::new(1.0, 0.62, 0.2, 1.0);
-    for k in [-1.0f32, 1.0] {
-        let e = c + vec2(k * s * 0.22, -s * 0.18);
-        draw_triangle(e + vec2(-s * 0.14, s * 0.06), e + vec2(s * 0.14, s * 0.06), e + vec2(k * s * 0.04, -s * 0.22), fur);
-    }
-    draw_circle(c.x, c.y + s * 0.04, s * 0.34, fur);
-    for k in [-1.0f32, 1.0] {
-        draw_circle(c.x + k * s * 0.13, c.y - s * 0.02, s * 0.07, Color::new(0.5, 0.9, 0.3, 1.0));
-        draw_ellipse(c.x + k * s * 0.13, c.y - s * 0.02, s * 0.02, s * 0.06, 0.0, BLACK);
-        draw_line(c.x + k * s * 0.08, c.y + s * 0.14, c.x + k * s * 0.4, c.y + s * 0.1, s * 0.015, WHITE);
-        draw_line(c.x + k * s * 0.08, c.y + s * 0.17, c.x + k * s * 0.4, c.y + s * 0.2, s * 0.015, WHITE);
-    }
-    draw_triangle(c + vec2(-s * 0.05, s * 0.09), c + vec2(s * 0.05, s * 0.09), c + vec2(0.0, s * 0.15), Color::new(1.0, 0.5, 0.6, 1.0));
 }

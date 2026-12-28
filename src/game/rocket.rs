@@ -410,7 +410,9 @@ impl Game {
             Some(p) => (p.dir_input.update(&p.keys), p.keys.fire_pressed(), p.keys.fire_down()),
             None => (None, false, false),
         };
-        // Выстрел родителя (второй игрок) — «прочитано» в задании на чтение.
+        // Выстрел родителя (второй игрок): «прочитано» в задании на чтение;
+        // в городке — пропуск («как будто справились»), если что-то пошло
+        // не так.
         let parent_fire = match self.players.get(1 - child.min(1)) {
             Some(p) if self.players.len() > 1 => p.keys.fire_pressed(),
             _ => false,
@@ -670,6 +672,10 @@ impl Game {
                     self.sfx.push(Sfx::BonusPickup);
                 }
                 town.left -= dt;
+                // Родитель выстрелил — как будто всё потушили сами.
+                if parent_fire && town.done.is_none() {
+                    town.finish();
+                }
                 // Время вышло — приехала подмога, всё гаснет.
                 if town.left <= 0.0 && town.done.is_none() {
                     town.help();
@@ -691,7 +697,8 @@ impl Game {
                 match &mut call.arrived {
                     None => {
                         call.left -= dt;
-                        if gap_x.max(gap_y) <= ts * 0.3 {
+                        // Родитель выстрелил — как будто доехали сами.
+                        if gap_x.max(gap_y) <= ts * 0.3 || parent_fire {
                             call.arrived = Some(0.0);
                             self.sfx.push(Sfx::LifeUp);
                             // Успели, пока бьётся сердечко, — очки.
@@ -715,6 +722,13 @@ impl Game {
                 let map = &trip.map;
                 let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && map.get_tile(t.x, t.y) == Tile::Empty;
                 let cc = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
+                // Родитель выстрелил — как будто поймали всех сами.
+                if parent_fire && ch.caught.is_none() {
+                    for th in ch.thieves.iter_mut().filter(|t| t.caught.is_none()) {
+                        th.caught = Some(0.0);
+                    }
+                    self.sfx.push(Sfx::LifeUp);
+                }
                 if ch.caught.is_none() {
                     let car = (cc / ts).floor().as_ivec2();
                     let speed = self.tuning.thief_speed;
@@ -777,12 +791,10 @@ impl Game {
                 }
             }
         }
-        // Городок: светофоры и машинки (машину ребёнка не пустят на красный).
+        // Городок: светофоры и машинки (машине ребёнка уступают дорогу).
         if matches!(trip.phase, Phase::Fire(_) | Phase::Police(_) | Phase::Call(_)) {
             if let Some(tr) = &mut trip.traffic {
-                if tr.step(dt, &mut trip.tank, ts) {
-                    self.sfx.push(Sfx::HitArmor);
-                }
+                tr.step(dt, &trip.tank, ts);
             }
         }
         if call_done {
@@ -1033,7 +1045,7 @@ impl Game {
                 let tank = &trip.tank;
                 let c = tank.pos + vec2(tank.size, tank.size) / 2.0;
                 if let Some(tr) = &trip.traffic {
-                    tr.draw(c, ts);
+                    tr.draw(ts);
                 }
                 fire::draw_firetruck(c, tank.size * 1.1, dir_angle(tank.direction), now);
                 fire::draw_hint_arrow(town, c, ts, now);
@@ -1051,8 +1063,7 @@ impl Game {
                 worlds::clip_to_field(&cam, field);
                 fire::draw_town(&call.town, field, ts, now);
                 if let Some(tr) = &trip.traffic {
-                    let tk = &trip.tank;
-                    tr.draw(tk.pos + vec2(tk.size, tk.size) / 2.0, ts);
+                    tr.draw(ts);
                 }
                 // Куда ехать: мигающая рамка; у дома — больной.
                 let g = call.target_rect(ts);
@@ -1086,8 +1097,7 @@ impl Game {
                 worlds::clip_to_field(&cam, field);
                 fire::draw_town(&ch.town, field, ts, now);
                 if let Some(tr) = &trip.traffic {
-                    let tk = &trip.tank;
-                    tr.draw(tk.pos + vec2(tk.size, tk.size) / 2.0, ts);
+                    tr.draw(ts);
                 }
                 let tank = &trip.tank;
                 let c = tank.pos + vec2(tank.size, tank.size) / 2.0;

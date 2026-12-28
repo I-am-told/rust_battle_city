@@ -304,6 +304,12 @@ impl Town {
         }
     }
 
+    /// Родитель пропустил: всё гаснет, как будто потушили сами.
+    pub fn finish(&mut self) {
+        self.help();
+        self.helped = false;
+    }
+
     /// Городок без пожара (для полицейского).
     pub fn quiet() -> Self {
         let mut t = Self::new(0.0);

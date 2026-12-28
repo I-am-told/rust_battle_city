@@ -1,16 +1,23 @@
-//! Бонус «Бегун» — салки «кот и мышка» (лёгкий режим).
+//! Бонус «Зверята» — колесо и салки «кошка и мышка» (лёгкий режим).
+//!
+//! Сначала колесо (как волчок в настольной игре): ребёнок жмёт выстрел —
+//! колесо крутится, жмёт ещё раз — плавно тормозит (сам не нажал — само).
+//! Где остановилось, тем он и играет: большая картинка «Ты — кошка!
+//! Догони папу!» или «Ты — мышка! Убегай от папы!».
 //!
 //! На время забега с поля пропадают все танки (и игроков, и врагов),
-//! пули, бонусы и звёздочки — остаются только стены. Ребёнок — кот,
-//! управляет своими стрелками. Мышкой управляет родитель (своими
-//! стрелками) или компьютер — выбор в меню (MOUSE). Оба бегают по клеткам
-//! (как в «Пакмане»): поворот можно нажать заранее — свернёт на ближайшем
-//! перекрёстке; отпустил кнопку — остановится на клетке.
-//! Кот быстрее мышки (`cat_speed`, `mouse_speed`).
+//! пули, бонусы и звёздочки — остаются только стены. Ребёнок управляет
+//! своим зверьком стрелками, второго ведёт родитель (своими стрелками) или
+//! компьютер — выбор в меню (MOUSE). Оба бегают по клеткам (как в
+//! «Пакмане»): поворот можно нажать заранее — свернёт на ближайшем
+//! перекрёстке; отпустил кнопку — остановится на клетке. Кошка быстрее
+//! мышки (`cat_speed`, `mouse_speed`); кошка за компьютер иногда
+//! присаживается передохнуть — иначе от неё не убежать.
 //!
-//! Догнал за `chase_time` секунд — награда ребёнку: щит, «граната»
-//! (бонусные танки замирают), «лопата» и +1 жизнь. Не догнал — мышка
-//! убегает в норку, ничего не будет.
+//! Кошкой: догнал за `chase_time` секунд — награда (щит, «граната» —
+//! бонусные танки замирают, «лопата», +1 жизнь); нет — мышка в норке.
+//! Мышкой: продержался `chase_time` секунд — та же награда; поймали —
+//! «В другой раз убежишь!», ничего не будет.
 //!
 //! Пока идёт забег, враги стоят и не стреляют, танки игроков стоят.
 
@@ -28,6 +35,60 @@ use super::state::{player_color, Game};
 
 /// «Приготовились»: сколько секунд оба стоят и видна надпись.
 const READY: f32 = 1.5;
+/// Колесо: секторов (зверьки по кругу повторяются).
+const SECTORS: usize = 6;
+/// Колесо само начинает крутиться через столько секунд.
+const WHEEL_AUTO: f32 = 6.0;
+/// Колесо само тормозит через столько секунд кручения.
+const SPIN_AUTO: f32 = 5.0;
+/// Сколько показываем «Ты — кошка!».
+const RESULT: f32 = 2.5;
+/// Кошка за компьютер: бежит столько секунд, потом сидит `CAT_REST`.
+const CAT_RUN: f32 = 2.3;
+const CAT_REST: f32 = 1.2;
+
+/// Кем играет ребёнок.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Animal {
+    Cat,
+    Mouse,
+}
+
+/// Зверёк в секторе `k` колеса.
+fn sector_animal(k: usize) -> Animal {
+    if k.is_multiple_of(2) { Animal::Cat } else { Animal::Mouse }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Stage {
+    /// Ждём первого нажатия.
+    Wait,
+    /// Крутится (сколько секунд).
+    Spin(f32),
+    /// Тормозит.
+    Stop,
+    /// Остановилось: кем играем (сколько секунд показываем).
+    Result(Animal, f32),
+}
+
+/// Колесо выбора зверька.
+#[derive(Clone, Copy)]
+struct Wheel {
+    angle: f32,
+    speed: f32,
+    /// Как быстро тормозит.
+    brake: f32,
+    stage: Stage,
+    t: f32,
+}
+
+impl Wheel {
+    /// Сектор под стрелкой (стрелка сверху).
+    fn under_pointer(&self) -> usize {
+        let a = (-std::f32::consts::FRAC_PI_2 - self.angle).rem_euclid(std::f32::consts::TAU);
+        ((a / (std::f32::consts::TAU / SECTORS as f32)) as usize).min(SECTORS - 1)
+    }
+}
 /// После поимки (или побега) — сколько ещё длится представление.
 const AFTER: f32 = 1.2;
 
@@ -124,14 +185,33 @@ enum End {
 
 /// Идущие салки.
 pub struct RunShow {
-    /// Прошло реальных секунд.
+    /// Прошло реальных секунд забега (пока колесо — 0).
     pub t: f32,
     cat: Mover,
     mouse: Mover,
-    /// Индекс игрока-родителя, если мышкой управляет он.
+    /// Индекс игрока-родителя, если второго зверька ведёт он.
     parent: Option<usize>,
+    /// Колесо (пока не выбрали зверька) — потом None.
+    wheel: Option<Wheel>,
+    /// Кем играет ребёнок.
+    child: Animal,
+    /// Где начинают: ребёнок и второй зверёк.
+    start: (IVec2, IVec2),
     /// Конец и сколько прошло после него.
     end: Option<(End, f32)>,
+}
+
+impl RunShow {
+    /// Ребёнок играет зверьком `a`: его зверёк — у ребёнка, второй — далеко.
+    fn place(&mut self, a: Animal) {
+        self.child = a;
+        let (me, other) = self.start;
+        let (cat_at, mouse_at) = if a == Animal::Cat { (me, other) } else { (other, me) };
+        self.cat = Mover::new(cat_at);
+        self.cat.left = mouse_at.x < cat_at.x;
+        self.mouse = Mover::new(mouse_at);
+        self.mouse.left = cat_at.x > mouse_at.x;
+    }
 }
 
 impl Game {
@@ -183,8 +263,8 @@ impl Game {
             .unwrap_or(ivec2(w / 2, h - 3));
         let all: Vec<IVec2> = (0..w).flat_map(|x| (0..h).map(move |y| ivec2(x, y))).filter(|t| self.chase_free(*t)).collect();
         let Some(cat_at) = all.iter().copied().min_by_key(|t| (*t - child_at).abs().element_sum()) else { return };
-        // Мышка — далеко от кота (по пути 10–16 клеток, а если таких нет —
-        // самая дальняя достижимая).
+        // Второй зверёк — далеко от ребёнка (по пути 10–16 клеток, а если
+        // таких нет — самая дальняя достижимая).
         let dist = self.chase_dist(cat_at);
         let reach: Vec<(IVec2, i32)> = all.iter().map(|t| (*t, dist[(t.x + t.y * w) as usize])).filter(|(_, d)| *d > 0).collect();
         let good: Vec<IVec2> = reach.iter().filter(|(_, d)| (10..=16).contains(d)).map(|(t, _)| *t).collect();
@@ -199,11 +279,58 @@ impl Game {
         };
         self.quiet_enemy_bullets();
         self.bullets.clear();
-        let mut cat = Mover::new(cat_at);
-        cat.left = mouse_at.x < cat_at.x;
-        let mut mouse = Mover::new(mouse_at);
-        mouse.left = cat_at.x > mouse_at.x;
-        self.show = Some(Show::Run(RunShow { t: 0.0, cat, mouse, parent, end: None }));
+        let wheel = Wheel { angle: rand::gen_range(0.0, std::f32::consts::TAU), speed: 0.0, brake: 1.0, stage: Stage::Wait, t: 0.0 };
+        let mut r = RunShow { t: 0.0, cat: Mover::new(cat_at), mouse: Mover::new(mouse_at), parent, wheel: Some(wheel), child: Animal::Cat, start: (cat_at, mouse_at), end: None };
+        r.place(Animal::Cat);
+        self.show = Some(Show::Run(r));
+    }
+
+    /// Колесо: кадр. Выстрел ребёнка — крутить, ещё раз — тормозить.
+    /// Вернуть выбранного зверька, когда показали «Ты — …!».
+    fn wheel_tick(&mut self, dt: f32) -> Option<Animal> {
+        let fire = self.players.get(self.child).is_some_and(|p| p.keys.fire_pressed());
+        let Some(Show::Run(r)) = &mut self.show else { return None };
+        let w = r.wheel.as_mut()?;
+        w.t += dt;
+        w.angle += w.speed * dt;
+        let mut done = None;
+        match w.stage {
+            Stage::Wait => {
+                if fire || w.t >= WHEEL_AUTO {
+                    w.stage = Stage::Spin(0.0);
+                    w.speed = rand::gen_range(8.0, 11.0);
+                }
+            }
+            Stage::Spin(s) => {
+                let s = s + dt;
+                w.stage = Stage::Spin(s);
+                if (fire && s > 0.4) || s >= SPIN_AUTO {
+                    w.stage = Stage::Stop;
+                    // Тормозит не сразу: 2–3 секунды.
+                    w.brake = rand::gen_range(0.9, 1.3);
+                }
+            }
+            Stage::Stop => {
+                w.speed *= (-w.brake * dt).exp();
+                if w.speed < 0.6 {
+                    w.speed = (w.speed - dt * 0.8).max(0.0);
+                }
+                if w.speed <= 0.0 {
+                    w.stage = Stage::Result(sector_animal(w.under_pointer()), 0.0);
+                }
+            }
+            Stage::Result(a, s) => {
+                w.stage = Stage::Result(a, s + dt);
+                if s + dt >= RESULT {
+                    done = Some(a);
+                }
+            }
+        }
+        let stopped = matches!(w.stage, Stage::Result(_, s) if s == 0.0);
+        if stopped {
+            self.sfx.push(Sfx::LifeUp);
+        }
+        done
     }
 
     /// Компьютер за мышку: в соседнюю клетку, где дальше всего от кота
@@ -232,26 +359,74 @@ impl Game {
         Some(opts[rand::gen_range(0, opts.len())])
     }
 
-    /// Кадр салок.
+    /// Компьютер за кошку: по кратчайшему пути к мышке, но иногда
+    /// присаживается передохнуть (None — сидит).
+    fn cat_ai(&self, r: &RunShow) -> Option<Direction> {
+        let run = (r.t - READY).max(0.0);
+        if run % (CAT_RUN + CAT_REST) > CAT_RUN {
+            return None;
+        }
+        let w = self.map.width;
+        let dist = self.chase_dist(r.mouse.to);
+        let at = r.cat.to;
+        Direction::all()
+            .into_iter()
+            .filter(|d| self.chase_free(at + d.vector()))
+            .map(|d| {
+                let n = at + d.vector();
+                (d, dist[(n.x + n.y * w) as usize])
+            })
+            .filter(|(_, v)| *v >= 0)
+            .min_by_key(|(_, v)| *v)
+            .map(|(d, _)| d)
+    }
+
+    /// Кошка за компьютер сейчас отдыхает.
+    fn cat_resting(&self, r: &RunShow) -> bool {
+        r.parent.is_none() && r.child == Animal::Mouse && r.end.is_none() && r.t >= READY && (r.t - READY) % (CAT_RUN + CAT_REST) > CAT_RUN
+    }
+
+    /// Кадр салок (сначала — колесо).
     pub(crate) fn run_tick(&mut self, dt: f32) {
+        if matches!(&self.show, Some(Show::Run(r)) if r.wheel.is_some()) {
+            // Стрелки читаем, чтобы зажатые не сработали потом разом.
+            if let Some(p) = self.players.get_mut(self.child) {
+                p.dir_input.update(&p.keys);
+            }
+            if let Some(a) = self.wheel_tick(dt) {
+                if let Some(Show::Run(r)) = &mut self.show {
+                    r.wheel = None;
+                    r.place(a);
+                }
+            }
+            return;
+        }
         let ts = self.tile_size;
         let child = self.child;
         let (cat_v, mouse_v, limit) = (self.tuning.cat_speed, self.tuning.mouse_speed, self.tuning.chase_time);
         let Some(Show::Run(r)) = &self.show else { return };
         let ready = r.t < READY;
         let parent = r.parent;
-        let ai = if parent.is_none() && !ready && r.end.is_none() { self.mouse_ai(r) } else { None };
+        let child_cat = r.child == Animal::Cat;
+        let ai = if parent.is_none() && !ready && r.end.is_none() {
+            if child_cat { self.mouse_ai(r) } else { self.cat_ai(r) }
+        } else {
+            None
+        };
         // Кнопки (читаем всегда — чтобы зажатые заранее сработали сразу).
-        let mut want_cat = None;
+        let mut want_child = None;
         if let Some(p) = self.players.get_mut(child) {
-            want_cat = p.dir_input.update(&p.keys);
+            want_child = p.dir_input.update(&p.keys);
         }
-        let mut want_mouse = ai;
+        let mut want_other = ai;
         if let Some(pi) = parent {
             if let Some(p) = self.players.get_mut(pi) {
-                want_mouse = p.dir_input.update(&p.keys);
+                want_other = p.dir_input.update(&p.keys);
             }
         }
+        let (want_cat, want_mouse) = if child_cat { (want_child, want_other) } else { (want_other, want_child) };
+        // Ведут люди — стоп, когда отпустили кнопку; компьютер — нет.
+        let (cat_human, mouse_human) = if child_cat { (true, parent.is_some()) } else { (parent.is_some(), true) };
         let free = |t: IVec2| self.chase_free(t);
         let Some(Show::Run(r)) = &self.show else { return };
         let mut cat = r.cat;
@@ -261,8 +436,8 @@ impl Game {
         if let Some((_, after)) = &mut end {
             *after += dt;
         } else if !ready {
-            cat.step(want_cat, cat_v, dt, true, &free);
-            mouse.step(want_mouse, mouse_v, dt, parent.is_some(), &free);
+            cat.step(want_cat, cat_v, dt, cat_human, &free);
+            mouse.step(want_mouse, mouse_v, dt, mouse_human, &free);
             let (cp, mp) = (cat.pos(ts), mouse.pos(ts));
             if (cp - mp).length() < ts * 1.1 {
                 end = Some((End::Caught(mp), 0.0));
@@ -271,26 +446,30 @@ impl Game {
             }
         }
         let finished = end.is_some_and(|(_, a)| a >= AFTER);
-        let caught_now = matches!(end, Some((End::Caught(_), a)) if a == 0.0);
+        // Награда: кошкой — поймал, мышкой — убежала.
+        let win_now = match end {
+            Some((End::Caught(at), a)) if a == 0.0 && child_cat => Some(at),
+            Some((End::Escaped(at), a)) if a == 0.0 && !child_cat => Some(at),
+            _ => None,
+        };
         if let Some(Show::Run(r)) = &mut self.show {
             r.t = t;
             r.cat = cat;
             r.mouse = mouse;
             r.end = end;
         }
-        if caught_now {
-            if let Some((End::Caught(at), _)) = end {
-                self.mouse_caught(at);
-            }
+        if let Some(at) = win_now {
+            self.run_won(at);
         }
         if finished {
             self.show = None;
         }
     }
 
-    /// Кот поймал мышку: звёздочки и награда ребёнку — щит, граната (бонусные
-    /// танки замирают, а не взрываются), лопата, +1 жизнь.
-    fn mouse_caught(&mut self, at: Vec2) {
+    /// Ребёнок выиграл (кошкой поймал, мышкой убежал): звёздочки и награда —
+    /// щит, граната (бонусные танки замирают, а не взрываются), лопата, +1
+    /// жизнь.
+    fn run_won(&mut self, at: Vec2) {
         let child = self.child;
         // Без взрыва (это же игра в салки) — только звёздочки (draw_run).
         self.sfx.push(Sfx::LifeUp);
@@ -305,24 +484,34 @@ impl Game {
     pub(crate) fn draw_run(&self, r: &RunShow) {
         let ts = self.tile_size;
         let field = vec2(self.map.width as f32, self.map.height as f32) * ts;
-        let cat_col = player_color(self.child);
-        let mouse_col = match r.parent {
+        if let Some(w) = &r.wheel {
+            self.draw_wheel(w, field);
+            return;
+        }
+        let child_col = player_color(self.child);
+        let other_col = match r.parent {
             Some(p) => player_color(p),
             None => Color::new(0.7, 0.7, 0.7, 1.0),
         };
+        let child_cat = r.child == Animal::Cat;
+        let (cat_col, mouse_col) = if child_cat { (child_col, other_col) } else { (other_col, child_col) };
         let playing = r.end.is_none() && r.t >= READY;
         let cp = r.cat.pos(ts);
         let mp = r.mouse.pos(ts);
-        // Мышка (пока не поймали и не убежала).
-        if r.end.is_none() {
+        // Мышка (пока не поймали и не убежала в норку).
+        if r.end.is_none() || (!child_cat && matches!(r.end, Some((End::Escaped(_), _)))) {
             self.mirrored(mp, r.mouse.left, || draw_mouse(mp, ts * 2.6, r.t, playing && r.mouse.moving(), mouse_col));
         }
-        if let Some((End::Escaped(at), a)) = r.end {
+        if let (Some((End::Escaped(at), a)), true) = (r.end, child_cat) {
             // Убежала: норка на месте мышки.
             let k = (a / AFTER).min(1.0);
             draw_ellipse(at.x, at.y + ts * 0.3, ts * 0.5, ts * 0.25, 0.0, Color::new(0.1, 0.06, 0.03, 1.0 - k));
         }
         self.mirrored(cp, r.cat.left, || draw_cat(cp, ts * 3.2, r.t, playing && r.cat.moving(), cat_col));
+        if self.cat_resting(r) {
+            // Кошка присела передохнуть.
+            draw_text_nice("z z", cp.x + ts * 0.8, cp.y - ts * 1.2, ts * 0.9, Color::new(0.9, 0.9, 1.0, 0.9));
+        }
         if let Some((End::Caught(at), a)) = r.end {
             for k in 0..10 {
                 let ang = k as f32 / 10.0 * std::f32::consts::TAU;
@@ -331,11 +520,14 @@ impl Game {
             }
         }
         // Надпись и полоска времени.
-        let msg = match r.end {
-            _ if r.t < READY => Some("Лови мышку!"),
-            Some((End::Caught(_), _)) => Some("Поймал!"),
-            Some((End::Escaped(_), _)) => Some("Убежала в норку!"),
-            None => None,
+        let msg = match (r.end, child_cat) {
+            (_, true) if r.t < READY => Some("Лови мышку!"),
+            (_, false) if r.t < READY => Some("Убегай от кошки!"),
+            (Some((End::Caught(_), _)), true) => Some("Поймал!"),
+            (Some((End::Escaped(_), _)), true) => Some("Убежала в норку!"),
+            (Some((End::Caught(_), _)), false) => Some("Поймала! В другой раз убежишь"),
+            (Some((End::Escaped(_), _)), false) => Some("Убежала! Молодец!"),
+            (None, _) => None,
         };
         if let Some(m) = msg {
             let size = ts * 1.6;
@@ -348,6 +540,77 @@ impl Game {
             let left = 1.0 - ((r.t - READY).max(0.0) / self.tuning.chase_time.max(1.0)).min(1.0);
             draw_rectangle(0.0, 0.0, field.x * left, ts * 0.3, Color::new(1.0, 0.8, 0.2, 0.9));
         }
+    }
+
+    /// Колесо: пастельные сектора со зверьками, стрелка сверху; внизу —
+    /// что нажимать. Остановилось — большая картинка «Ты — …!».
+    fn draw_wheel(&self, w: &Wheel, field: Vec2) {
+        let ts = self.tile_size;
+        draw_rectangle(0.0, 0.0, field.x, field.y, Color::new(0.1, 0.12, 0.18, 0.85));
+        let c = vec2(field.x / 2.0, field.y * 0.46);
+        let rad = ts * 8.0;
+        let step = std::f32::consts::TAU / SECTORS as f32;
+        let tint = |a: Animal| match a {
+            Animal::Cat => Color::new(0.98, 0.84, 0.66, 1.0),
+            Animal::Mouse => Color::new(0.8, 0.84, 0.92, 1.0),
+        };
+        if let Stage::Result(a, _) = w.stage {
+            // Итог: зверёк крупно и что делать.
+            let who = if self.runner_parent() { "папы" } else { "кошки" };
+            let (pic, title, task) = match a {
+                Animal::Cat => (Animal::Cat, "Ты — кошка!", if self.runner_parent() { "Догони папу!".to_string() } else { "Догони мышку!".to_string() }),
+                Animal::Mouse => (Animal::Mouse, "Ты — мышка!", format!("Убегай от {who}!")),
+            };
+            draw_circle(c.x, c.y, rad * 0.75, tint(pic));
+            match pic {
+                Animal::Cat => draw_cat(c, ts * 8.0, w.t, false, player_color(self.child)),
+                Animal::Mouse => draw_mouse(c, ts * 7.0, w.t, false, player_color(self.child)),
+            }
+            for (k, (text, size)) in [(title, 1.8), (task.as_str(), 1.3)].iter().enumerate() {
+                let fs = ts * size;
+                let d = measure_text_nice(text, None, fs as u16, 1.0);
+                let y = c.y + rad * 0.85 + ts * 1.2 + k as f32 * ts * 2.0;
+                draw_text_nice(text, field.x / 2.0 - d.width / 2.0, y, fs, if k == 0 { YELLOW } else { WHITE });
+            }
+            return;
+        }
+        for k in 0..SECTORS {
+            let a0 = w.angle + k as f32 * step;
+            let col = tint(sector_animal(k));
+            let n = 16;
+            for j in 0..n {
+                let t0 = a0 + step * j as f32 / n as f32;
+                let t1 = a0 + step * (j + 1) as f32 / n as f32;
+                draw_triangle(c, c + Vec2::from_angle(t0) * rad, c + Vec2::from_angle(t1) * rad, col);
+            }
+            let e = c + Vec2::from_angle(a0) * rad;
+            draw_line(c.x, c.y, e.x, e.y, 3.0, Color::new(0.35, 0.35, 0.4, 1.0));
+            let m = c + Vec2::from_angle(a0 + step / 2.0) * rad * 0.62;
+            match sector_animal(k) {
+                Animal::Cat => draw_cat(m, ts * 3.0, 0.0, false, Color::new(0.6, 0.6, 0.65, 1.0)),
+                Animal::Mouse => draw_mouse(m, ts * 2.6, 0.0, false, Color::new(0.6, 0.6, 0.65, 1.0)),
+            }
+        }
+        draw_circle_lines(c.x, c.y, rad, 4.0, Color::new(0.35, 0.35, 0.4, 1.0));
+        draw_circle(c.x, c.y, ts * 0.7, Color::new(0.35, 0.35, 0.4, 1.0));
+        // Стрелка сверху — показывает вниз, на сектор.
+        let tip = c - vec2(0.0, rad - ts * 0.6);
+        draw_triangle(tip, tip + vec2(-ts * 0.8, -ts * 1.6), tip + vec2(ts * 0.8, -ts * 1.6), Color::new(0.9, 0.3, 0.25, 1.0));
+        let hint = match w.stage {
+            Stage::Wait => "Нажми выстрел — крути!",
+            Stage::Spin(_) => "Нажми ещё раз — стоп!",
+            _ => "",
+        };
+        if !hint.is_empty() {
+            let fs = ts * 1.2;
+            let d = measure_text_nice(hint, None, fs as u16, 1.0);
+            draw_text_nice(hint, field.x / 2.0 - d.width / 2.0, c.y + rad + ts * 2.2, fs, WHITE);
+        }
+    }
+
+    /// Второго зверька ведёт родитель.
+    fn runner_parent(&self) -> bool {
+        matches!(self.runner, RunnerChoice::Parent) && self.players.len() > 1
     }
 
     /// Нарисовать героя, отражённого по горизонтали, если он смотрит

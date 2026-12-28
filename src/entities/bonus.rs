@@ -22,8 +22,8 @@ pub enum BonusKind {
     /// готовят поле для бегуна — ступеньки и блоки для головы; 7 секунд
     /// игра затихает (замедлена, враги не стреляют).
     Build,
-    /// «Бегун» (только сразу после «Стройки»): герой прыгает по ступенькам
-    /// и разбивает головой 3–5 блоков; 7 секунд игра затихает.
+    /// «Зверята» (лёгкий режим): колесо выбирает, кем играет ребёнок —
+    /// кошкой (догоняет) или мышкой (убегает), потом салки (runner_show.rs).
     Run,
     /// «Ракета» (только ребёнок, лёгкий режим): пример по математике в
     /// космосе, потом 10 секунд на планете собирать звёзды и бонусы.
@@ -225,8 +225,23 @@ pub fn draw_bonus_icon(kind: BonusKind, x: f32, y: f32, s: f32) {
             crate::game::rocket::draw_rocket(p(0.5, 0.48), s * 0.95, 0.5, SKYBLUE, get_time() as f32);
         }
         BonusKind::Run => {
-            // Салки «кот и мышка»: мордочка кота.
-            crate::entities::runners::draw_cat_face(p(0.5, 0.55), s * 0.9);
+            // «Зверята»: колесо с разноцветными секторами и стрелкой.
+            let c = p(0.5, 0.56);
+            let rad = s * 0.38;
+            let cols = [Color::new(0.98, 0.78, 0.5, 1.0), Color::new(0.7, 0.8, 0.95, 1.0)];
+            let step = std::f32::consts::TAU / 6.0;
+            let spin = get_time() as f32 * 0.6;
+            for k in 0..6 {
+                for j in 0..6 {
+                    let t0 = spin + k as f32 * step + step * j as f32 / 6.0;
+                    let t1 = t0 + step / 6.0;
+                    draw_triangle(c, c + Vec2::from_angle(t0) * rad, c + Vec2::from_angle(t1) * rad, cols[k % 2]);
+                }
+            }
+            draw_circle_lines(c.x, c.y, rad, 2.0, Color::new(0.3, 0.3, 0.35, 1.0));
+            draw_circle(c.x, c.y, rad * 0.15, Color::new(0.3, 0.3, 0.35, 1.0));
+            let tip = c - vec2(0.0, rad * 0.75);
+            draw_triangle(tip, tip + vec2(-rad * 0.3, -rad * 0.55), tip + vec2(rad * 0.3, -rad * 0.55), Color::new(0.9, 0.3, 0.25, 1.0));
         }
         BonusKind::Build => {
             // Стройка: кирпичная стенка и жёлтая строительная каска над ней.
