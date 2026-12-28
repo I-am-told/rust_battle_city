@@ -21,5 +21,6 @@ pub mod traffic;
 pub mod hedgehog;
 pub mod duck;
 pub mod cheese;
+pub mod bee;
 pub mod session;
 pub mod state;

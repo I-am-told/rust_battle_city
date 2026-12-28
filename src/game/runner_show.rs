@@ -6,7 +6,8 @@
 //! Догони папу!», «Ты — мышка! Убегай от папы!» или «Ты — ёжик!» (тогда
 //! не салки, а «Ёжик идёт домой» — hedgehog.rs), «Ты — утёнок!»
 //! («Утёнок догоняет маму» — duck.rs), «Ты — мышка-воришка!» («Мышка-
-//! воришка сыра» — cheese.rs).
+//! воришка сыра» — cheese.rs), «Ты — пчёлка!» («Пчёлка и дождь» —
+//! bee.rs).
 //!
 //! На время забега с поля пропадают все танки (и игроков, и врагов),
 //! пули, бонусы и звёздочки — остаются только стены. Ребёнок управляет
@@ -34,6 +35,7 @@ use crate::map::Tile;
 use crate::sound::Sfx;
 use crate::ui_text::{draw_text_nice, measure_text_nice};
 use super::show::Show;
+use super::bee::{draw_bee, Bee};
 use super::cheese::{draw_cheese, Cheese};
 use super::duck::{draw_duck, Duck};
 use super::hedgehog::{draw_hedgehog, Hedge};
@@ -42,7 +44,7 @@ use super::state::{player_color, Game};
 /// «Приготовились»: сколько секунд оба стоят и видна надпись.
 const READY: f32 = 1.5;
 /// Колесо: секторов (зверьки по кругу повторяются).
-const SECTORS: usize = 10;
+const SECTORS: usize = 12;
 /// Колесо само начинает крутиться через столько секунд.
 const WHEEL_AUTO: f32 = 6.0;
 /// Колесо само тормозит через столько секунд кручения.
@@ -64,11 +66,13 @@ pub enum Animal {
     Duckling,
     /// «Мышка-воришка сыра» (cheese.rs).
     CheeseMouse,
+    /// «Пчёлка и дождь» (bee.rs).
+    Bee,
 }
 
 /// Зверёк в секторе `k` колеса.
 fn sector_animal(k: usize) -> Animal {
-    [Animal::Cat, Animal::Mouse, Animal::Hedgehog, Animal::Duckling, Animal::CheeseMouse][k % 5]
+    [Animal::Cat, Animal::Mouse, Animal::Hedgehog, Animal::Duckling, Animal::CheeseMouse, Animal::Bee][k % 6]
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -215,6 +219,8 @@ pub struct RunShow {
     duck: Option<Box<Duck>>,
     /// Мышка-воришка сыра (если выпала она).
     cheese: Option<Box<Cheese>>,
+    /// Пчёлка и дождь (если выпала пчёлка).
+    bee: Option<Box<Bee>>,
     /// Конец и сколько прошло после него.
     end: Option<(End, f32)>,
 }
@@ -298,7 +304,7 @@ impl Game {
         self.quiet_enemy_bullets();
         self.bullets.clear();
         let wheel = Wheel { angle: rand::gen_range(0.0, std::f32::consts::TAU), speed: 0.0, brake: 1.0, stage: Stage::Wait, t: 0.0 };
-        let mut r = RunShow { t: 0.0, cat: Mover::new(cat_at), mouse: Mover::new(mouse_at), parent, wheel: Some(wheel), child: Animal::Cat, start: (cat_at, mouse_at), hedge: None, duck: None, cheese: None, end: None };
+        let mut r = RunShow { t: 0.0, cat: Mover::new(cat_at), mouse: Mover::new(mouse_at), parent, wheel: Some(wheel), child: Animal::Cat, start: (cat_at, mouse_at), hedge: None, duck: None, cheese: None, bee: None, end: None };
         r.place(Animal::Cat);
         self.show = Some(Show::Run(r));
     }
@@ -453,6 +459,35 @@ impl Game {
         }
     }
 
+    /// Кадр «Пчёлка и дождь»: пыльца — «дзинь», намокла — «плюх»; дома —
+    /// награда.
+    fn bee_tick(&mut self, dt: f32) {
+        let ts = self.tile_size;
+        let want = self.players.get_mut(self.child).and_then(|p| p.dir_input.update(&p.keys));
+        let skip = self.players.len() > 1 && self.players.get(1 - self.child.min(1)).is_some_and(|p| p.keys.fire_pressed());
+        let Some(Show::Run(r)) = &mut self.show else { return };
+        r.t += dt;
+        let ready = r.t < READY;
+        let Some(b) = r.bee.as_mut() else { return };
+        let arrived = b.tick(dt, want, skip, ready);
+        let picked = std::mem::take(&mut b.picked);
+        let splashed = std::mem::take(&mut b.splashed);
+        let at = b.pos * ts;
+        let finished = b.home_t.is_some_and(|a| a >= AFTER * 2.0);
+        if picked {
+            self.sfx.push(Sfx::BonusPickup);
+        }
+        if splashed {
+            self.sfx.push(Sfx::Splash);
+        }
+        if arrived {
+            self.run_won(at);
+        }
+        if finished {
+            self.show = None;
+        }
+    }
+
     /// Компьютер за кошку: по кратчайшему пути к мышке, но иногда
     /// присаживается передохнуть (None — сидит).
     fn cat_ai(&self, r: &RunShow) -> Option<Direction> {
@@ -495,6 +530,7 @@ impl Game {
                         Animal::Hedgehog => r.hedge = Some(Box::new(Hedge::new())),
                         Animal::Duckling => r.duck = Some(Box::new(Duck::new())),
                         Animal::CheeseMouse => r.cheese = Some(Box::new(Cheese::new())),
+                        Animal::Bee => r.bee = Some(Box::new(Bee::new())),
                         _ => {}
                     }
                 }
@@ -511,6 +547,10 @@ impl Game {
         }
         if matches!(&self.show, Some(Show::Run(r)) if r.cheese.is_some()) {
             self.cheese_tick(dt);
+            return;
+        }
+        if matches!(&self.show, Some(Show::Run(r)) if r.bee.is_some()) {
+            self.bee_tick(dt);
             return;
         }
         let ts = self.tile_size;
@@ -640,6 +680,22 @@ impl Game {
             self.draw_run_msg(&msg, field);
             return;
         }
+        if let Some(b) = &r.bee {
+            // Тучки выплывают из-за края — обрезаем по полю.
+            let cam = super::hud::game_camera(ts, self.map.width, self.map.height);
+            super::worlds::clip_to_field(&cam, field);
+            b.draw(ts);
+            super::worlds::unclip();
+            let msg: Vec<&str> = if r.t < READY {
+                vec!["Собери пыльцу и лети в улей!", "От капель прячься под листьями"]
+            } else if b.home_t.is_some() {
+                if b.hits == 0 { vec!["Пчёлка дома!", "Ни одна капля не попала!"] } else { vec!["Пчёлка дома!"] }
+            } else {
+                vec![]
+            };
+            self.draw_run_msg(&msg, field);
+            return;
+        }
         self.draw_chase(r, field);
     }
 
@@ -728,6 +784,7 @@ impl Game {
             Animal::Hedgehog => Color::new(0.8, 0.9, 0.76, 1.0),
             Animal::Duckling => Color::new(0.98, 0.93, 0.7, 1.0),
             Animal::CheeseMouse => Color::new(0.95, 0.88, 0.95, 1.0),
+            Animal::Bee => Color::new(0.82, 0.9, 0.98, 1.0),
         };
         if let Stage::Result(a, _) = w.stage {
             // Итог: зверёк крупно и что делать.
@@ -738,6 +795,7 @@ impl Game {
                 Animal::Hedgehog => (Animal::Hedgehog, "Ты — ёжик!", "Иди домой, прячься от совы!".to_string()),
                 Animal::Duckling => (Animal::Duckling, "Ты — утёнок!", "Догони маму, переходи по зебре!".to_string()),
                 Animal::CheeseMouse => (Animal::CheeseMouse, "Ты — мышка-воришка!", "Собери сыр, пока кот спит!".to_string()),
+                Animal::Bee => (Animal::Bee, "Ты — пчёлка!", "Собери пыльцу, спрячься от дождя!".to_string()),
             };
             draw_circle(c.x, c.y, rad * 0.75, tint(pic));
             match pic {
@@ -749,6 +807,7 @@ impl Game {
                     draw_mouse(c, ts * 7.0, w.t, false, player_color(self.child));
                     draw_cheese(c + vec2(ts * 3.0, ts * 1.5), ts * 3.0);
                 }
+                Animal::Bee => draw_bee(c, ts * 8.0, w.t, false, false),
             }
             for (k, (text, size)) in [(title, 1.8), (task.as_str(), 1.3)].iter().enumerate() {
                 let fs = ts * size;
@@ -779,6 +838,7 @@ impl Game {
                     draw_mouse(m, ts * 2.2, 0.0, false, Color::new(0.6, 0.6, 0.65, 1.0));
                     draw_cheese(m + vec2(ts * 0.9, ts * 0.5), ts * 1.0);
                 }
+                Animal::Bee => draw_bee(m, ts * 2.6, 0.0, false, false),
             }
         }
         draw_circle_lines(c.x, c.y, rad, 4.0, Color::new(0.35, 0.35, 0.4, 1.0));
