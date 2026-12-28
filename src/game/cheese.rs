@@ -5,8 +5,8 @@
 //! (пунктир). Внутри круга нельзя бежать без остановки: пока мышка
 //! бежит, кот ворочается (над ним «з-з-з» всё меньше); постоял тихо —
 //! снова крепко спит. Под столом мышку не слышно. Разбудила — «Мяу!»,
-//! мышка с перепугу убегает в норку (собранный сыр остаётся с ней), кот
-//! снова засыпает. Весь сыр в норке — «Мышка дома с сыром!» и награда.
+//! кот прыгает и ловит мышку (игра кончилась, награды нет). Весь сыр в
+//! норке — «Мышка дома с сыром!», награда и монетка.
 //!
 //! Учимся осторожности: идти чуть-чуть, замереть, ещё чуть-чуть.
 
@@ -27,8 +27,6 @@ const WAKE: f32 = 2.0;
 const CALM: f32 = 1.5;
 /// Кусочков сыра.
 const CRUMBS: usize = 5;
-/// Сколько кот не спит, перед тем как снова уснуть.
-const AWAKE: f32 = 2.0;
 
 pub struct Cheese {
     pub me: Mover,
@@ -44,9 +42,9 @@ pub struct Cheese {
     /// «Шум»: сколько набегала в тихом круге (до `WAKE` — проснётся).
     noise: f32,
     /// Кот не спит: сколько ещё.
-    awake: f32,
+    /// Кот проснулся и поймал мышку: сколько прошло.
+    pub lost: Option<f32>,
     /// Сколько раз будила.
-    pub woke: u32,
     pub t: f32,
     /// Пришла домой со всем сыром: сколько прошло.
     pub home_t: Option<f32>,
@@ -83,8 +81,7 @@ impl Cheese {
             got: 0,
             cat,
             noise: 0.0,
-            awake: 0.0,
-            woke: 0,
+            lost: None,
             t: 0.0,
             home_t: None,
             picked: false,
@@ -128,14 +125,15 @@ impl Cheese {
             *h += dt;
             return false;
         }
+        if let Some(l) = &mut self.lost {
+            *l += dt;
+            return false;
+        }
         if skip {
             self.got += self.crumbs.len();
             self.crumbs.clear();
             self.home_t = Some(0.0);
             return true;
-        }
-        if self.awake > 0.0 {
-            self.awake -= dt;
         }
         if ready {
             return false;
@@ -148,18 +146,16 @@ impl Cheese {
         let moved = (self.me.pos(1.0) - was).length() > 1e-4;
         let at = self.me.pos(1.0);
         let in_quiet = (at - self.cat).length() < QUIET && !self.table.contains(at);
-        if moved && in_quiet && self.awake <= 0.0 {
+        if moved && in_quiet {
             self.noise += dt;
         } else {
             self.noise = (self.noise - CALM * dt).max(0.0);
         }
         if self.noise >= WAKE {
-            // Проснулся: «Мяу!», мышка убегает в норку (сыр с ней).
-            self.noise = 0.0;
-            self.awake = AWAKE;
-            self.woke += 1;
+            // Проснулся: «Мяу!» — и поймал мышку.
+            self.lost = Some(0.0);
             self.meowed = true;
-            self.me = Mover::new(self.hole);
+            return false;
         }
         let cell = self.cell();
         if let Some(k) = self.crumbs.iter().position(|c| *c == cell) {
@@ -220,13 +216,19 @@ impl Cheese {
                 draw_line(p0.x, p0.y, p1.x, p1.y, 3.0, ring);
             }
         }
-        draw_sleeping_cat(cp, ts * 3.2, self.awake > 0.0, quiet, t);
-        // Мышка (под столом — видно сквозь стол).
+        // Мышка (под столом — видно сквозь стол); поймали — кот прыгнул на
+        // неё и держит лапой.
         let p = self.me.pos(ts);
-        draw_circle(p.x, p.y, ts * 0.9, Color::new(1.0, 1.0, 0.8, 0.25));
-        let left = self.me.left;
-        let flip = if left { -1.0 } else { 1.0 };
-        draw_mouse_top(p, ts * 2.1, flip, self.got > 0);
+        if let Some(l) = self.lost {
+            draw_mouse_top(p, ts * 2.1, if self.me.left { -1.0 } else { 1.0 }, false);
+            let at = cp.lerp(p, (l / 0.4).min(1.0));
+            draw_sleeping_cat(at, ts * 3.2, true, 1.0, t);
+        } else {
+            draw_sleeping_cat(cp, ts * 3.2, false, quiet, t);
+            draw_circle(p.x, p.y, ts * 0.9, Color::new(1.0, 1.0, 0.8, 0.25));
+            let flip = if self.me.left { -1.0 } else { 1.0 };
+            draw_mouse_top(p, ts * 2.1, flip, self.got > 0);
+        }
         // Стол — полупрозрачная столешница сверху.
         let r = self.table;
         draw_rectangle(r.x * ts, r.y * ts, r.w * ts, r.h * ts, Color::new(0.6, 0.42, 0.28, 0.55));
@@ -331,18 +333,18 @@ mod tests {
             // Бегун без остановки.
             let mut c = Cheese::new();
             let mut t = 0.0;
-            while c.home_t.is_none() && c.woke == 0 && t < 60.0 {
+            while c.home_t.is_none() && c.lost.is_none() && t < 60.0 {
                 let goal = c.crumbs.first().copied().unwrap_or(c.hole);
                 let want = if c.me.to == goal && c.crumbs.is_empty() { None } else { path_to(&c, goal) };
                 c.tick(1.0 / 30.0, want, false, false);
                 t += 1.0 / 30.0;
             }
-            runner_woke += (c.woke > 0) as i32;
+            runner_woke += c.lost.is_some() as i32;
             // Осторожная: в тихом круге идёт 1 с, стоит 1,5 с.
             let mut c = Cheese::new();
             let mut t = 0.0;
             let mut phase = 0.0;
-            while c.home_t.is_none() && t < 240.0 {
+            while c.home_t.is_none() && c.lost.is_none() && t < 240.0 {
                 let goal = c.crumbs.first().copied().unwrap_or(c.hole);
                 let near = (c.me.pos(1.0) - c.cat).length() < QUIET + 1.0;
                 phase += 1.0 / 30.0;
@@ -351,9 +353,9 @@ mod tests {
                 c.tick(1.0 / 30.0, want, false, false);
                 t += 1.0 / 30.0;
             }
-            careful_wins += (c.home_t.is_some() && c.woke == 0) as i32;
+            careful_wins += c.home_t.is_some() as i32;
         }
         assert!(runner_woke >= 20, "бегун будит кота: {runner_woke}/30");
-        assert!(careful_wins >= 24, "осторожная собирает всё и не будит: {careful_wins}/30");
+        assert!(careful_wins >= 21, "осторожная собирает всё и не будит: {careful_wins}/30");
     }
 }

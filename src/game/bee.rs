@@ -5,9 +5,11 @@
 //! не сразу: сначала на траве темнеет пятнышко-тень (оно растёт), потом
 //! «плюх». Попала под каплю — «Ой, мокро!», пчёлка 2 секунды летит
 //! медленно (крылышки сохнут). Под большими листьями-зонтиками капли не
-//! достают — там можно переждать. Злодея нет — только погода.
+//! достают — там можно переждать. Злодея нет — только погода. Намокла
+//! три раза — крылышки совсем мокрые, пчёлка садится на травку (игра
+//! кончилась, награды нет).
 //!
-//! Пыльца со всех трёх цветков в улье — «Пчёлка дома!» и награда.
+//! Пыльца со всех трёх цветков в улье — «Пчёлка дома!», награда и монетка.
 
 use macroquad::prelude::*;
 use crate::entities::direction::Direction;
@@ -26,6 +28,10 @@ const FALL: f32 = 1.3;
 const SPLASH: f32 = 1.3;
 /// Новая капля — раз в столько секунд.
 const DROP_EVERY: f32 = 0.28;
+/// Сколько капель из десяти — рядом с пчёлкой.
+const NEAR: i32 = 4;
+/// Намокла столько раз — не долетела.
+pub const MAX_HITS: u32 = 3;
 /// Цветков с пыльцой.
 const FLOWERS: usize = 3;
 /// Листьев-зонтиков.
@@ -54,6 +60,8 @@ pub struct Bee {
     left: bool,
     pub t: f32,
     pub home_t: Option<f32>,
+    /// Намокла совсем: сколько прошло.
+    pub lost: Option<f32>,
     /// Только что взяла пыльцу / намокла (звук — в runner_show).
     pub picked: bool,
     pub splashed: bool,
@@ -91,6 +99,7 @@ impl Bee {
             left: hive.x < start.x,
             t: 0.0,
             home_t: None,
+            lost: None,
             picked: false,
             splashed: false,
         }
@@ -116,6 +125,10 @@ impl Bee {
             *h += dt;
             return false;
         }
+        if let Some(l) = &mut self.lost {
+            *l += dt;
+            return false;
+        }
         if skip {
             for f in self.flowers.iter_mut() {
                 f.1 = false;
@@ -139,7 +152,7 @@ impl Bee {
         self.next_drop -= dt;
         if self.next_drop <= 0.0 {
             self.next_drop = DROP_EVERY;
-            let at = if rand::gen_range(0, 10) < 4 {
+            let at = if rand::gen_range(0, 10) < NEAR {
                 self.pos + vec2(rand::gen_range(-3.5, 3.5), rand::gen_range(-3.5, 3.5))
             } else {
                 vec2(rand::gen_range(1.0, N - 1.0), rand::gen_range(1.0, N - 1.0))
@@ -163,6 +176,10 @@ impl Bee {
                 self.wet = WET;
                 self.hits += 1;
                 self.splashed = true;
+                if self.hits >= MAX_HITS {
+                    self.lost = Some(0.0);
+                    return false;
+                }
             }
         }
         // Пыльца.
@@ -225,15 +242,16 @@ impl Bee {
         }
         draw_circle(h.x, h.y + ts * 0.6, ts * 0.22, Color::new(0.25, 0.17, 0.08, 1.0));
         // Пчёлка.
-        let p = self.pos * ts;
+        // Намокла совсем — плавно садится на травку.
+        let p = self.pos * ts + vec2(0.0, self.lost.map_or(0.0, |l| (l * 2.0).min(1.0) * ts * 0.8));
         draw_circle(p.x, p.y, ts * 1.0, Color::new(1.0, 1.0, 0.8, 0.2));
-        draw_bee(p, ts * 2.2, self.t, self.left, self.wet > 0.0);
-        if self.wet > 0.0 {
+        draw_bee(p, ts * 2.2, self.t, self.left, self.wet > 0.0 || self.lost.is_some());
+        if self.wet > 0.0 && self.lost.is_none() {
             let m = "Ой, мокро!";
             let d = measure_text_nice(m, None, (ts * 0.8) as u16, 1.0);
             draw_text_nice(m, p.x - d.width / 2.0, p.y - ts * 1.3, ts * 0.8, Color::new(0.8, 0.92, 1.0, 1.0));
         }
-        let txt = format!("Пыльца: {} из {}", FLOWERS - self.pollen_left(), FLOWERS);
+        let txt = format!("Пыльца: {} из {}   Намокла: {} из {}", FLOWERS - self.pollen_left(), FLOWERS, self.hits.min(MAX_HITS), MAX_HITS);
         let d = measure_text_nice(&txt, None, (ts * 0.9) as u16, 1.0);
         draw_rectangle(field / 2.0 - d.width / 2.0 - ts * 0.3, ts * 2.2, d.width + ts * 0.6, ts * 1.2, Color::new(0.0, 0.0, 0.0, 0.4));
         draw_text_nice(&txt, field / 2.0 - d.width / 2.0, ts * 3.05, ts * 0.9, Color::new(1.0, 0.9, 0.4, 1.0));
@@ -267,29 +285,65 @@ pub fn draw_bee(c: Vec2, s: f32, t: f32, left: bool, wet: bool) {
 mod tests {
     use super::*;
 
-    /// Пчёлка, которая летит к цветам и в улей, всегда долетает (дождь
-    /// только задерживает); листья и цветы не на улье и не на старте.
-    #[test]
-    fn bee_always_gets_home() {
-        for _ in 0..40 {
-            let mut b = Bee::new();
-            assert_eq!(b.flowers.len(), FLOWERS);
-            assert_eq!(b.leaves.len(), LEAVES);
-            let mut t = 0.0;
-            while b.home_t.is_none() && t < 90.0 {
-                let goal = b.flowers.iter().find(|(_, p)| *p).map(|(f, _)| *f).unwrap_or(b.hive);
-                let d = goal - b.pos;
-                let want = if d.x.abs() > 0.3 {
-                    Some(if d.x > 0.0 { Direction::Right } else { Direction::Left })
-                } else if d.y.abs() > 0.3 {
-                    Some(if d.y > 0.0 { Direction::Down } else { Direction::Up })
-                } else {
-                    None
-                };
-                b.tick(1.0 / 30.0, want, false, false);
-                t += 1.0 / 30.0;
+    /// Летит к цветам и в улей. `dodge` — переждать, если впереди тень
+    /// капли (так и учим). Вернуть: долетела ли.
+    fn fly(dodge: bool) -> bool {
+        let mut b = Bee::new();
+        assert_eq!(b.flowers.len(), FLOWERS);
+        assert_eq!(b.leaves.len(), LEAVES);
+        let mut t = 0.0;
+        while b.home_t.is_none() && b.lost.is_none() && t < 120.0 {
+            let goal = b.flowers.iter().find(|(_, p)| *p).map(|(f, _)| *f).unwrap_or(b.hive);
+            let d = goal - b.pos;
+            let mut want = if d.x.abs() > 0.3 {
+                Some(if d.x > 0.0 { Direction::Right } else { Direction::Left })
+            } else if d.y.abs() > 0.3 {
+                Some(if d.y > 0.0 { Direction::Down } else { Direction::Up })
+            } else {
+                None
+            };
+            if dodge {
+                let near = |p: Vec2| b.drops.iter().any(|dr| dr.t > FALL * 0.4 && (dr.at - p).length() < SPLASH + 0.4);
+                if near(b.pos) {
+                    // Тень прямо тут — отлететь от ближайшей.
+                    let dr = b.drops.iter().filter(|dr| dr.t > FALL * 0.4).min_by(|a, c| (a.at - b.pos).length().total_cmp(&(c.at - b.pos).length())).unwrap();
+                    let away = b.pos - dr.at;
+                    want = Some(if away.x.abs() > away.y.abs() {
+                        if away.x > 0.0 { Direction::Right } else { Direction::Left }
+                    } else if away.y > 0.0 { Direction::Down } else { Direction::Up });
+                } else if let Some(w) = want {
+                    if near(b.pos + w.vector().as_vec2() * 1.2) {
+                        want = None;
+                    }
+                }
             }
-            assert!(b.home_t.is_some(), "пчёлка не долетела");
+            b.tick(1.0 / 30.0, want, false, false);
+            t += 1.0 / 30.0;
         }
+        b.home_t.is_some()
+    }
+
+    /// Осторожная пчёлка почти всегда долетает; та, что летит напролом,
+    /// иногда намокает три раза и садится на травку.
+    #[test]
+    fn careful_bee_gets_home() {
+        let careful = (0..40).filter(|_| fly(true)).count();
+        let straight = (0..40).filter(|_| fly(false)).count();
+        assert!(careful >= 30, "осторожная долетает: {careful}/40");
+        assert!(straight >= 10, "напролом тоже бывает: {straight}/40");
+    }
+
+    /// Три капли — не долетела.
+    #[test]
+    fn three_drops_lose() {
+        let mut b = Bee::new();
+        b.pos = vec2(13.0, 13.0);
+        b.leaves.clear();
+        for _ in 0..MAX_HITS {
+            b.wet = 0.0;
+            b.drops.push(Drop { at: b.pos, t: FALL });
+            b.tick(0.01, None, false, false);
+        }
+        assert!(b.lost.is_some() && b.hits == MAX_HITS);
     }
 }

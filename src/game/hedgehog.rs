@@ -3,10 +3,9 @@
 //! Ночь, лес. Ребёнок — ёжик: стрелками идёт по клеткам к своей норке
 //! (тёплый огонёк в другом углу). Над лесом кружит сова, под ней пятно
 //! лунного света — куда она смотрит. Сова замечает ёжика, только если он
-//! в пятне, идёт и не прячется в кучке листьев. Замер или залез в листья —
-//! не видно. Заметила — «Уху!», ёжик сворачивается клубком и 2 секунды
-//! пережидает (ничего страшного, просто подождать). Дошёл до норки —
-//! «Ёжик дома!» и награда, как в салках.
+//! в пятне, идёт и не прячется в кучке листьев. Стоит или в листьях — не
+//! видно. Заметила — «Уху!», сова хватает ёжика и уносит (игра кончилась,
+//! награды нет). Дошёл до норки — «Ёжик дома!», награда и монетка.
 //!
 //! Тут ребёнок не охотник, а маленький и осторожный: учимся терпению и
 //! тому, как страшно бывает маленьким.
@@ -23,8 +22,6 @@ const SPEED: f32 = 3.0;
 const OWL_LAP: f32 = 11.0;
 /// Радиус пятна света под совой, клетки.
 const LIGHT: f32 = 3.2;
-/// Заметила — сколько секунд ёжик клубком.
-const CURL: f32 = 2.0;
 /// Сколько видно «Уху!».
 const HOOT: f32 = 1.2;
 
@@ -37,11 +34,9 @@ pub struct Hedge {
     pub home: IVec2,
     /// Сколько секунд прошло.
     pub t: f32,
-    /// Сколько ещё ёжик клубком.
-    curl: f32,
     hoot: f32,
-    /// Сколько раз сова заметила.
-    pub seen: u32,
+    /// Сова поймала: сколько прошло.
+    pub lost: Option<f32>,
     /// Сколько стоит на месте (замер — не видно).
     still: f32,
     /// Сова: центр круга, радиусы, где начинает и куда летит.
@@ -127,9 +122,8 @@ impl Hedge {
             me,
             home,
             t: 0.0,
-            curl: 0.0,
             hoot: 0.0,
-            seen: 0,
+            lost: None,
             still: 0.0,
             owl_c,
             owl_r,
@@ -152,10 +146,10 @@ impl Hedge {
         (p, p + v * 1.5)
     }
 
-    /// Спрятался: замер или сидит в кучке листьев.
+    /// Спрятался: стоит или сидит в кучке листьев.
     fn hidden(&self) -> bool {
         let cell = if self.me.u < 0.5 { self.me.from } else { self.me.to };
-        self.leaves.contains(&cell) || self.still > 0.3
+        self.leaves.contains(&cell) || self.still > 0.05
     }
 
     /// Кадр: `want` — стрелки ребёнка; `skip` — родитель выстрелил (как
@@ -167,15 +161,15 @@ impl Hedge {
             *h += dt;
             return false;
         }
+        if let Some(l) = &mut self.lost {
+            *l += dt;
+            return false;
+        }
         if skip {
             self.home_t = Some(0.0);
             return true;
         }
         if ready {
-            return false;
-        }
-        if self.curl > 0.0 {
-            self.curl -= dt;
             return false;
         }
         let was = self.me.pos(1.0);
@@ -192,19 +186,15 @@ impl Hedge {
         let (_, look) = self.owl();
         let at = self.me.pos(1.0);
         if (at - look).length() < LIGHT && !self.hidden() {
-            self.curl = CURL;
+            self.lost = Some(0.0);
             self.hoot = HOOT;
-            self.seen += 1;
+            return false;
         }
         if self.me.from == self.home && !self.me.moving() || self.me.to == self.home && self.me.u > 0.6 {
             self.home_t = Some(0.0);
             return true;
         }
         false
-    }
-
-    pub fn curled(&self) -> bool {
-        self.curl > 0.0
     }
 
     /// Нарисовать лес, листья, норку, сову со светом и ёжика.
@@ -240,9 +230,21 @@ impl Hedge {
             }
         }
         // Ёжик покрупнее, под ним мягкий кружок — чтобы сразу найти себя.
-        let p = self.me.pos(ts);
-        draw_circle(p.x, p.y, ts * 1.1, Color::new(1.0, 0.9, 0.6, 0.12));
-        draw_hedgehog(p, ts * 2.0, self.curled(), self.hidden() && !self.curled());
+        // Сова поймала — летит к ёжику, хватает и уносит вверх.
+        let mut p = self.me.pos(ts);
+        let mut owl = owl;
+        if let Some(l) = self.lost {
+            let grab = (l / 0.5).min(1.0);
+            owl = owl.lerp(p / ts - vec2(0.0, 0.6), grab);
+            if l > 0.5 {
+                let up = (l - 0.5) * 4.0;
+                owl -= vec2(0.0, up);
+                p -= vec2(0.0, up * ts);
+            }
+        } else {
+            draw_circle(p.x, p.y, ts * 1.1, Color::new(1.0, 0.9, 0.6, 0.12));
+        }
+        draw_hedgehog(p, ts * 2.0, self.lost.is_some(), self.hidden() && self.lost.is_none());
         draw_owl(owl * ts, ts * 1.8, self.t);
         if self.hoot > 0.0 {
             let o = owl * ts;
@@ -304,18 +306,18 @@ pub fn draw_owl(c: Vec2, s: f32, t: f32) {
 mod tests {
     use super::*;
 
-    /// Лес всегда проходим, листья — на проходимых клетках; ёжик, который
-    /// идёт к норке, всегда доходит (сова только задерживает).
+    /// Лес проходим, листья — на проходимых клетках. Ёжик, который идёт к
+    /// норке не прячась, часто попадается сове; осторожный (замирает, когда
+    /// свет близко) обычно доходит.
     #[test]
-    fn hedgehog_always_gets_home() {
-        for _ in 0..40 {
+    fn careful_hedgehog_gets_home() {
+        let run = |careful: bool| {
             let mut h = Hedge::new();
             assert!(h.free(h.home) && h.free(h.me.from));
             assert!(h.leaves.iter().all(|l| h.free(*l)));
-            // Ёжик идёт по кратчайшему пути, не прячась.
             let mut t = 0.0;
             let dt = 1.0 / 30.0;
-            while h.home_t.is_none() && t < 120.0 {
+            while h.home_t.is_none() && h.lost.is_none() && t < 180.0 {
                 let mut dist = vec![-1i32; (N * N) as usize];
                 let mut q = std::collections::VecDeque::from([h.home]);
                 dist[idx(h.home)] = 0;
@@ -329,8 +331,11 @@ mod tests {
                     }
                 }
                 let at = h.me.to;
-                // Уже идёт в норку — держит кнопку дальше.
-                let want = if at == h.home {
+                let (_, look) = h.owl();
+                let danger = careful && (h.me.pos(1.0) - look).length() < LIGHT + 3.5;
+                let want = if danger {
+                    None
+                } else if at == h.home {
                     Some(h.me.dir)
                 } else {
                     Direction::all().into_iter().filter(|d| h.free(at + d.vector())).min_by_key(|d| dist[idx(at + d.vector())])
@@ -338,7 +343,11 @@ mod tests {
                 h.tick(dt, want, false, false);
                 t += dt;
             }
-            assert!(h.home_t.is_some(), "ёжик не дошёл за 2 минуты: at {:?}->{:?} u {} home {:?} seen {} curl {}", h.me.from, h.me.to, h.me.u, h.home, h.seen, h.curl);
-        }
+            h.home_t.is_some()
+        };
+        let careless = (0..30).filter(|_| run(false)).count();
+        let careful = (0..30).filter(|_| run(true)).count();
+        assert!(careful >= 20, "осторожный доходит: {careful}/30");
+        assert!(careless < careful, "неосторожный попадается чаще: {careless} против {careful}");
     }
 }

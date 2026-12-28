@@ -3,10 +3,9 @@
 //! Утка с утятами уже перешла две дороги и ждёт у пруда, ребёнок —
 //! отставший утёнок внизу. Через каждую дорогу — зебра. Утёнок на зебре
 //! или у неё — машины останавливаются и пропускают («Машины пропускают
-//! утёнка!»). Полез через дорогу не по зебре — машина бибикает, утёнок
-//! пугается и отпрыгивает назад на травку («Би-би! Переходи по зебре»;
-//! ничего страшного, просто вернуться). Дошёл до мамы — «Утёнок с мамой!»
-//! и награда, как в салках.
+//! утёнка!»). Полез через дорогу не по зебре — машина бибикает и сбивает
+//! утёнка (он кувыркается, над ним звёздочки; игра кончилась, награды
+//! нет). Дошёл до мамы — «Утёнок с мамой!», награда и монетка.
 //!
 //! Пара к экстренным машинам в городке: там пропускают ребёнка за рулём,
 //! здесь — маленького на зебре.
@@ -51,8 +50,8 @@ pub struct Duck {
     zebras: [i32; 2],
     cars: Vec<Car>,
     pub t: f32,
-    /// Сколько раз отпрыгивал (переходил не по зебре).
-    pub bounces: u32,
+    /// Сбила машина (переходил не по зебре): сколько прошло.
+    pub lost: Option<f32>,
     /// Подсказка и сколько ещё её показывать.
     say: (&'static str, f32),
     /// Хоть раз машины остановились перед утёнком.
@@ -81,7 +80,7 @@ impl Duck {
         let start = ivec2(rand::gen_range(4, 22), START_ROW);
         let mut me = Mover::new(start);
         me.left = mom.x < start.x;
-        Self { me, mom, zebras, cars, t: 0.0, bounces: 0, say: ("", 0.0), yielded: false, home_t: None, honked: false }
+        Self { me, mom, zebras, cars, t: 0.0, lost: None, say: ("", 0.0), yielded: false, home_t: None, honked: false }
     }
 
     fn free(c: IVec2) -> bool {
@@ -109,6 +108,10 @@ impl Duck {
         self.say.1 = (self.say.1 - dt).max(0.0);
         if let Some(h) = &mut self.home_t {
             *h += dt;
+            return false;
+        }
+        if let Some(l) = &mut self.lost {
+            *l += dt;
             return false;
         }
         if skip {
@@ -139,13 +142,11 @@ impl Duck {
                 if self.on_zebra(road, cell) {
                     stop = true;
                 } else {
-                    // Не по зебре: «Би-би!» — отпрыгнул на травку, откуда шёл.
-                    let back = if self.me.dir == Direction::Up { r0 + 2 } else { r0 - 1 };
-                    let back = back.clamp(POND, N - 1);
-                    self.me = Mover::new(ivec2(cell.x, back));
-                    self.bounces += 1;
+                    // Не по зебре: «Би-би!» — машина сбила утёнка.
+                    self.lost = Some(0.0);
                     self.honked = true;
-                    self.say = ("Би-би! Переходи по зебре", SAY);
+                    self.cars[i].stopped = true;
+                    return false;
                 }
             }
             // Не въезжать в машину впереди.
@@ -218,7 +219,17 @@ impl Duck {
         let p = self.me.pos(ts);
         draw_circle(p.x, p.y, ts * 1.0, Color::new(1.0, 1.0, 0.8, 0.2));
         let left = self.me.left;
-        draw_duck(p, ts * 1.7, false, self.t, left);
+        if let Some(l) = self.lost {
+            // Сбили: утёнок лежит, над ним кружатся звёздочки.
+            draw_duck(p + vec2(0.0, ts * 0.3), ts * 1.7, false, 0.0, left);
+            for k in 0..4 {
+                let a = l * 4.0 + k as f32 * 1.57;
+                let q = p + vec2(a.cos() * ts * 0.9, -ts * 0.9 + a.sin() * ts * 0.3);
+                draw_circle(q.x, q.y, ts * 0.18, Color::new(1.0, 0.85, 0.2, 1.0));
+            }
+        } else {
+            draw_duck(p, ts * 1.7, false, self.t, left);
+        }
         if self.say.1 > 0.0 {
             let fs = ts * 1.0;
             let d = measure_text_nice(self.say.0, None, fs as u16, 1.0);
@@ -276,8 +287,7 @@ mod tests {
                 d.tick(dt, want, false, false);
                 t += dt;
             }
-            assert!(d.home_t.is_some(), "утёнок не дошёл");
-            assert_eq!(d.bounces, 0, "по зебре отпрыгивать не должен");
+            assert!(d.home_t.is_some() && d.lost.is_none(), "утёнок по зебре всегда доходит");
         }
         let mut bounced = 0;
         for _ in 0..20 {
@@ -286,13 +296,13 @@ mod tests {
             // Подальше от зебр — прямо вверх.
             let x = (0..N).find(|x| d.zebras.iter().all(|z| (*x - *z).abs() > 4)).unwrap();
             d.me = Mover::new(ivec2(x, START_ROW));
-            while t < 20.0 && d.bounces == 0 {
+            while t < 20.0 && d.lost.is_none() && d.home_t.is_none() {
                 d.tick(1.0 / 30.0, Some(Direction::Up), false, false);
                 t += 1.0 / 30.0;
             }
-            bounced += (d.bounces > 0) as i32;
+            bounced += d.lost.is_some() as i32;
         }
-        // Иногда утёнок проскакивает между машинами — но чаще бибикают.
-        assert!(bounced >= 8, "не по зебре обычно бибикают: {bounced}/20");
+        // Иногда утёнок проскакивает между машинами — но чаще его сбивают.
+        assert!(bounced >= 8, "не по зебре обычно сбивают: {bounced}/20");
     }
 }

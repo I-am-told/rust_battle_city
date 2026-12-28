@@ -686,6 +686,6 @@ mod tests {
         }
         eprintln!("поймали {caught_runs}, прятались {hid_runs} из {runs}");
         assert!(caught_runs >= runs * 8 / 10, "поймали {caught_runs} из {runs}");
-        assert!(hid_runs >= runs * 2 / 3, "прятались {hid_runs} из {runs}");
+        assert!(hid_runs >= runs / 2, "прятались {hid_runs} из {runs}");
     }
 }

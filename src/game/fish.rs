@@ -3,9 +3,9 @@
 //! Под водой. Ребёнок — маленькая рыбка: собрать корм (4 крошки, они
 //! светятся) и вернуться в свой грот-ракушку. Плавает большая рыба:
 //! обычно не спеша кружит по морю, но если увидит рыбку близко — плывёт
-//! за ней (не дольше 4 секунд — потом устаёт). В водорослях и кораллах рыбку не видно — большая рыба
-//! покрутится и уплывёт. Догнала — рыбка с перепугу ныряет в ближайшие
-//! водоросли (ничего страшного), большая рыба уплывает подальше.
+//! за ней (не дольше 3 секунд — потом устаёт). В водорослях и кораллах рыбку не видно — большая рыба
+//! покрутится и уплывёт. Догнала — поймала рыбку (игра кончилась,
+//! награды нет). Доплыла с кормом домой — награда и монетка.
 //!
 //! Пара к старой игре, где ребёнок сам ловил рыбок: теперь он маленькая
 //! рыбка и знает, каково это.
@@ -20,14 +20,17 @@ const N: f32 = 26.0;
 const SPEED: f32 = 4.0;
 /// Большая рыба: гуляет и гонится (медленнее рыбки), клеток в секунду.
 const BIG_WANDER: f32 = 2.0;
-const BIG_CHASE: f32 = 3.3;
+const BIG_CHASE: f32 = 2.7;
+/// Заметила рыбку — столько секунд замирает («!»), потом гонится.
+const NOTICE: f32 = 0.8;
 /// Видит рыбку ближе стольких клеток (если та не в водорослях).
-const SEE: f32 = 7.0;
-/// После испуга большая рыба столько секунд не гонится.
-const CALM: f32 = 5.0;
+const SEE: f32 = 6.0;
 /// Гонится не дольше стольких секунд — устаёт и отдыхает `REST`.
-const CHASE_MAX: f32 = 4.0;
+const CHASE_MAX: f32 = 3.0;
 const REST: f32 = 3.0;
+/// Рыбка спряталась от погони — большая рыба теряет её и столько секунд
+/// плавает по своим делам; в начале игры — столько же не замечает.
+const LOSE_SIGHT: f32 = 3.0;
 /// Крошек корма.
 const FOOD: usize = 4;
 /// Зарослей (водоросли и кораллы) и их радиус.
@@ -48,8 +51,10 @@ pub struct Fish {
     calm: f32,
     /// Сколько уже гонится без перерыва.
     chase_t: f32,
-    /// Сколько раз догоняла.
-    pub scared: u32,
+    /// Заметила рыбку: сколько уже смотрит (до погони).
+    notice: f32,
+    /// Большая рыба поймала: сколько прошло.
+    pub lost: Option<f32>,
     left: bool,
     pub t: f32,
     pub home_t: Option<f32>,
@@ -86,9 +91,10 @@ impl Fish {
             big_to: vec2(rand::gen_range(4.0, 22.0), rand::gen_range(4.0, 22.0)),
             big_left: false,
             chasing: false,
-            calm: 2.0,
+            calm: LOSE_SIGHT,
             chase_t: 0.0,
-            scared: 0,
+            notice: 0.0,
+            lost: None,
             left: home.x < start.x,
             t: 0.0,
             home_t: None,
@@ -109,6 +115,10 @@ impl Fish {
             *h += dt;
             return false;
         }
+        if let Some(l) = &mut self.lost {
+            *l += dt;
+            return false;
+        }
         if skip {
             self.food.clear();
             self.home_t = Some(0.0);
@@ -126,7 +136,19 @@ impl Fish {
         }
         // Большая рыба: видит — гонится, нет — гуляет от точки к точке.
         self.calm = (self.calm - dt).max(0.0);
-        self.chasing = self.calm <= 0.0 && !self.hidden() && (self.pos - self.big).length() < SEE;
+        let was = self.chasing;
+        let sees = self.calm <= 0.0 && !self.hidden() && ((self.pos - self.big).length() < SEE || was);
+        if sees && !was {
+            self.notice += dt;
+        } else if !sees {
+            self.notice = 0.0;
+        }
+        self.chasing = sees && (was || self.notice >= NOTICE);
+        if was && self.hidden() {
+            // Потеряла: покрутилась и уплыла подальше.
+            self.calm = LOSE_SIGHT;
+            self.big_to = vec2(if self.pos.x < 13.0 { 21.0 } else { 5.0 }, if self.pos.y < 13.0 { 20.0 } else { 6.0 });
+        }
         if self.chasing {
             self.chase_t += dt;
             if self.chase_t > CHASE_MAX {
@@ -138,9 +160,15 @@ impl Fish {
         } else {
             self.chase_t = 0.0;
         }
-        let (goal, speed) = if self.chasing { (self.pos, BIG_CHASE) } else { (self.big_to, BIG_WANDER) };
+        let (goal, speed) = if self.chasing {
+            (self.pos, BIG_CHASE)
+        } else if self.notice > 0.0 {
+            (self.big, 0.0)
+        } else {
+            (self.big_to, BIG_WANDER)
+        };
         let d = goal - self.big;
-        if d.length() < 0.5 && !self.chasing {
+        if d.length() < 0.5 && !self.chasing && self.notice <= 0.0 {
             self.big_to = vec2(rand::gen_range(3.0, 23.0), rand::gen_range(4.0, 22.0));
         } else if d.length() > 0.01 {
             let step = d.normalize() * speed * dt;
@@ -149,16 +177,11 @@ impl Fish {
                 self.big_left = step.x < 0.0;
             }
         }
-        // Догнала: рыбка — в ближайшие водоросли, большая — уплывает.
-        if (self.big - self.pos).length() < 1.9 && !self.hidden() {
-            if let Some(w) = self.weeds.iter().copied().min_by(|a, b| (*a - self.pos).length().total_cmp(&(*b - self.pos).length())) {
-                self.pos = w;
-            }
-            self.scared += 1;
+        // Догнала — поймала (только в погоне: мимо проплывающая не хватает).
+        if self.chasing && (self.big - self.pos).length() < 1.5 && !self.hidden() {
+            self.lost = Some(0.0);
             self.fright = true;
-            self.calm = CALM;
-            // Уплыть в дальний угол от рыбки.
-            self.big_to = vec2(if self.pos.x < 13.0 { 22.0 } else { 4.0 }, if self.pos.y < 13.0 { 21.0 } else { 5.0 });
+            return false;
         }
         if let Some(k) = self.food.iter().position(|f| (*f - self.pos).length() < 1.1) {
             self.food.remove(k);
@@ -226,12 +249,21 @@ impl Fish {
         if !self.hidden() {
             draw_circle(p.x, p.y, ts * 0.9, Color::new(1.0, 1.0, 0.8, 0.18));
         }
-        draw_fish(p, ts * 2.4, Color::new(1.0, 0.6, 0.2, if self.hidden() { 0.55 } else { 1.0 }), self.left, self.t);
+        // Поймали — рыбка тает за большой рыбой.
+        let a = match self.lost {
+            Some(l) => (1.0 - l).max(0.0),
+            None if self.hidden() => 0.55,
+            None => 1.0,
+        };
+        draw_fish(p, ts * 2.4, Color::new(1.0, 0.6, 0.2, a), self.left, self.t);
         // Большая рыба.
         let b = self.big * ts;
         draw_fish(b, ts * 6.0, Color::new(0.45, 0.55, 0.65, 1.0), self.big_left, self.t * 0.6);
         if !self.chasing && self.calm <= 0.0 && (self.pos - self.big).length() < SEE && self.hidden() {
             draw_text_nice("?", b.x - ts * 0.3, b.y - ts * 1.6, ts * 1.2, WHITE);
+        }
+        if self.notice > 0.0 && !self.chasing && self.lost.is_none() {
+            draw_text_nice("!", b.x - ts * 0.2, b.y - ts * 1.6, ts * 1.4, Color::new(1.0, 0.85, 0.3, 1.0));
         }
         let txt = format!("Корм: {} из {}", FOOD - self.food.len(), FOOD);
         let d = measure_text_nice(&txt, None, (ts * 0.9) as u16, 1.0);
@@ -256,29 +288,59 @@ pub fn draw_fish(c: Vec2, s: f32, col: Color, left: bool, t: f32) {
 mod tests {
     use super::*;
 
-    /// Рыбка, которая плывёт к корму и домой, всегда доплывает (большая
-    /// рыба только пугает); корм не в зарослях.
-    #[test]
-    fn fish_always_gets_home() {
-        for _ in 0..40 {
-            let mut f = Fish::new();
-            assert_eq!(f.food.len(), FOOD);
-            assert!(f.food.iter().all(|p| f.weeds.iter().all(|w| (*w - *p).length() > WEED)));
-            let mut t = 0.0;
-            while f.home_t.is_none() && t < 120.0 {
-                let goal = f.food.first().copied().unwrap_or(f.home);
-                let d = goal - f.pos;
-                let want = if d.x.abs() > 0.3 {
-                    Some(if d.x > 0.0 { Direction::Right } else { Direction::Left })
-                } else if d.y.abs() > 0.3 {
-                    Some(if d.y > 0.0 { Direction::Down } else { Direction::Up })
-                } else {
-                    None
-                };
-                f.tick(1.0 / 30.0, want, false, false);
-                t += 1.0 / 30.0;
+    /// Плывёт к корму и домой. `careful` — когда большая рыба гонится
+    /// близко, прячется в ближайшие водоросли и ждёт. Вернуть: доплыла ли.
+    fn swim(careful: bool) -> bool {
+        let mut f = Fish::new();
+        assert_eq!(f.food.len(), FOOD);
+        assert!(f.food.iter().all(|p| f.weeds.iter().all(|w| (*w - *p).length() > WEED)));
+        let mut t = 0.0;
+        let dir = |d: Vec2| {
+            if d.x.abs() > 0.3 && d.x.abs() >= d.y.abs() * 0.5 {
+                Some(if d.x > 0.0 { Direction::Right } else { Direction::Left })
+            } else if d.y.abs() > 0.3 {
+                Some(if d.y > 0.0 { Direction::Down } else { Direction::Up })
+            } else {
+                None
             }
-            assert!(f.home_t.is_some(), "рыбка не доплыла: испугалась {} раз, корма осталось {}, рыбка {:?}, дом {:?}", f.scared, f.food.len(), f.pos, f.home);
+        };
+        while f.home_t.is_none() && f.lost.is_none() && t < 150.0 {
+            let goal = f.food.first().copied().unwrap_or(f.home);
+            let near = f.chasing;
+            let want = if careful && near {
+                // В водоросли, до которых ближе, чем большой рыбе; нет таких —
+                // уплывать от неё.
+                let safe = f.weeds.iter().copied().filter(|w| (*w - f.pos).length() + 1.0 < (*w - f.big).length());
+                match safe.min_by(|a, b| (*a - f.pos).length().total_cmp(&(*b - f.pos).length())) {
+                    Some(w) if (w - f.pos).length() < WEED * 0.6 => None,
+                    Some(w) => dir(w - f.pos),
+                    None => {
+                        // От неё; упёрлась в край — вбок, к середине.
+                        let mut a = f.pos - f.big;
+                        if (f.pos.x < 2.5 && a.x < 0.0) || (f.pos.x > N - 2.5 && a.x > 0.0) {
+                            a = vec2(0.0, if f.pos.y < N / 2.0 { 1.0 } else { -1.0 });
+                        } else if (f.pos.y < 3.5 && a.y < 0.0) || (f.pos.y > N - 3.0 && a.y > 0.0) {
+                            a = vec2(if f.pos.x < N / 2.0 { 1.0 } else { -1.0 }, 0.0);
+                        }
+                        dir(a)
+                    }
+                }
+            } else {
+                dir(goal - f.pos)
+            };
+            f.tick(1.0 / 30.0, want, false, false);
+            t += 1.0 / 30.0;
         }
+        f.home_t.is_some()
+    }
+
+    /// Осторожная рыбка обычно доплывает; та, что не прячется, чаще
+    /// попадается большой рыбе.
+    #[test]
+    fn careful_fish_gets_home() {
+        let careful = (0..40).filter(|_| swim(true)).count();
+        let careless = (0..40).filter(|_| swim(false)).count();
+        assert!(careful >= 24, "осторожная доплывает: {careful}/40");
+        assert!(careless < careful, "неосторожная попадается чаще: {careless} против {careful}");
     }
 }

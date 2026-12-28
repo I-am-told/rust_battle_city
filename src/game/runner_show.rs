@@ -35,6 +35,7 @@ use crate::map::Tile;
 use crate::sound::Sfx;
 use crate::ui_text::{draw_text_nice, measure_text_nice};
 use super::show::Show;
+use super::wallet;
 use super::bee::{draw_bee, Bee};
 use super::fish::{draw_fish, Fish};
 use super::cheese::{draw_cheese, Cheese};
@@ -389,7 +390,8 @@ impl Game {
     }
 
     /// Кадр «Ёжик идёт домой»: стрелки ребёнка, выстрел родителя — как
-    /// будто дошёл; дома — награда, чуть погодя — конец.
+    /// будто дошёл; дома — награда и монетка, сова поймала — без награды;
+    /// чуть погодя — конец.
     fn hedge_tick(&mut self, dt: f32) {
         let ts = self.tile_size;
         let want = self.players.get_mut(self.child).and_then(|p| p.dir_input.update(&p.keys));
@@ -400,7 +402,11 @@ impl Game {
         let Some(h) = r.hedge.as_mut() else { return };
         let arrived = h.tick(dt, want, skip, ready);
         let at = h.me.pos(ts);
-        let finished = h.home_t.is_some_and(|a| a >= AFTER * 2.0);
+        let lost_now = h.lost == Some(0.0);
+        let finished = h.home_t.or(h.lost).is_some_and(|a| a >= AFTER * 2.0);
+        if lost_now {
+            self.sfx.push(Sfx::Caught);
+        }
         if arrived {
             self.run_won(at);
         }
@@ -422,7 +428,11 @@ impl Game {
         let arrived = d.tick(dt, want, skip, ready);
         let honk = std::mem::take(&mut d.honked);
         let at = d.me.pos(ts);
-        let finished = d.home_t.is_some_and(|a| a >= AFTER * 2.0);
+        let lost_now = d.lost == Some(0.0);
+        let finished = d.home_t.or(d.lost).is_some_and(|a| a >= AFTER * 2.0);
+        if lost_now {
+            self.sfx.push(Sfx::Caught);
+        }
         if honk {
             self.sfx.push(Sfx::Honk);
         }
@@ -449,7 +459,11 @@ impl Game {
         let picked = std::mem::take(&mut c.picked);
         let meow = std::mem::take(&mut c.meowed);
         let at = c.me.pos(ts);
-        let finished = c.home_t.is_some_and(|a| a >= AFTER * 2.0);
+        let lost_now = c.lost == Some(0.0);
+        let finished = c.home_t.or(c.lost).is_some_and(|a| a >= AFTER * 2.0);
+        if lost_now {
+            self.sfx.push(Sfx::Caught);
+        }
         if picked {
             self.sfx.push(Sfx::BonusPickup);
         }
@@ -478,7 +492,11 @@ impl Game {
         let picked = std::mem::take(&mut b.picked);
         let splashed = std::mem::take(&mut b.splashed);
         let at = b.pos * ts;
-        let finished = b.home_t.is_some_and(|a| a >= AFTER * 2.0);
+        let lost_now = b.lost == Some(0.0);
+        let finished = b.home_t.or(b.lost).is_some_and(|a| a >= AFTER * 2.0);
+        if lost_now {
+            self.sfx.push(Sfx::Caught);
+        }
         if picked {
             self.sfx.push(Sfx::BonusPickup);
         }
@@ -507,7 +525,11 @@ impl Game {
         let ate = std::mem::take(&mut f.ate);
         let fright = std::mem::take(&mut f.fright);
         let at = f.pos * ts;
-        let finished = f.home_t.is_some_and(|a| a >= AFTER * 2.0);
+        let lost_now = f.lost == Some(0.0);
+        let finished = f.home_t.or(f.lost).is_some_and(|a| a >= AFTER * 2.0);
+        if lost_now {
+            self.sfx.push(Sfx::Caught);
+        }
         if ate {
             self.sfx.push(Sfx::BonusPickup);
         }
@@ -657,11 +679,12 @@ impl Game {
         }
     }
 
-    /// Ребёнок выиграл (кошкой поймал, мышкой убежал): звёздочки и награда —
-    /// щит, граната (бонусные танки замирают, а не взрываются), лопата, +1
-    /// жизнь.
+    /// Ребёнок выиграл (кошкой поймал, мышкой убежал, зверёк дошёл домой
+    /// по правилам): звёздочки и награда — щит, граната (бонусные танки
+    /// замирают, а не взрываются), лопата, +1 жизнь — и монетка.
     fn run_won(&mut self, at: Vec2) {
         let child = self.child;
+        self.wallet_fx.push(wallet::change(wallet::Kind::Coin, 1));
         // Без взрыва (это же игра в салки) — только звёздочки (draw_run).
         self.sfx.push(Sfx::LifeUp);
         for k in [BonusKind::Helmet, BonusKind::Grenade, BonusKind::Timer, BonusKind::Shovel, BonusKind::Life] {
@@ -684,7 +707,9 @@ impl Game {
             let msg: Vec<&str> = if r.t < READY {
                 vec!["Иди домой, ёжик!", "Замри или спрячься в листьях"]
             } else if h.home_t.is_some() {
-                if h.seen == 0 { vec!["Ёжик дома!", "Сова ни разу не заметила!"] } else { vec!["Ёжик дома!"] }
+                vec!["Ёжик дома!", "Сова не заметила — молодец!"]
+            } else if h.lost.is_some_and(|l| l > 0.6) {
+                vec!["Сова поймала ёжика!", "Замри, когда свет рядом"]
             } else {
                 vec![]
             };
@@ -700,7 +725,9 @@ impl Game {
             let msg: Vec<&str> = if r.t < READY {
                 vec!["Догони маму, утёнок!", "Переходи дорогу по зебре"]
             } else if d.home_t.is_some() {
-                if d.bounces == 0 { vec!["Утёнок с мамой!", "Только по зебре — молодец!"] } else { vec!["Утёнок с мамой!"] }
+                vec!["Утёнок с мамой!", "Только по зебре — молодец!"]
+            } else if d.lost.is_some_and(|l| l > 0.6) {
+                vec!["Машина сбила утёнка!", "Переходи только по зебре"]
             } else {
                 vec![]
             };
@@ -712,7 +739,9 @@ impl Game {
             let msg: Vec<&str> = if r.t < READY {
                 vec!["Собери сыр, пока кот спит!", "Около кота — шажок и замри"]
             } else if c.home_t.is_some() {
-                if c.woke == 0 { vec!["Мышка дома с сыром!", "Кот даже не проснулся!"] } else { vec!["Мышка дома с сыром!"] }
+                vec!["Мышка дома с сыром!", "Кот даже не проснулся!"]
+            } else if c.lost.is_some_and(|l| l > 0.6) {
+                vec!["Кот проснулся и поймал мышку!", "Около кота — шажок и замри"]
             } else {
                 vec![]
             };
@@ -729,6 +758,8 @@ impl Game {
                 vec!["Собери пыльцу и лети в улей!", "От капель прячься под листьями"]
             } else if b.home_t.is_some() {
                 if b.hits == 0 { vec!["Пчёлка дома!", "Ни одна капля не попала!"] } else { vec!["Пчёлка дома!"] }
+            } else if b.lost.is_some_and(|l| l > 0.6) {
+                vec!["Пчёлка совсем промокла!", "От капель прячься под листьями"]
             } else {
                 vec![]
             };
@@ -740,7 +771,9 @@ impl Game {
             let msg: Vec<&str> = if r.t < READY {
                 vec!["Собери корм и плыви домой!", "Прячься в водорослях"]
             } else if f.home_t.is_some() {
-                if f.scared == 0 { vec!["Рыбка дома!", "Большая рыба ни разу не догнала!"] } else { vec!["Рыбка дома!"] }
+                vec!["Рыбка дома!", "Большая рыба не догнала!"]
+            } else if f.lost.is_some_and(|l| l > 0.6) {
+                vec!["Большая рыба поймала рыбку!", "Прячься в водорослях"]
             } else {
                 vec![]
             };
