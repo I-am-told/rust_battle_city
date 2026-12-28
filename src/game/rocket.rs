@@ -49,6 +49,7 @@ use super::doctor;
 use super::geometry;
 use super::fire::{self, Town};
 use super::police::{self, Chase};
+use super::traffic::Traffic;
 use super::state::{player_color, Game};
 
 /// Взлёт и посадка, секунд.
@@ -105,6 +106,8 @@ pub struct Trip {
     flyby: (Vec3, f32, Color),
     /// Врач: вызов на время вопроса «Что болит?» (потом везём в больницу).
     stash: Option<Box<Call>>,
+    /// Городок: машинки и светофоры.
+    traffic: Option<Traffic>,
 }
 
 /// Врач едет по городку: к дому больного или (с больным) в больницу.
@@ -360,6 +363,7 @@ impl Game {
             warp: (0..160).map(|_| new_warp_star(rand::gen_range(0.05, 1.0))).collect(),
             flyby: new_flyby(),
             stash: None,
+            traffic: None,
         });
         // Ракета — гул взлёта, профессии — своя сирена.
         self.sfx.push(match job {
@@ -421,6 +425,9 @@ impl Game {
                 if trip.t >= LAUNCH {
                     trip.map = open_map(self.map.width, self.map.height);
                     place_tank_center(&mut trip.tank, field);
+                    if trip.job != Job::Rocket {
+                        trip.traffic = Some(Traffic::new(ts, self.map.width));
+                    }
                     if trip.job == Job::Doctor {
                         // Скорая: к дому больного (вопрос выбран сразу —
                         // мальчик или девочка лежит у дома).
@@ -745,6 +752,14 @@ impl Game {
                 }
             }
         }
+        // Городок: светофоры и машинки (машину ребёнка не пустят на красный).
+        if matches!(trip.phase, Phase::Fire(_) | Phase::Police(_) | Phase::Call(_)) {
+            if let Some(tr) = &mut trip.traffic {
+                if tr.step(dt, &mut trip.tank, field, ts) {
+                    self.sfx.push(Sfx::HitArmor);
+                }
+            }
+        }
         if call_done {
             // Приехали: у дома — «Что болит?» (если больной может сказать,
             // иначе сразу везём в больницу); в больнице — «Что делать?».
@@ -992,6 +1007,9 @@ impl Game {
                 fire::draw_town(town, field, ts, now);
                 let tank = &trip.tank;
                 let c = tank.pos + vec2(tank.size, tank.size) / 2.0;
+                if let Some(tr) = &trip.traffic {
+                    tr.draw(c, ts);
+                }
                 fire::draw_firetruck(c, tank.size * 1.1, dir_angle(tank.direction), now);
                 fire::draw_hint_arrow(town, c, ts, now);
                 worlds::unclip();
@@ -1004,6 +1022,10 @@ impl Game {
                 let cam = super::hud::game_camera(ts, self.map.width, self.map.height);
                 worlds::clip_to_field(&cam, field);
                 fire::draw_town(&call.town, field, ts, now);
+                if let Some(tr) = &trip.traffic {
+                    let tk = &trip.tank;
+                    tr.draw(tk.pos + vec2(tk.size, tk.size) / 2.0, ts);
+                }
                 // Куда ехать: мигающая рамка; у дома — больной.
                 let g = call.target_rect(ts);
                 let pulse = 0.5 + 0.5 * (now * 5.0).sin();
@@ -1035,6 +1057,10 @@ impl Game {
                 let cam = super::hud::game_camera(ts, self.map.width, self.map.height);
                 worlds::clip_to_field(&cam, field);
                 fire::draw_town(&ch.town, field, ts, now);
+                if let Some(tr) = &trip.traffic {
+                    let tk = &trip.tank;
+                    tr.draw(tk.pos + vec2(tk.size, tk.size) / 2.0, ts);
+                }
                 police::draw_thief(ch.thief.pos(ts), ts * 2.6, now, ch.caught.is_some());
                 for n in &ch.nets {
                     police::draw_net(n.0, ts);
