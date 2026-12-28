@@ -86,6 +86,8 @@ pub struct Game {
     pub medal_fx: Vec<(Vec2, f32)>,
     /// Какой бонус появился последним (чтобы не повторять подряд).
     pub last_bonus: Option<BonusKind>,
+    /// И тот, что был перед ним.
+    pub prev_bonus: Option<BonusKind>,
     /// Бонус «вертолёт»: летит и его ракеты.
     pub heli: Option<super::heli::Heli>,
     /// Сколько бонусных врагов сбили ракеты вертолёта (бонусы выпадут).
@@ -277,6 +279,7 @@ impl Game {
             clouds: Vec::new(),
             medal_fx: Vec::new(),
             last_bonus: None,
+            prev_bonus: None,
             heli: None,
             heli_bonuses: 0,
             sfx: vec![Sfx::LevelStart],
@@ -742,6 +745,7 @@ impl Game {
                     if bonus.kind == BonusKind::Life && self.lives >= self.tuning.max_lives {
                         bonus.kind = BonusKind::Helmet;
                     }
+                    self.prev_bonus = self.last_bonus;
                     self.last_bonus = Some(bonus.kind);
                     self.bonuses.push(bonus);
                     self.sfx.push(Sfx::BonusAppear);
@@ -900,10 +904,13 @@ impl Game {
                 (if p1_max { 4 } else { 0 }) + if many { 2 } else { 0 } + if self.lives < 3 { 2 } else { 0 }
             }),
         ];
-        // Один и тот же бонус подряд — нет (кроме жизни, звезды и тех, что
-        // при повторе продлевают действие: щит, часы, лопата, мама).
+        // Один и тот же бонус подряд — нет (в том числе «мама»).
+        // Щит, часы и лопата при повторе продлевают действие — им можно
+        // дважды подряд, но не трижды. Жизнь и звезда — без ограничений.
         if let Some(last) = self.last_bonus {
-            if !matches!(last, BonusKind::Life | BonusKind::Star | BonusKind::Helmet | BonusKind::Timer | BonusKind::Shovel | BonusKind::Mama) {
+            let extends = matches!(last, BonusKind::Helmet | BonusKind::Timer | BonusKind::Shovel);
+            let free = matches!(last, BonusKind::Life | BonusKind::Star);
+            if !free && (!extends || self.prev_bonus == Some(last)) {
                 for (k, x) in w.iter_mut() {
                     if *k == last {
                         *x = 0;

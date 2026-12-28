@@ -203,10 +203,10 @@ async fn main() {
                             next = Some(Screen::Menu(Menu::new(last_menu_choice, &keys_path, hiscore, stage, map_count(), settings(difficulty, helper, builders, runner, child, hint))));
                         }
                         // Пауза после последнего врага — Enter её пропускает
-                        // (сразу экран победы); иначе Enter — пауза.
-                        // В ракете Enter паузу не ставит (пауза — только Esc).
+                        // (сразу экран победы); иначе Enter — пауза (и в
+                        // ракете, и в профессиях тоже).
                         GameState::Playing => {
-                            if !game.skip_victory_wait() && !game.rocket_busy() {
+                            if !game.skip_victory_wait() {
                                 game.toggle_pause();
                             }
                         }

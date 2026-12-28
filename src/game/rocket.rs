@@ -248,13 +248,6 @@ impl Game {
         }
     }
 
-    /// Ракета летит или игра ещё разгоняется после неё: Enter не ставит
-    /// паузу (ребёнок жмёт всё подряд, а пауза в космосе выглядит как
-    /// зависание).
-    pub fn rocket_busy(&self) -> bool {
-        self.trip.is_some() || self.thaw > 0.0
-    }
-
     /// Танк игрока `i` сейчас в ракете (на карте его не рисуем).
     pub(crate) fn hidden_in_rocket(&self, i: usize) -> bool {
         self.trip.is_some() && i == self.child
