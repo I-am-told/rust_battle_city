@@ -207,6 +207,9 @@ struct Planet {
     bonuses: Vec<(BonusKind, Vec2)>,
     /// Какие одноразовые бонусы уже выпадали (граната, лопата, часы, щит).
     dropped: Vec<BonusKind>,
+    /// Монетки (центр): выпадают вместо бонуса, когда бонусов уже не
+    /// положено (всё выдано, звёзды и жизни на максимуме).
+    coins: Vec<Vec2>,
     /// Инопланетяне.
     aliens: Vec<Alien>,
     /// Пули ребёнка: место, скорость (пиксели).
@@ -507,6 +510,9 @@ impl Game {
                         let size = self.tank_size;
                         let p = (at - vec2(size, size) / 2.0).clamp(vec2(0.0, 0.0), field - vec2(size, size));
                         pl.bonuses.push((k, p));
+                    } else {
+                        // Бонусов больше не положено — монетка с очками.
+                        pl.coins.push(at.clamp(vec2(ts, ts), field - vec2(ts, ts)));
                     }
                     let a = new_alien(pl, trip.tank.pos, ts);
                     pl.aliens.push(a);
@@ -528,6 +534,20 @@ impl Game {
                 for k in got {
                     self.sfx.push(if k == BonusKind::Life { Sfx::LifeUp } else { Sfx::BonusPickup });
                     self.apply_bonus(child, k);
+                }
+                // Монетки: наехал — очки.
+                let tc = tp + vec2(tsz, tsz) / 2.0;
+                let mut coins_got: Vec<Vec2> = Vec::new();
+                pl.coins.retain(|c| {
+                    let hit = (*c - tc).length() < tsz * 0.75;
+                    if hit {
+                        coins_got.push(*c);
+                    }
+                    !hit
+                });
+                for c in coins_got {
+                    self.sfx.push(Sfx::BonusPickup);
+                    self.award(child, COIN_POINTS, c);
                 }
                 if pl.left <= 0.0 {
                     next = Some(Phase::Land);
@@ -754,6 +774,7 @@ impl Game {
             craters,
             storms,
             bonuses: Vec::new(),
+            coins: Vec::new(),
             dropped: Vec::new(),
             aliens: Vec::new(),
             shots: Vec::new(),
@@ -913,6 +934,9 @@ impl Game {
                         worlds::draw_underground(&pl.decor, &pl.tunnel, head, t.size * 1.05, field, ts, now);
                     }
                 }
+                for c in &pl.coins {
+                    draw_coin(*c, ts * 1.8, now);
+                }
                 for (k, p) in &pl.bonuses {
                     let s = self.tank_size;
                     let blink = 0.75 + 0.25 * (get_time() as f32 * 6.0).sin();
@@ -1007,6 +1031,28 @@ impl Game {
             Job::Rocket => draw_rocket(p, self.tank_size * 1.4, angle, player_color(self.child), trip.t),
         }
     }
+}
+
+/// Очки за монетку на планете.
+const COIN_POINTS: u32 = 100;
+
+/// Золотая монетка со звездой, крутится (`d` — диаметр).
+fn draw_coin(c: Vec2, d: f32, t: f32) {
+    let w = (t * 4.0 + c.x * 0.01).cos().abs().max(0.15);
+    let r = d / 2.0;
+    draw_ellipse(c.x, c.y, r * w, r, 0.0, Color::new(0.8, 0.55, 0.05, 1.0));
+    draw_ellipse(c.x, c.y, r * w * 0.82, r * 0.82, 0.0, Color::new(1.0, 0.82, 0.2, 1.0));
+    if w > 0.4 {
+        let k = r * 0.45;
+        for i in 0..5 {
+            let a = -std::f32::consts::FRAC_PI_2 + i as f32 / 5.0 * std::f32::consts::TAU;
+            let tip = c + vec2(a.cos() * w, a.sin()) * k;
+            let l = c + vec2((a - 0.63).cos() * w, (a - 0.63).sin()) * k * 0.4;
+            let rr = c + vec2((a + 0.63).cos() * w, (a + 0.63).sin()) * k * 0.4;
+            draw_triangle(tip, l, rr, Color::new(0.85, 0.6, 0.1, 1.0));
+        }
+    }
+    draw_circle(c.x - r * 0.3 * w, c.y - r * 0.35, r * 0.12, Color::new(1.0, 1.0, 0.85, 0.8));
 }
 
 /// Поворот машины по направлению (0 — носом вверх).
