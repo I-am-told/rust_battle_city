@@ -414,7 +414,12 @@ pub fn draw_hint_arrow(town: &Town, from: Vec2, ts: f32, t: f32) {
     }
     let centre = |h: &House| (h.tile.as_vec2() + HOUSE as f32 / 2.0) * ts;
     let Some(h) = town.houses.iter().filter(|h| h.fire > 0.0).min_by(|a, b| (centre(a) - from).length().total_cmp(&(centre(b) - from).length())) else { return };
-    let d = centre(h) - from;
+    draw_arrow(from, centre(h), ts, t);
+}
+
+/// Стрелка у машины (`from`) в сторону `to` (если цель близко — нет).
+pub fn draw_arrow(from: Vec2, to: Vec2, ts: f32, t: f32) {
+    let d = to - from;
     if d.length() < ts * 5.0 {
         return;
     }

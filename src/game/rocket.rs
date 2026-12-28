@@ -103,6 +103,48 @@ pub struct Trip {
     warp: Vec<Vec3>,
     /// Пролетающая мимо планета: место (x, y, даль), радиус, цвет.
     flyby: (Vec3, f32, Color),
+    /// Врач: вызов на время вопроса «Что болит?» (потом везём в больницу).
+    stash: Option<Box<Call>>,
+}
+
+/// Врач едет по городку: к дому больного или (с больным) в больницу.
+struct Call {
+    town: Town,
+    /// Куда едем — номер здания в `town.houses`.
+    target: usize,
+    to_hospital: bool,
+    /// Сердечко срочности: осталось секунд (кончилось — просто не
+    /// успели к сроку, ехать всё равно надо).
+    left: f32,
+    /// Приехали: сколько прошло.
+    arrived: Option<f32>,
+    /// Вопрос, который будет на месте.
+    pending: Option<Task>,
+    girl: bool,
+    /// Где стояла скорая (вернуться туда после вопроса).
+    car: Vec2,
+}
+
+/// Врач: секунд на дорогу (сердечко) в каждую сторону.
+const CALL_TIME: f32 = 25.0;
+/// Врач: сколько показываем «Приехали!» перед вопросом.
+const CALL_ARRIVE: f32 = 1.5;
+
+impl Call {
+    /// Теперь — в больницу.
+    fn go_hospital(&mut self) {
+        self.target = self.town.houses.iter().position(|h| h.lot == super::town::Lot::Hospital).unwrap_or(0);
+        self.to_hospital = true;
+        self.left = CALL_TIME;
+        self.arrived = None;
+    }
+
+    /// Левый верхний угол и сторона цели, пиксели.
+    fn target_rect(&self, ts: f32) -> Rect {
+        let h = &self.town.houses[self.target];
+        let s = fire::HOUSE as f32 * ts;
+        Rect::new(h.tile.x as f32 * ts, h.tile.y as f32 * ts, s, s)
+    }
 }
 
 enum Phase {
@@ -113,6 +155,8 @@ enum Phase {
     Fire(Box<Town>),
     /// Полицейский ловит воришку.
     Police(Box<Chase>),
+    /// Скорая едет по городку.
+    Call(Box<Call>),
     Land,
 }
 
@@ -255,6 +299,7 @@ impl Game {
             Some(Phase::Planet(_)) => "planet",
             Some(Phase::Fire(_)) => "fire",
             Some(Phase::Police(_)) => "police",
+            Some(Phase::Call(_)) => "call",
             Some(Phase::Land) => "land",
         }
     }
@@ -314,6 +359,7 @@ impl Game {
             sky,
             warp: (0..160).map(|_| new_warp_star(rand::gen_range(0.05, 1.0))).collect(),
             flyby: new_flyby(),
+            stash: None,
         });
         // Ракета — гул взлёта, профессии — своя сирена.
         self.sfx.push(match job {
@@ -369,17 +415,29 @@ impl Game {
         };
         let mut next: Option<Phase> = None;
         let mut to_planet = false;
+        let mut call_done = false;
         match &mut trip.phase {
             Phase::Launch => {
                 if trip.t >= LAUNCH {
                     trip.map = open_map(self.map.width, self.map.height);
                     place_tank_center(&mut trip.tank, field);
-                    if matches!(trip.job, Job::Fire | Job::Police) {
+                    if trip.job == Job::Doctor {
+                        // Скорая: к дому больного (вопрос выбран сразу —
+                        // мальчик или девочка лежит у дома).
+                        trip.map = self.town_map();
+                        let town = Town::quiet();
+                        let homes: Vec<usize> = (0..town.houses.len()).filter(|&i| town.houses[i].lot == super::town::Lot::Home).collect();
+                        let target = homes[rand::gen_range(0, homes.len())];
+                        let task = self.new_task(field, Job::Doctor);
+                        let girl = match task.question {
+                            Question::Doctor { case, .. } => doctor::CASES[case].girl,
+                            _ => false,
+                        };
+                        next = Some(Phase::Call(Box::new(Call { town, target, to_hospital: false, left: CALL_TIME, arrived: None, pending: Some(task), girl, car: trip.tank.pos })));
+                    } else if matches!(trip.job, Job::Fire | Job::Police) {
                         // Городок: здания — препятствия для машины (и воришки).
                         let town = Town::new(self.tuning.fire_time);
-                        for c in super::town::solid_tiles(self.map.width, self.map.height) {
-                            trip.map.set_tile(c.x, c.y, Tile::Steel);
-                        }
+                        trip.map = self.town_map();
                         if trip.job == Job::Fire {
                             next = Some(Phase::Fire(Box::new(town)));
                         } else {
@@ -608,6 +666,34 @@ impl Game {
                     place_tank_center(&mut trip.tank, field);
                 }
             }
+            Phase::Call(call) => {
+                trip.tank.update(dt, desired, &trip.map, &[], ts);
+                let tk = &trip.tank;
+                let goal = call.target_rect(ts);
+                // Зазор между машиной и зданием (0 — вплотную).
+                let gap_x = (goal.x - (tk.pos.x + tk.size)).max(tk.pos.x - (goal.x + goal.w));
+                let gap_y = (goal.y - (tk.pos.y + tk.size)).max(tk.pos.y - (goal.y + goal.h));
+                match &mut call.arrived {
+                    None => {
+                        call.left -= dt;
+                        if gap_x.max(gap_y) <= ts * 0.3 {
+                            call.arrived = Some(0.0);
+                            self.sfx.push(Sfx::LifeUp);
+                            // Успели, пока бьётся сердечко, — очки.
+                            if call.left > 0.0 && child < self.players.len() {
+                                let at = tk.pos;
+                                self.award(child, COIN_POINTS, at);
+                            }
+                        }
+                    }
+                    Some(a) => {
+                        *a += dt;
+                        if *a >= CALL_ARRIVE {
+                            call_done = true;
+                        }
+                    }
+                }
+            }
             Phase::Police(ch) => {
                 trip.tank.update(dt, desired, &trip.map, &[], ts);
                 let (w, h) = (self.map.width, self.map.height);
@@ -659,6 +745,27 @@ impl Game {
                 }
             }
         }
+        if call_done {
+            // Приехали: у дома — «Что болит?» (если больной может сказать,
+            // иначе сразу везём в больницу); в больнице — «Что делать?».
+            if let Phase::Call(mut call) = std::mem::replace(&mut trip.phase, Phase::Land) {
+                let task = call.pending.take().expect("вопрос врача");
+                let step0 = matches!(task.question, Question::Doctor { step: 0, .. });
+                if !call.to_hospital && !step0 {
+                    call.pending = Some(task);
+                    call.go_hospital();
+                    next = Some(Phase::Call(call));
+                } else {
+                    call.car = trip.tank.pos;
+                    if !call.to_hospital {
+                        trip.stash = Some(call);
+                    }
+                    trip.map = open_map(self.map.width, self.map.height);
+                    place_tank_center(&mut trip.tank, field);
+                    next = Some(Phase::Task(task));
+                }
+            }
+        }
         if to_planet && matches!(trip.job, Job::Fire | Job::Police) {
             self.doctor_reward();
             next = Some(Phase::Land);
@@ -667,8 +774,20 @@ impl Game {
             // здоров, награда и домой.
             if let Phase::Task(Task { question: Question::Doctor { case, step: 0 }, .. }) = trip.phase {
                 let (question, options) = quiz::doctor_step(case, 1);
-                next = Some(Phase::Task(self.task_from(question, options, field)));
-                place_tank_center(&mut trip.tank, field);
+                let task = self.task_from(question, options, field);
+                if let Some(mut call) = trip.stash.take() {
+                    // Больного — в скорую, и в больницу.
+                    call.pending = Some(task);
+                    call.go_hospital();
+                    trip.map = self.town_map();
+                    trip.tank.pos = call.car;
+                    trip.tank.prev_pos = call.car;
+                    trip.tank.slide_target = None;
+                    next = Some(Phase::Call(call));
+                } else {
+                    next = Some(Phase::Task(task));
+                    place_tank_center(&mut trip.tank, field);
+                }
             } else {
                 self.doctor_reward();
                 next = Some(Phase::Land);
@@ -682,6 +801,15 @@ impl Game {
             trip.t = 0.0;
         }
         self.trip = Some(trip);
+    }
+
+    /// Карта городка: здания (и полоска у края) — сталь.
+    fn town_map(&self) -> GameMap {
+        let mut m = open_map(self.map.width, self.map.height);
+        for c in super::town::solid_tiles(self.map.width, self.map.height) {
+            m.set_tile(c.x, c.y, Tile::Steel);
+        }
+        m
     }
 
     /// Новое задание (математика, английский… или врача) и 4 ответа по углам.
@@ -869,6 +997,37 @@ impl Game {
                 worlds::unclip();
                 let k = (town.left / self.tuning.fire_time.max(0.01)).clamp(0.0, 1.0);
                 draw_rectangle(ts, ts * 0.2, (field.x - 2.0 * ts) * k, ts * 0.3, Color::new(1.0, 0.6, 0.2, 0.9));
+                true
+            }
+            Phase::Call(call) => {
+                let now = get_time() as f32;
+                let cam = super::hud::game_camera(ts, self.map.width, self.map.height);
+                worlds::clip_to_field(&cam, field);
+                fire::draw_town(&call.town, field, ts, now);
+                // Куда ехать: мигающая рамка; у дома — больной.
+                let g = call.target_rect(ts);
+                let pulse = 0.5 + 0.5 * (now * 5.0).sin();
+                let col = if call.to_hospital { Color::new(0.3, 1.0, 0.4, 0.5 + 0.4 * pulse) } else { Color::new(1.0, 0.9, 0.2, 0.5 + 0.4 * pulse) };
+                draw_rectangle_lines(g.x - ts * 0.35, g.y - ts * 0.35, g.w + ts * 0.7, g.h + ts * 0.7, ts * (0.15 + 0.1 * pulse), col);
+                if !call.to_hospital && call.arrived.is_none() {
+                    // Больной лежит на коврике, над ним мигает красный крест.
+                    let m = g.center() + vec2(0.0, ts * 0.35);
+                    draw_rectangle(m.x - ts * 1.2, m.y - ts * 0.55, ts * 2.4, ts * 1.1, Color::new(0.95, 0.95, 1.0, 0.95));
+                    doctor::draw_kid(m, ts * 2.2, call.girl, -1, std::f32::consts::FRAC_PI_2, false, Color::new(0.95, 0.5, 0.2, 1.0), Color::new(0.98, 0.8, 0.65, 1.0));
+                    let q = g.center() - vec2(0.0, ts * (0.9 + 0.15 * pulse));
+                    let red = Color::new(0.95, 0.15, 0.15, 1.0);
+                    draw_circle(q.x, q.y, ts * 0.55, WHITE);
+                    draw_rectangle(q.x - ts * 0.12, q.y - ts * 0.38, ts * 0.24, ts * 0.76, red);
+                    draw_rectangle(q.x - ts * 0.38, q.y - ts * 0.12, ts * 0.76, ts * 0.24, red);
+                }
+                let tank = &trip.tank;
+                let c = tank.pos + vec2(tank.size, tank.size) / 2.0;
+                doctor::draw_ambulance(c, tank.size * 1.1, dir_angle(tank.direction), now);
+                if call.arrived.is_none() {
+                    fire::draw_arrow(c, g.center(), ts, now);
+                }
+                worlds::unclip();
+                draw_call_hud(call, field, ts, now);
                 true
             }
             Phase::Police(ch) => {
@@ -1166,6 +1325,32 @@ fn new_flyby() -> (Vec3, f32, Color) {
 /// Чёрная дыра на месте верного ответа: растёт, вокруг крутится светящийся
 /// диск, танк по спирали уменьшается и исчезает в ней, потом всё темнеет.
 /// С какой попытки ответили (1 — с первой): лопнувшие неверные + 1.
+/// Сердечко срочности и куда едем — сверху; «Приехали!» на месте.
+fn draw_call_hud(call: &Call, field: Vec2, ts: f32, t: f32) {
+    let k = (call.left / CALL_TIME).clamp(0.0, 1.0);
+    let text = if call.to_hospital { "Везём в больницу!" } else { "Едем к больному!" };
+    let d = crate::ui_text::measure_text_nice(text, None, 40, 1.0);
+    let w = d.width + ts * 3.2;
+    // Сверху; если цель в верхнем ряду — снизу, чтобы её не закрывать.
+    let top = call.target_rect(ts).y > ts * 4.0;
+    let (x0, y0) = (field.x / 2.0 - w / 2.0, if top { ts * 0.15 } else { field.y - ts * 1.85 });
+    draw_rectangle(x0, y0, w, ts * 1.7, Color::new(0.0, 0.0, 0.0, 0.55));
+    // Сердечко: меньше и чаще бьётся, когда время на исходе; кончилось —
+    // серое.
+    let beat = 1.0 + 0.15 * (t * (5.0 + 9.0 * (1.0 - k))).sin().max(0.0);
+    let size = ts * (0.35 + 0.35 * k) * beat;
+    let hc = vec2(x0 + ts * 1.3, y0 + ts * 0.85);
+    let col = if call.left > 0.0 { Color::new(0.95, 0.15, 0.25, 1.0) } else { Color::new(0.55, 0.55, 0.6, 1.0) };
+    draw_circle(hc.x - size * 0.5, hc.y - size * 0.25, size * 0.55, col);
+    draw_circle(hc.x + size * 0.5, hc.y - size * 0.25, size * 0.55, col);
+    draw_triangle(hc + vec2(-size * 1.02, -size * 0.05), hc + vec2(size * 1.02, -size * 0.05), hc + vec2(0.0, size * 1.1), col);
+    crate::ui_text::draw_text_nice(text, x0 + ts * 2.6, y0 + ts * 0.85 + d.height / 2.0 - ts * 0.1, 40.0, WHITE);
+    if call.arrived.is_some() {
+        let msg = if call.to_hospital { "В больнице!" } else if call.left > 0.0 { "Успели!" } else { "Приехали!" };
+        police::banner(msg, field, ts, Color::new(0.5, 1.0, 0.6, 1.0));
+    }
+}
+
 fn tries(task: &Task) -> usize {
     task.answers.iter().filter(|a| !a.correct && a.popped.is_some()).count() + 1
 }
