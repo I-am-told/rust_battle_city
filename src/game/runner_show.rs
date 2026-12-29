@@ -684,7 +684,7 @@ impl Game {
     /// замирают, а не взрываются), лопата, +1 жизнь — и монетка.
     fn run_won(&mut self, at: Vec2) {
         let child = self.child;
-        self.wallet_fx.push(wallet::change(wallet::Kind::Coin, 1));
+        self.wallet_fx.push(wallet::change(1));
         // Без взрыва (это же игра в салки) — только звёздочки (draw_run).
         self.sfx.push(Sfx::LifeUp);
         for k in [BonusKind::Helmet, BonusKind::Grenade, BonusKind::Timer, BonusKind::Shovel, BonusKind::Life] {

@@ -7,22 +7,6 @@
 use macroquad::prelude::*;
 use crate::ui_text::draw_text;
 
-/// Золотая медалька на ленточке (`c` — центр медали, `s` — диаметр).
-pub fn draw_medal(c: Vec2, s: f32) {
-    let r = s / 2.0;
-    draw_triangle(c + vec2(-r * 0.9, -r * 2.0), c + vec2(-r * 0.1, -r * 2.0), c + vec2(r * 0.25, -r * 0.4), Color::new(0.85, 0.15, 0.15, 1.0));
-    draw_triangle(c + vec2(r * 0.9, -r * 2.0), c + vec2(r * 0.1, -r * 2.0), c + vec2(-r * 0.25, -r * 0.4), Color::new(0.2, 0.4, 0.9, 1.0));
-    draw_circle(c.x, c.y, r, Color::new(0.85, 0.6, 0.1, 1.0));
-    draw_circle(c.x, c.y, r * 0.82, Color::new(1.0, 0.82, 0.2, 1.0));
-    let gold = Color::new(0.85, 0.6, 0.1, 1.0);
-    for k in 0..5 {
-        let a = -std::f32::consts::FRAC_PI_2 + k as f32 / 5.0 * std::f32::consts::TAU;
-        let tip = c + Vec2::from_angle(a) * r * 0.62;
-        draw_triangle(tip, c + Vec2::from_angle(a - 0.63) * r * 0.25, c + Vec2::from_angle(a + 0.63) * r * 0.25, gold);
-    }
-    draw_circle(c.x - r * 0.35, c.y - r * 0.35, r * 0.15, Color::new(1.0, 1.0, 0.85, 0.8));
-}
-
 /// Поля рамки вокруг игрового поля, в тайлах (как в оригинале:
 /// слева 2, сверху и снизу по 1, справа — панель шириной 4).
 pub const FRAME_LEFT: f32 = 2.0;

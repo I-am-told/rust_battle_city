@@ -469,18 +469,19 @@ impl Game {
                 }
             }
             // В городке сначала ремень: выстрел — «Клац!» (+1 монетка);
-            // поехал не пристегнувшись — штраф (−1 монетка), ремень сам.
+            // поехал не пристегнувшись — штраф (десятая часть копилки),
+            // ремень сам.
             Phase::Fire(_) | Phase::Police(_) | Phase::Call(_) if !trip.belt => {
                 if fire {
                     trip.belt = true;
                     trip.belt_msg = Some((true, 0.0));
                     self.sfx.push(Sfx::Buckle);
-                    self.wallet_fx.push(wallet::change(wallet::Kind::Coin, 1));
+                    self.wallet_fx.push(wallet::change(1));
                 } else if desired.is_some() {
                     trip.belt = true;
                     trip.belt_msg = Some((false, 0.0));
                     self.sfx.push(Sfx::Caught);
-                    self.wallet_fx.push(wallet::change(wallet::Kind::Coin, -1));
+                    self.wallet_fx.push(wallet::fine());
                 }
             }
             Phase::Launch => {
@@ -559,19 +560,14 @@ impl Game {
                             task.hole = ans.pos;
                             task.from = tc;
                             self.sfx.push(Sfx::LifeUp);
-                            // С первой попытки — золотая медалька.
-                            if tries(task) == 1 {
-                                self.medal_fx.push((vec2(field.x / 2.0, field.y * 0.55), 0.0));
-                            }
-                            // Верно — плюс монетка (неверно было минус:
-                            // ошибся и исправился — в итоге ноль).
-                            self.wallet_fx.push(wallet::change(wallet::Kind::Coin, 1));
+                            // Верно — плюс монетка.
+                            self.wallet_fx.push(wallet::change(1));
                         } else {
                             ans.popped = Some(0.0);
                             self.sfx.push(Sfx::HitArmor);
-                            // Неверно — минус монетка: торопиться не стоит,
-                            // сначала прочитай вопрос.
-                            self.wallet_fx.push(wallet::change(wallet::Kind::Coin, -1));
+                            // Неверно — штраф (десятая часть копилки):
+                            // торопиться не стоит, сначала прочитай вопрос.
+                            self.wallet_fx.push(wallet::fine());
                         }
                         task.over = None;
                     }
@@ -587,7 +583,7 @@ impl Game {
                             self.sfx.push(if task.done == route.len() { Sfx::LifeUp } else { Sfx::BonusPickup });
                             if task.done == route.len() {
                                 task.admire = Some(0.0);
-                                self.medal_fx.push((vec2(field.x / 2.0, field.y * 0.55), 0.0));
+                                self.wallet_fx.push(wallet::change(1));
                             }
                         }
                         if let Some(a) = &mut task.admire {
@@ -605,7 +601,7 @@ impl Game {
                         task.hole = field / 2.0;
                         task.from = tc;
                         self.sfx.push(Sfx::LifeUp);
-                        self.medal_fx.push((vec2(field.x / 2.0, field.y * 0.55), 0.0));
+                        self.wallet_fx.push(wallet::change(1));
                     }
                 }
             }
@@ -719,7 +715,7 @@ impl Game {
                     self.sfx.push(Sfx::BonusPickup);
                     self.award(child, COIN_POINTS, c);
                     // Монетка — в копилку.
-                    self.wallet_fx.push(wallet::change(wallet::Kind::Coin, 1));
+                    self.wallet_fx.push(wallet::change(1));
                 }
                 if pl.left <= 0.0 {
                     next = Some(Phase::Land);
@@ -1576,26 +1572,9 @@ fn draw_grade(task: &Task, s: f32, field: Vec2, ts: f32) {
     }
 }
 
-/// Медалька: 0.8 с крутится над полем, потом за 1 с летит на рамку.
-const MEDAL_SHOW: f32 = 0.8;
-const MEDAL_FLY: f32 = 1.0;
-
 impl Game {
-    /// Медальки в полёте; долетела — +1 на рамке.
-    pub(crate) fn medal_step(&mut self, dt: f32) {
-        let mut landed = 0;
-        for m in self.medal_fx.iter_mut() {
-            m.1 += dt;
-            if m.1 >= MEDAL_SHOW + MEDAL_FLY {
-                landed += 1;
-            }
-        }
-        self.medal_fx.retain(|m| m.1 < MEDAL_SHOW + MEDAL_FLY);
-        for _ in 0..landed {
-            self.wallet_fx.push(wallet::change(wallet::Kind::Medal, 1));
-            self.sfx.push(Sfx::BonusPickup);
-        }
-        // Примеры копилки — по одному.
+    /// Примеры копилки — по одному.
+    pub(crate) fn wallet_step(&mut self, dt: f32) {
         if let Some(c) = self.wallet_fx.first_mut() {
             c.t += dt;
             if c.t >= wallet::SHOW {
@@ -1611,29 +1590,6 @@ impl Game {
         if let Some(c) = self.wallet_fx.first() {
             let field = vec2(self.map.width as f32, self.map.height as f32) * ts;
             wallet::draw_example(c, field, ts);
-        }
-    }
-
-    pub(crate) fn draw_medal_fx(&self) {
-        let ts = self.tile_size;
-        let to = wallet::spot(wallet::Kind::Medal, ts);
-        for (from, t) in &self.medal_fx {
-            let (p, s) = if *t < MEDAL_SHOW {
-                let k = (*t / 0.3).min(1.0);
-                (*from, ts * 4.0 * k)
-            } else {
-                let u = ((t - MEDAL_SHOW) / MEDAL_FLY).min(1.0);
-                let e = u * u * (3.0 - 2.0 * u);
-                let arc = vec2(0.0, -ts * 6.0 * (u * (1.0 - u)) * 4.0);
-                (from.lerp(to, e) + arc, ts * (4.0 - 2.7 * e))
-            };
-            // Блеск вокруг.
-            for k in 0..8 {
-                let a = k as f32 / 8.0 * std::f32::consts::TAU + t * 3.0;
-                let q = p + Vec2::from_angle(a) * s * 0.75;
-                draw_circle(q.x, q.y, s * 0.05, Color::new(1.0, 1.0, 0.6, 0.8));
-            }
-            super::hud::draw_medal(p, s);
         }
     }
 }

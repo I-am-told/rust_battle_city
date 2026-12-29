@@ -82,8 +82,6 @@ pub struct Game {
     pub monkey: Option<Monkey>,
     /// Облачки обезьянки в полёте.
     pub clouds: Vec<Cloud>,
-    /// Медальки в полёте: откуда и сколько прошло (см. rocket.rs).
-    pub medal_fx: Vec<(Vec2, f32)>,
     /// Копилка: примеры «5 + 1 = 6», показываются по очереди.
     pub wallet_fx: Vec<super::wallet::Change>,
     /// Кнопка родителя (system_keys.parent, по умолчанию «1»).
@@ -286,7 +284,6 @@ impl Game {
             effects: Vec::new(),
             monkey: None,
             clouds: Vec::new(),
-            medal_fx: Vec::new(),
             wallet_fx: Vec::new(),
             parent_keys: crate::input::SystemBindings::from(&cfg.system_keys).parent,
             last_bonus: None,
@@ -327,8 +324,8 @@ impl Game {
         if self.paused {
             return;
         }
-        // Медальки долетают и во время поездки, и после неё.
-        self.medal_step(dt);
+        // Примеры копилки идут и во время поездки, и после неё.
+        self.wallet_step(dt);
         // Ребёнок в ракете — вся игра стоит.
         if self.trip.is_some() {
             self.trip_update(dt);
@@ -1410,7 +1407,6 @@ impl Game {
                 draw_text("PAUSE", pw / 2.0 - d.width / 2.0, ph / 2.0, 64.0, RED);
             }
             self.draw_wallet();
-            self.draw_medal_fx();
             set_default_camera();
             return;
         }
@@ -1539,9 +1535,8 @@ impl Game {
                 mama_timer: self.monkey.as_ref().map_or(0.0, |m| m.time_left),
             },
         );
-        // Копилка на рамке; новые медальки летят на своё место.
+        // Копилка на рамке.
         self.draw_wallet();
-        self.draw_medal_fx();
 
         set_default_camera();
     }
