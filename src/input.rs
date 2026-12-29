@@ -143,6 +143,7 @@ pub struct SystemBindings {
     pub start: Vec<KeyCode>,
     pub quit: Vec<KeyCode>,
     pub quit_hold_seconds: f32,
+    pub parent: Vec<KeyCode>,
 }
 
 impl From<&SystemKeys> for SystemBindings {
@@ -152,6 +153,7 @@ impl From<&SystemKeys> for SystemBindings {
             start: parse_keys("start", Some(&sk.start), Some(&d.start)),
             quit: parse_keys("quit", Some(&sk.quit), Some(&d.quit)),
             quit_hold_seconds: sk.quit_hold_seconds.max(0.0),
+            parent: parse_keys("parent", Some(&sk.parent), Some(&d.parent)),
         }
     }
 }
@@ -164,6 +166,7 @@ pub fn warn_conflicts(players: &[KeyBindings], system: &SystemBindings) {
     }
     for k in &system.start { all.push(("start".into(), *k)); }
     for k in &system.quit { all.push(("quit".into(), *k)); }
+    for k in &system.parent { all.push(("parent".into(), *k)); }
     for i in 0..all.len() {
         for j in (i + 1)..all.len() {
             if all[i].1 == all[j].1 && all[i].0 != all[j].0 {

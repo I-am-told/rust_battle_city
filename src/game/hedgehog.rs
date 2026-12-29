@@ -152,7 +152,7 @@ impl Hedge {
         self.leaves.contains(&cell) || self.still > 0.05
     }
 
-    /// Кадр: `want` — стрелки ребёнка; `skip` — родитель выстрелил (как
+    /// Кадр: `want` — стрелки ребёнка; `skip` — родитель нажал свою кнопку (как
     /// будто дошёл). Вернуть true, когда ёжик только что пришёл домой.
     pub fn tick(&mut self, dt: f32, want: Option<Direction>, skip: bool, ready: bool) -> bool {
         self.t += dt;

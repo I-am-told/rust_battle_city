@@ -116,7 +116,7 @@ impl Cheese {
         if self.me.u < 0.5 { self.me.from } else { self.me.to }
     }
 
-    /// Кадр: `want` — стрелки ребёнка, `skip` — родитель выстрелил (как
+    /// Кадр: `want` — стрелки ребёнка, `skip` — родитель нажал свою кнопку (как
     /// будто всё собрала). Вернуть true, когда только что пришла домой со
     /// всем сыром.
     pub fn tick(&mut self, dt: f32, want: Option<Direction>, skip: bool, ready: bool) -> bool {

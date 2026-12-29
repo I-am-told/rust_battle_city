@@ -9,7 +9,7 @@
 //! 2. Полёт в космосе и задача (см. quiz.rs): пример (`a + b = ?`, все
 //!    числа не больше 10, с точками для счёта) или английский (цвета,
 //!    животные, глаголы: картинка → слово или слово → картинка) и 4
-//!    ответа-пузыря; ещё чтение (засчитывает родитель выстрелом),
+//!    ответа-пузыря; ещё чтение (засчитывает родитель своей кнопкой «1»),
 //!    «хищник или травоядное», «фрукт или овощ»;
 //!    звёзды летят навстречу. Ребёнок заезжает танком в ответ и стреляет
 //!    (просто наехать мало — вдруг случайно). Время не ограничено; неверный
@@ -441,13 +441,9 @@ impl Game {
             Some(p) => (p.dir_input.update(&p.keys), p.keys.fire_pressed(), p.keys.fire_down()),
             None => (None, false, false),
         };
-        // Выстрел родителя (второй игрок): «прочитано» в задании на чтение;
-        // в городке — пропуск («как будто справились»), если что-то пошло
-        // не так.
-        let parent_fire = match self.players.get(1 - child.min(1)) {
-            Some(p) if self.players.len() > 1 => p.keys.fire_pressed(),
-            _ => false,
-        };
+        // Кнопка родителя («1»): «прочитано» в задании на чтение; в городке
+        // — пропуск («как будто справились»), если что-то пошло не так.
+        let parent_fire = self.parent_pressed();
         let mut next: Option<Phase> = None;
         let mut to_planet = false;
         let mut call_done = false;
@@ -603,7 +599,7 @@ impl Game {
                             }
                         }
                     }
-                    // Чтение: засчитывает родитель своим выстрелом.
+                    // Чтение: засчитывает родитель своей кнопкой.
                     if matches!(task.question, Question::Read(_)) && parent_fire {
                         task.solved = Some(0.0);
                         task.hole = field / 2.0;
@@ -750,7 +746,7 @@ impl Game {
                     self.sfx.push(Sfx::Extinguish);
                 }
                 town.left -= dt;
-                // Родитель выстрелил — как будто всё потушили сами.
+                // Родитель нажал свою кнопку — как будто всё потушили сами.
                 if parent_fire && town.done.is_none() {
                     town.finish();
                 }
@@ -775,7 +771,7 @@ impl Game {
                 match &mut call.arrived {
                     None => {
                         call.left -= dt;
-                        // Родитель выстрелил — как будто доехали сами.
+                        // Родитель нажал свою кнопку — как будто доехали сами.
                         if gap_x.max(gap_y) <= ts * 0.3 || parent_fire {
                             call.arrived = Some(0.0);
                             self.sfx.push(Sfx::LifeUp);
@@ -800,7 +796,7 @@ impl Game {
                 let map = &trip.map;
                 let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && map.get_tile(t.x, t.y) == Tile::Empty;
                 let cc = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
-                // Родитель выстрелил — как будто поймали всех сами.
+                // Родитель нажал свою кнопку — как будто поймали всех сами.
                 if parent_fire && ch.caught.is_none() {
                     for th in ch.thieves.iter_mut().filter(|t| t.caught.is_none()) {
                         th.caught = Some(0.0);

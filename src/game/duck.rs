@@ -101,7 +101,7 @@ impl Duck {
         (self.zebras[road]..self.zebras[road] + ZEBRA).contains(&c.x)
     }
 
-    /// Кадр: `want` — стрелки ребёнка, `skip` — родитель выстрелил (как
+    /// Кадр: `want` — стрелки ребёнка, `skip` — родитель нажал свою кнопку (как
     /// будто дошёл). Вернуть true, когда утёнок только что пришёл к маме.
     pub fn tick(&mut self, dt: f32, want: Option<Direction>, skip: bool, ready: bool) -> bool {
         self.t += dt;

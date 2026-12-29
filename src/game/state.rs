@@ -86,6 +86,8 @@ pub struct Game {
     pub medal_fx: Vec<(Vec2, f32)>,
     /// Копилка: примеры «5 + 1 = 6», показываются по очереди.
     pub wallet_fx: Vec<super::wallet::Change>,
+    /// Кнопка родителя (system_keys.parent, по умолчанию «1»).
+    pub parent_keys: Vec<KeyCode>,
     /// Какой бонус появился последним (чтобы не повторять подряд).
     pub last_bonus: Option<BonusKind>,
     /// И тот, что был перед ним.
@@ -149,6 +151,11 @@ pub struct Game {
 }
 
 impl Game {
+    /// Родитель нажал свою кнопку (работает и в игре на одного).
+    pub fn parent_pressed(&self) -> bool {
+        crate::input::any_pressed(&self.parent_keys)
+    }
+
     /// Новая игра с уровня `level` (пункт STAGE в меню); жизни, ранги
     /// и очки — как при старте с 1-го. Число игроков = длина `keys` (1 или 2).
     /// Клавиши разбираются один раз в main, чтобы предупреждения
@@ -281,6 +288,7 @@ impl Game {
             clouds: Vec::new(),
             medal_fx: Vec::new(),
             wallet_fx: Vec::new(),
+            parent_keys: crate::input::SystemBindings::from(&cfg.system_keys).parent,
             last_bonus: None,
             prev_bonus: None,
             heli: None,

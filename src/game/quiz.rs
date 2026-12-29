@@ -131,7 +131,7 @@ pub enum Question {
     Season(usize),
     /// «Какой месяц идёт после марта?» — номер месяца (0 — январь).
     After(usize),
-    /// Чтение: предложение из `READ`; «прочитано» — выстрел родителя.
+    /// Чтение: предложение из `READ`; «прочитано» — кнопка родителя.
     Read(usize),
     /// «Выбери хищника» (true) / «травоядное» (false); `right` — верное
     /// животное (номер в `ANIMALS`).
@@ -717,7 +717,7 @@ pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f3
                 text_fit(l, vec2(field.x / 2.0, y0 + k as f32 * fs * 1.2), field.x * 0.94, fs, col);
             }
             if !solved {
-                text_fit("Прочитал? Родитель — выстрел", vec2(field.x / 2.0, field.y * 0.86), field.x * 0.9, 34.0, Color::new(0.7, 0.75, 0.95, 1.0));
+                text_fit("Прочитал? Скажи взрослому", vec2(field.x / 2.0, field.y * 0.86), field.x * 0.9, 34.0, Color::new(0.7, 0.75, 0.95, 1.0));
             }
         }
         Question::Diet { predator, right } => {

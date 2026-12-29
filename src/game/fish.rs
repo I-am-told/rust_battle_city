@@ -107,7 +107,7 @@ impl Fish {
         self.weeds.iter().any(|w| (*w - self.pos).length() < WEED)
     }
 
-    /// Кадр: `want` — стрелки ребёнка, `skip` — родитель выстрелил (как
+    /// Кадр: `want` — стрелки ребёнка, `skip` — родитель нажал свою кнопку (как
     /// будто доплыла). Вернуть true, когда только что вернулась в грот.
     pub fn tick(&mut self, dt: f32, want: Option<Direction>, skip: bool, ready: bool) -> bool {
         self.t += dt;

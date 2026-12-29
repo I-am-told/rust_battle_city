@@ -389,13 +389,13 @@ impl Game {
         Some(opts[rand::gen_range(0, opts.len())])
     }
 
-    /// Кадр «Ёжик идёт домой»: стрелки ребёнка, выстрел родителя — как
+    /// Кадр «Ёжик идёт домой»: стрелки ребёнка, кнопка родителя — как
     /// будто дошёл; дома — награда и монетка, сова поймала — без награды;
     /// чуть погодя — конец.
     fn hedge_tick(&mut self, dt: f32) {
         let ts = self.tile_size;
         let want = self.players.get_mut(self.child).and_then(|p| p.dir_input.update(&p.keys));
-        let skip = self.players.len() > 1 && self.players.get(1 - self.child.min(1)).is_some_and(|p| p.keys.fire_pressed());
+        let skip = self.parent_pressed();
         let Some(Show::Run(r)) = &mut self.show else { return };
         r.t += dt;
         let ready = r.t < READY;
@@ -420,7 +420,7 @@ impl Game {
     fn duck_tick(&mut self, dt: f32) {
         let ts = self.tile_size;
         let want = self.players.get_mut(self.child).and_then(|p| p.dir_input.update(&p.keys));
-        let skip = self.players.len() > 1 && self.players.get(1 - self.child.min(1)).is_some_and(|p| p.keys.fire_pressed());
+        let skip = self.parent_pressed();
         let Some(Show::Run(r)) = &mut self.show else { return };
         r.t += dt;
         let ready = r.t < READY;
@@ -450,7 +450,7 @@ impl Game {
     fn cheese_tick(&mut self, dt: f32) {
         let ts = self.tile_size;
         let want = self.players.get_mut(self.child).and_then(|p| p.dir_input.update(&p.keys));
-        let skip = self.players.len() > 1 && self.players.get(1 - self.child.min(1)).is_some_and(|p| p.keys.fire_pressed());
+        let skip = self.parent_pressed();
         let Some(Show::Run(r)) = &mut self.show else { return };
         r.t += dt;
         let ready = r.t < READY;
@@ -483,7 +483,7 @@ impl Game {
     fn bee_tick(&mut self, dt: f32) {
         let ts = self.tile_size;
         let want = self.players.get_mut(self.child).and_then(|p| p.dir_input.update(&p.keys));
-        let skip = self.players.len() > 1 && self.players.get(1 - self.child.min(1)).is_some_and(|p| p.keys.fire_pressed());
+        let skip = self.parent_pressed();
         let Some(Show::Run(r)) = &mut self.show else { return };
         r.t += dt;
         let ready = r.t < READY;
@@ -516,7 +516,7 @@ impl Game {
     fn fish_tick(&mut self, dt: f32) {
         let ts = self.tile_size;
         let want = self.players.get_mut(self.child).and_then(|p| p.dir_input.update(&p.keys));
-        let skip = self.players.len() > 1 && self.players.get(1 - self.child.min(1)).is_some_and(|p| p.keys.fire_pressed());
+        let skip = self.parent_pressed();
         let Some(Show::Run(r)) = &mut self.show else { return };
         r.t += dt;
         let ready = r.t < READY;

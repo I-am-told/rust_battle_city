@@ -113,7 +113,7 @@ impl Bee {
         self.flowers.iter().filter(|(_, p)| *p).count()
     }
 
-    /// Кадр: `want` — стрелки ребёнка, `skip` — родитель выстрелил (как
+    /// Кадр: `want` — стрелки ребёнка, `skip` — родитель нажал свою кнопку (как
     /// будто долетела). Вернуть true, когда только что вернулась в улей.
     pub fn tick(&mut self, dt: f32, want: Option<Direction>, skip: bool, ready: bool) -> bool {
         self.t += dt;

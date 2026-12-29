@@ -79,6 +79,10 @@ pub struct SystemKeys {
     pub quit: KeyList,
     /// Сколько секунд держать клавишу выхода. 0 — выход сразу по нажатию.
     pub quit_hold_seconds: f32,
+    /// Кнопка родителя: «прочитано», пропуск задания в городке и у зверят
+    /// («как будто справились»). Нарочно не рядом со стрелками и выстрелом,
+    /// чтобы ребёнок не нажимал её случайно.
+    pub parent: KeyList,
 }
 
 impl Default for SystemKeys {
@@ -87,6 +91,7 @@ impl Default for SystemKeys {
             start: KeyList::many(&["Enter", "P"]),
             quit: KeyList::many(&["Escape"]),
             quit_hold_seconds: 2.0,
+            parent: KeyList::many(&["1"]),
         }
     }
 }
