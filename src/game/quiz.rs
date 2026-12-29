@@ -729,11 +729,18 @@ pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f3
             }
         }
         Question::Doctor { case, step: 0 } => {
-            // «Что болит у мальчика?»: большой больной, больное место в
-            // красном кружке; что именно болит — не пишем.
+            // «Что болит у мальчика?»: большой больной. Больное место не
+            // обводим, пока не ответил: ребёнок отвечал по кружку, а не по
+            // тому, что случилось. Что случилось — из истории перед вызовом;
+            // у случаев без истории пишем это в самом вопросе.
             let c = &CASES[case];
-            title(if c.girl { "Что болит у девочки?" } else { "Что болит у мальчика?" }, field, ts);
-            doctor::draw_patient(case, vec2(field.x / 2.0, ts * 6.6), ts * 10.0, false, !solved, t);
+            let ask = if c.girl { "Что болит у девочки?" } else { "Что болит у мальчика?" };
+            if super::story::for_case(case).is_none() {
+                title(&format!("{}. Что болит?", c.text), field, ts);
+            } else {
+                title(ask, field, ts);
+            }
+            doctor::draw_patient(case, vec2(field.x / 2.0, ts * 6.6), ts * 10.0, false, solved, t);
             if solved {
                 let w = c.part.map(|p| p.word()).unwrap_or("");
                 text_fit(w, vec2(field.x / 2.0 + ts * 7.5, ts * 4.8), ts * 6.0, 72.0, GREEN);

@@ -340,7 +340,7 @@ pub fn draw_part(part: Part, c: Vec2, s: f32, t: f32) {
 }
 
 /// Больной (картинка сверху): человечек и что с ним случилось; `ring` —
-/// обвести больное место красным кружком (вопрос «Что болит?»).
+/// обвести больное место красным кружком (после ответа на «Что болит?»).
 pub fn draw_patient(case: usize, c: Vec2, s: f32, healed: bool, ring: bool, t: f32) {
     draw_patient_body(case, c, s, healed, t);
     if let (true, Some(part)) = (ring, CASES[case].part) {
