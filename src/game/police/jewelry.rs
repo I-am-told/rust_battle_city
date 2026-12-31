@@ -39,7 +39,7 @@ pub fn pick_shop(town: &fire::Town, car: IVec2, free: &impl Fn(IVec2) -> bool, l
 /// Вывеска «ЮВЕЛИРНЫЙ» с бриллиантом над магазином и мигалка (пока
 /// грабитель внутри — мигает).
 pub fn draw_jewelry(ch: &Chase, ts: f32, t: f32) {
-    let Some(i) = ch.shop else { return };
+    let Some(i) = ch.shop.filter(|_| ch.crime == Crime::Jewelry) else { return };
     let b = &ch.town.layout.buildings[i];
     let r = Rect::new(b.tile.x as f32 * ts, b.tile.y as f32 * ts, b.size.x as f32 * ts, b.size.y as f32 * ts);
     let c = r.center();

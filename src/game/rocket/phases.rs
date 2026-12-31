@@ -458,6 +458,10 @@ impl Game {
                     ch.thieves[k].m.step(want, speed, dt, false, &free);
                 }
             }
+            // Воришка из магазина роняет вещи, машина их подбирает.
+            if ch.bag_step(dt, cc / ts) > 0 {
+                self.sfx.push(Sfx::BonusPickup);
+            }
             // Сетка: одна за раз, летит недалеко.
             if fire && ch.nets.is_empty() {
                 let d = trip.tank.direction.vector().as_vec2();

@@ -29,6 +29,7 @@ mod findsign;
 mod jewelry;
 mod kindergarten;
 mod lost;
+mod shopbag;
 pub mod signs;
 mod speeder;
 mod stolen;
@@ -39,6 +40,7 @@ pub use jewelry::*;
 pub use signs::draw_road_sign;
 pub use kindergarten::*;
 pub use lost::*;
+pub use shopbag::*;
 pub use speeder::*;
 pub use stolen::*;
 
@@ -63,10 +65,12 @@ pub enum Crime {
     Speeder,
     /// Собачка у рельсов — отвезти хозяйке (police/dog.rs).
     Dog,
+    /// Воришка из магазина с сумкой, роняет вещи (police/shopbag.rs).
+    ShopThief,
 }
 
 impl Crime {
-    pub const ALL: [Crime; 9] = [Crime::Thief, Crime::Jewelry, Crime::Kindergarten, Crime::FindSign, Crime::Lost, Crime::StolenCar, Crime::Controller, Crime::Speeder, Crime::Dog];
+    pub const ALL: [Crime; 10] = [Crime::Thief, Crime::Jewelry, Crime::Kindergarten, Crime::FindSign, Crime::Lost, Crime::StolenCar, Crime::Controller, Crime::Speeder, Crime::Dog, Crime::ShopThief];
 
     /// Свой вопрос после сюжета (номер в `QUESTIONS`) или `None` — любой.
     pub fn question(self) -> Option<usize> {
@@ -74,7 +78,7 @@ impl Crime {
             // «Найди знак» — вопрос про найденный знак (`Chase::question`).
             Crime::Thief | Crime::FindSign => None,
             // «Кто поможет, если что-то украли?»
-            Crime::Jewelry | Crime::StolenCar => Some(6),
+            Crime::Jewelry | Crime::StolenCar | Crime::ShopThief => Some(6),
             // «Незнакомец зовёт с собой. Что делать?»
             Crime::Kindergarten => Some(5),
             // «Потерялся в магазине. Что делать?»
@@ -240,6 +244,8 @@ pub struct Chase {
     pub owner: Option<Vec2>,
     /// «Регулировщик»: перекрёсток и машины.
     pub ctrl: Option<Control>,
+    /// «Воришка из магазина»: сумка и выпавшие вещи.
+    pub bag: Option<Bag>,
 }
 
 /// Воришка прячется, если машина дальше стольких клеток (по дорогам).
@@ -320,6 +326,21 @@ impl Chase {
                 ch.alarm = ALARM;
                 ch.thieves.push(Thief { m: Mover::new(at), caught: None, waiting: false });
                 ch.owner = Some(owner.as_vec2() + vec2(0.5, 0.5));
+                return ch;
+            }
+        }
+        // «Воришка из магазина»: выбегает из магазина подальше сразу, с
+        // сумкой; погоня чуть дольше.
+        if crime == Crime::ShopThief {
+            if let Some((shop, door)) = pick_shop(&town, car, free, Lot::Shop) {
+                let mut ch = Self::with_thieves(w, h, car, time * 1.3, 0, town, free);
+                ch.left = time * 1.3;
+                ch.time = time * 1.3;
+                ch.crime = crime;
+                ch.alarm = ALARM;
+                ch.shop = Some(shop);
+                ch.thieves.push(Thief { m: Mover::new(door), caught: None, waiting: false });
+                ch.bag = Some(Bag::new());
                 return ch;
             }
         }
@@ -422,7 +443,7 @@ impl Chase {
             thieves.push(Thief { m: Mover::new(at), caught: None, waiting: false });
         }
         let left = time * (1.0 + 0.6 * (n as f32 - 1.0));
-        Self { crime: Crime::Thief, shop: None, alarm: 0.0, town, thieves, nets: Vec::new(), left, time: left, caught: None, find: None, lost: None, owner: None, ctrl: None }
+        Self { crime: Crime::Thief, shop: None, alarm: 0.0, town, thieves, nets: Vec::new(), left, time: left, caught: None, find: None, lost: None, owner: None, ctrl: None, bag: None }
     }
 
     /// Куда бежать воришке `k`: машина далеко — в парк или на площадку

@@ -93,6 +93,7 @@ impl Game {
                     police::draw_jewelry(ch, ts, now);
                 }
                 police::draw_find(ch, ts);
+                police::draw_shop_bag(ch, ts, now);
                 if let Some(l) = &ch.lost {
                     police::draw_lost(l, ts, now);
                 }
@@ -158,6 +159,8 @@ impl Game {
                     police::hint(if kg { "У детского сада незнакомец зовёт малыша! Скорее туда" } else { "Ограбили ювелирный магазин! Едь туда" }, field, ts);
                 } else if ch.alarm > 0.0 && ch.caught.is_none() && ch.crime == police::Crime::StolenCar {
                     police::hint("Угнали машину! Догони красную машину", field, ts);
+                } else if ch.alarm > 0.0 && ch.caught.is_none() && ch.crime == police::Crime::ShopThief {
+                    police::hint("Воришка унёс сумку из магазина! Ищи его по вещам", field, ts);
                 } else if ch.alarm > 0.0 && ch.caught.is_none() && ch.crime == police::Crime::Speeder {
                     police::hint("Жёлтая машина едет слишком быстро! Догони её", field, ts);
                 } else if ch.alarm > 0.0 && ch.caught.is_none() {
@@ -181,6 +184,8 @@ impl Game {
                         "Поймал угонщика! Машина вернётся хозяину"
                     } else if ch.crime == police::Crime::Speeder {
                         "Остановил! Водитель получил штраф"
+                    } else if ch.crime == police::Crime::ShopThief {
+                        "Поймал воришку! Вещи вернутся в магазин"
                     } else if kg {
                         "Поймал! Малыш в безопасности"
                     } else if ch.thieves.len() > 1 {
