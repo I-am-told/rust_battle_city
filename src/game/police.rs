@@ -23,9 +23,11 @@ use super::fire::{self, Icon};
 use super::runner_show::Mover;
 use super::town::{self, Ground, Lot};
 
+mod findsign;
 mod jewelry;
 mod kindergarten;
 pub mod signs;
+pub use findsign::*;
 pub use jewelry::*;
 pub use signs::draw_road_sign;
 pub use kindergarten::*;
@@ -39,15 +41,18 @@ pub enum Crime {
     Jewelry,
     /// У детского сада незнакомец зовёт малыша.
     Kindergarten,
+    /// Найти в городке знак, который назвали (police/findsign.rs).
+    FindSign,
 }
 
 impl Crime {
-    pub const ALL: [Crime; 3] = [Crime::Thief, Crime::Jewelry, Crime::Kindergarten];
+    pub const ALL: [Crime; 4] = [Crime::Thief, Crime::Jewelry, Crime::Kindergarten, Crime::FindSign];
 
     /// Свой вопрос после сюжета (номер в `QUESTIONS`) или `None` — любой.
     pub fn question(self) -> Option<usize> {
         match self {
-            Crime::Thief => None,
+            // «Найди знак» — вопрос про найденный знак (`Chase::question`).
+            Crime::Thief | Crime::FindSign => None,
             // «Кто поможет, если что-то украли?»
             Crime::Jewelry => Some(6),
             // «Незнакомец зовёт с собой. Что делать?»
@@ -197,8 +202,10 @@ pub struct Chase {
     pub left: f32,
     /// Сколько секунд было на погоню.
     pub time: f32,
-    /// Поймали всех: сколько прошло.
+    /// Поймали всех (или нашли знак): сколько прошло.
     pub caught: Option<f32>,
+    /// «Найди знак»: что ищем.
+    pub find: Option<Find>,
 }
 
 /// Воришка прячется, если машина дальше стольких клеток (по дорогам).
@@ -256,6 +263,18 @@ impl Chase {
     /// друга; двое — в 4 случаях из 10, тогда и времени больше. `town` —
     /// городок этого выезда (по нему уже построена карта `free`).
     pub fn new(w: i32, h: i32, car: IVec2, time: f32, town: fire::Town, free: &impl Fn(IVec2) -> bool, crime: Crime) -> Self {
+        // «Найди знак»: воришек нет, времени вдвое больше (знаков в
+        // городке меньше двух — обычный воришка).
+        if crime == Crime::FindSign {
+            if let Some(kind) = pick_target(&town, car) {
+                let mut ch = Self::with_thieves(w, h, car, time * 2.0, 0, town, free);
+                ch.left = time * 2.0;
+                ch.time = time * 2.0;
+                ch.crime = crime;
+                ch.find = Some(Find::new(kind));
+                return ch;
+            }
+        }
         if crime == Crime::Jewelry || crime == Crime::Kindergarten {
             let lot = if crime == Crime::Jewelry { Lot::Shop } else { Lot::Home };
             if let Some((shop, door)) = pick_shop(&town, car, free, lot) {
@@ -307,7 +326,7 @@ impl Chase {
             thieves.push(Thief { m: Mover::new(at), caught: None, waiting: false });
         }
         let left = time * (1.0 + 0.6 * (n as f32 - 1.0));
-        Self { crime: Crime::Thief, shop: None, alarm: 0.0, town, thieves, nets: Vec::new(), left, time: left, caught: None }
+        Self { crime: Crime::Thief, shop: None, alarm: 0.0, town, thieves, nets: Vec::new(), left, time: left, caught: None, find: None }
     }
 
     /// Куда бежать воришке `k`: машина далеко — в парк или на площадку

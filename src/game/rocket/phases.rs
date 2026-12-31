@@ -371,6 +371,24 @@ impl Game {
         let map = &trip.map;
         let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && map.get_tile(t.x, t.y) == Tile::Empty;
         let cc = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
+        // «Найди знак»: подъехал к знаку — тот подпрыгивает; нужный — нашёл.
+        if ch.find.is_some() {
+            if let Some(c) = &mut ch.caught {
+                *c += dt;
+            } else if parent_fire {
+                ch.caught = Some(0.0);
+                self.sfx.push(Sfx::LifeUp);
+            } else {
+                match ch.find_step(cc, ts, dt) {
+                    police::FindEvent::Found => {
+                        ch.caught = Some(0.0);
+                        self.sfx.push(Sfx::LifeUp);
+                    }
+                    police::FindEvent::Wrong => self.sfx.push(Sfx::BonusAppear),
+                    police::FindEvent::Nothing => {}
+                }
+            }
+        }
         // Родитель нажал свою кнопку — как будто поймали всех сами.
         if parent_fire && ch.caught.is_none() {
             for th in ch.thieves.iter_mut().filter(|t| t.caught.is_none()) {
@@ -383,7 +401,9 @@ impl Game {
         if ch.release(cc, ts) {
             self.sfx.push(Sfx::HitSteel);
         }
-        if ch.caught.is_none() {
+        if ch.find.is_some() {
+            // Воришек нет — шаг поиска выше.
+        } else if ch.caught.is_none() {
             let car = (cc / ts).floor().as_ivec2();
             let speed = self.tuning.thief_speed;
             for k in 0..ch.thieves.len() {
@@ -432,7 +452,7 @@ impl Game {
         }
         ch.left -= dt;
         if ch.caught.is_some_and(|c| c > 1.8) || (ch.caught.is_none() && ch.left <= 0.0) {
-            st.next = Some(Phase::Task(self.new_task_with(field, Job::Police, ch.crime.question())));
+            st.next = Some(Phase::Task(self.new_task_with(field, Job::Police, ch.question())));
             trip.map = open_map(self.map.width, self.map.height);
             place_tank_center(&mut trip.tank, field);
         }

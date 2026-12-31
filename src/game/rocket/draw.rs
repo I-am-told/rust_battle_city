@@ -92,6 +92,7 @@ impl Game {
                 } else {
                     police::draw_jewelry(ch, ts, now);
                 }
+                police::draw_find(ch, ts);
                 for (k, th) in ch.thieves.iter().enumerate() {
                     if th.waiting {
                         continue;
@@ -112,16 +113,26 @@ impl Game {
                 if let Some(th) = ch.thieves.iter().find(|t| t.waiting) {
                     fire::draw_arrow(c, th.m.pos(ts), ts, now);
                 }
+                // «Найди знак»: прошла половина времени — стрелка-подсказка.
+                if ch.caught.is_none() && ch.left < ch.time * 0.5 {
+                    if let Some(p) = ch.find_target(c, ts) {
+                        fire::draw_arrow(c, p, ts, now);
+                    }
+                }
                 worlds::unclip();
                 police::draw_minimap(ch, c, field, ts, now);
                 let kg = ch.crime == police::Crime::Kindergarten;
-                if ch.thieves.iter().any(|t| t.waiting) {
+                if let (Some(f), None) = (&ch.find, ch.caught) {
+                    police::find_hint(f.kind, field, ts);
+                } else if ch.thieves.iter().any(|t| t.waiting) {
                     police::hint(if kg { "У детского сада незнакомец зовёт малыша! Скорее туда" } else { "Ограбили ювелирный магазин! Едь туда" }, field, ts);
                 } else if ch.alarm > 0.0 && ch.caught.is_none() {
                     police::hint(if kg { "Незнакомец убегает — догони! Малыш у воспитательницы" } else { "Грабитель убегает — догони!" }, field, ts);
                 }
                 if ch.caught.is_some() {
-                    let msg = if ch.crime == police::Crime::Jewelry {
+                    let msg = if ch.find.is_some() {
+                        "Нашёл знак! Молодец!"
+                    } else if ch.crime == police::Crime::Jewelry {
                         "Поймал грабителя!"
                     } else if kg {
                         "Поймал! Малыш в безопасности"
