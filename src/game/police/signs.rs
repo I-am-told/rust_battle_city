@@ -78,6 +78,13 @@ fn square(m: Vec2, s: f32) {
     draw_rectangle(m.x - s * 0.21, m.y - s * 0.21, s * 0.42, s * 0.42, BLUE);
 }
 
+/// Знак в городке: `foot` — низ столбика (пиксели), `s` — размер.
+pub fn draw_road_sign(kind: Pic, foot: Vec2, s: f32) {
+    // Тень от столбика.
+    draw_circle(foot.x + s * 0.03, foot.y, s * 0.05, Color::new(0.0, 0.0, 0.0, 0.2));
+    sign(foot - vec2(0.0, s * 0.35), s, kind);
+}
+
 /// Знак на столбике (центр `c`, размер `s`).
 pub(super) fn sign(c: Vec2, s: f32, kind: Pic) {
     draw_line(c.x, c.y + s * 0.05, c.x, c.y + s * 0.35, s * 0.03, Color::new(0.6, 0.6, 0.65, 1.0));

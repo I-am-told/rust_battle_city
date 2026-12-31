@@ -27,6 +27,7 @@ mod jewelry;
 mod kindergarten;
 pub mod signs;
 pub use jewelry::*;
+pub use signs::draw_road_sign;
 pub use kindergarten::*;
 
 /// Сюжет полицейского (по очереди, см. session.rs).
@@ -262,6 +263,13 @@ impl Chase {
                 ch.crime = crime;
                 ch.shop = Some(shop);
                 ch.thieves[0] = Thief { m: Mover::new(door), caught: None, waiting: true };
+                // У садика — знак «Осторожно, дети» (поближе к низу
+                // здания: сверху вывеска садика).
+                if crime == Crime::Kindergarten {
+                    let b = &ch.town.layout.buildings[shop];
+                    let m = b.tile.as_vec2() + vec2(b.size.x as f32 / 2.0, b.size.y as f32 + 1.0);
+                    ch.town.layout.add_main_sign(Pic::SignChildren, m);
+                }
                 return ch;
             }
         }

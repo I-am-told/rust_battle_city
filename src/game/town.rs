@@ -12,10 +12,13 @@
 //!
 //! Картинка спокойная: приглушённые цвета, ничего не мигает и не
 //! двигается, надписи только на пожарной части и полиции.
-//! Машинки и светофоры — в traffic.rs.
+//! Машинки и светофоры — в traffic.rs, дорожные знаки и зебры — в
+//! town/roadsigns.rs.
 
 use macroquad::prelude::*;
 use crate::entities::direction::Direction;
+
+mod roadsigns;
 use crate::ui_text::{draw_text_nice, measure_text_nice};
 
 /// Крупная клетка — 2×2 обычных.
@@ -76,6 +79,10 @@ pub struct Layout {
     pub ducks: Vec<Vec2>,
     /// Тропинки в лесках: отрезки (обычные клетки).
     pub paths: Vec<(Vec2, Vec2)>,
+    /// Дорожные знаки: где стоит столбик (обычные клетки) и какой знак.
+    pub signs: Vec<(Vec2, super::police::Pic)>,
+    /// Зебры: крупная клетка улицы и откуда к ней перекрёсток.
+    pub zebras: Vec<(IVec2, Direction)>,
 }
 
 fn idx(c: IVec2) -> usize {
@@ -414,7 +421,9 @@ impl Layout {
                 }
             }
         }
-        Some(Self { ground: g, buildings, hydrants, lights, trees, ducks, paths })
+        let mut l = Self { ground: g, buildings, hydrants, lights, trees, ducks, paths, signs: Vec::new(), zebras: Vec::new() };
+        l.add_signs();
+        Some(l)
     }
 }
 
@@ -510,6 +519,7 @@ pub fn draw_ground(l: &Layout, field: Vec2, ts: f32) {
             }
         }
     }
+    roadsigns::draw_zebras(l, ts);
     // Пруд: клетки воды скруглены кругами, по краю камыш, на воде утки.
     let water = Color::new(0.45, 0.62, 0.78, 1.0);
     for y in 0..GRID {
@@ -548,6 +558,7 @@ pub fn draw_ground(l: &Layout, field: Vec2, ts: f32) {
     for (p, r) in &l.trees {
         tree(*p * ts, *r * ts);
     }
+    roadsigns::draw_signs(l, ts);
 }
 
 /// Надпись по центру, ужатая до ширины `w`.
