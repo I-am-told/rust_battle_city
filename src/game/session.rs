@@ -7,7 +7,8 @@
 //!   планет идут по кругу в случайном порядке, и одно и то же не бывает
 //!   два раза подряд (даже на стыке кругов);
 //! - зверята на колесе: пока не выпадут все, один и тот же не повторяется;
-//! - виды пожара у пожарного и сюжеты полицейского — по очереди.
+//! - виды пожара у пожарного, сюжеты полицейского и виды «Беды» — по
+//!   очереди.
 //!
 //! Так сюжет из прошлой игры не повторится сразу и в следующей: колода
 //! продолжается с того места, где остановились. Файла нет или он
@@ -104,16 +105,18 @@ pub struct Session {
     pub animals: Deck,
     pub fire_scenes: Deck,
     pub crimes: Deck,
+    pub disasters: Deck,
 }
 
 static SESSION: Mutex<Session> = Mutex::new(Session {
     quiz_seen: Vec::new(),
-    trips: Deck::new(4),
+    trips: Deck::new(5),
     places: Deck::new(4),
     planets: Deck::new(super::rocket::PLANET_KINDS),
     animals: Deck::new(super::runner_show::ANIMALS),
     fire_scenes: Deck::new(super::fire::SCENES),
     crimes: Deck::new(super::police::CRIMES),
+    disasters: Deck::new(super::disaster::DISASTERS),
 });
 
 /// Куда сохранять (задаёт `load` при запуске игры; в тестах — никуда) и
@@ -169,6 +172,7 @@ macro_rules! decks {
             ("animals", &$s.animals),
             ("fire", &$s.fire_scenes),
             ("crimes", &$s.crimes),
+            ("disasters", &$s.disasters),
         ]
     };
 }
@@ -204,6 +208,7 @@ fn restore(s: &mut Session, text: &str) {
             "animals" => &mut s.animals,
             "fire" => &mut s.fire_scenes,
             "crimes" => &mut s.crimes,
+            "disasters" => &mut s.disasters,
             _ => continue,
         };
         deck.restore(rest);
@@ -223,6 +228,7 @@ mod tests {
             animals: Deck::new(6),
             fire_scenes: Deck::new(9),
             crimes: Deck::new(3),
+            disasters: Deck::new(4),
         }
     }
 

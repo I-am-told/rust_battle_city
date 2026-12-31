@@ -79,6 +79,7 @@ impl Game {
             BonusKind::Doctor => self.start_doctor(pi),
             BonusKind::Fire => self.start_fire(pi),
             BonusKind::Police => self.start_police(pi),
+            BonusKind::Disaster => self.start_disaster(pi),
             BonusKind::Run => {
                 if self.show.is_none() {
                     self.start_run_show();

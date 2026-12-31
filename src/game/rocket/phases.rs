@@ -19,6 +19,12 @@ impl Game {
                     Some(Town::new(self.tuning.fire_time, scene))
                 }
                 Job::Police | Job::Doctor => Some(Town::quiet()),
+                // «Беда»: вид — по очереди; сначала пожарный.
+                Job::Disaster => {
+                    let d = Disaster::ALL[super::super::session::with(|s| s.disasters.take())];
+                    trip.disaster = Some(d);
+                    Some(Town::new(self.tuning.fire_time, d.fire_scene()))
+                }
                 Job::Rocket => None,
             };
             if let Some(town) = &town {
@@ -46,7 +52,7 @@ impl Game {
                     st.next = Some(Phase::Call(Box::new(Call { town, target, to_hospital: false, left: CALL_TIME, arrived: None, pending: Some(task), girl, car: trip.tank.pos })));
                 }
                 (_, Some(town)) => {
-                    if trip.job == Job::Fire {
+                    if matches!(trip.job, Job::Fire | Job::Disaster) {
                         st.next = Some(Phase::Fire(Box::new(town)));
                     } else {
                         let (w, h) = (self.map.width, self.map.height);
@@ -328,6 +334,17 @@ impl Game {
                 self.wallet_fx.push(wallet::fine());
             }
         }
+        // «Беда»: всё потушили — монетка, и теперь ты врач (тот же
+        // городок, к пострадавшему у пожара).
+        if trip.job == Job::Disaster && town.done.is_some_and(|d| d > 1.8) {
+            self.wallet_fx.push(wallet::change(1));
+            let mut town = std::mem::replace(town, Town::quiet());
+            town.after = true;
+            let target = disaster::doctor_target(&town);
+            let girl = rand::gen_range(0, 2) == 0;
+            st.next = Some(Phase::Call(Box::new(Call { town, target, to_hospital: false, left: CALL_TIME, arrived: None, pending: None, girl, car: trip.tank.pos })));
+            return;
+        }
         // Всё потушили (полюбовались) — вопрос.
         if town.done.is_some_and(|d| d > 1.8) {
             // Вопрос — про этот пожар (если у вида он свой).
@@ -395,6 +412,15 @@ impl Game {
                 }
                 ch.caught = Some(0.0);
                 self.sfx.push(Sfx::LifeUp);
+            } else if let Some(c) = &mut ch.cones {
+                match c.step(cc / ts, dt) {
+                    police::ConeEvent::Placed => self.sfx.push(Sfx::BonusPickup),
+                    police::ConeEvent::Done => {
+                        ch.caught = Some(0.0);
+                        self.sfx.push(Sfx::LifeUp);
+                    }
+                    police::ConeEvent::Nothing => {}
+                }
             } else if let Some(c) = &mut ch.ctrl {
                 match c.step(cc / ts, dt, fire) {
                     police::CtrlEvent::Stopped => self.sfx.push(Sfx::HitSteel),
@@ -501,7 +527,13 @@ impl Game {
         }
         ch.left -= dt;
         if ch.caught.is_some_and(|c| c > 1.8) || (ch.caught.is_none() && ch.left <= 0.0) {
-            st.next = Some(Phase::Task(self.new_task_with(field, Job::Police, ch.question())));
+            // «Беда»: монетка за последнее дело и общий вопрос (112).
+            st.next = Some(Phase::Task(if trip.job == Job::Disaster {
+                self.wallet_fx.push(wallet::change(1));
+                self.new_task_with(field, Job::Disaster, Some(disaster::QUESTION))
+            } else {
+                self.new_task_with(field, Job::Police, ch.question())
+            }));
             trip.map = open_map(self.map.width, self.map.height);
             place_tank_center(&mut trip.tank, field);
         }

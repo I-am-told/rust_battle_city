@@ -143,6 +143,10 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
             banner(m, field, ts, Color::new(1.0, 0.85, 0.5, 1.0));
         }
     }
+    // Пожар позади («Беда») — без значков и итоговой надписи.
+    if town.after {
+        return;
+    }
     // Ряд значков пожаров сверху.
     draw_fire_row(town, field, ts, t);
     if town.done.is_some() {

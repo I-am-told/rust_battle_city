@@ -519,7 +519,7 @@ impl Game {
             && self.show_cooldown <= 0.0
             && self.players.iter().any(|p| p.tank.rank >= self.tuning.show_min_stars);
         let p1_max = self.players.get(self.child).is_some_and(|p| p.tank.rank >= MAX_RANK);
-        // Поездки (ракета, врач, пожарный, полицейский) — по кругу: в этот
+        // Поездки (ракета, врач, пожарный, полицейский, «Беда») — по кругу: в этот
         // раз может выпасть только следующая из колоды, и только если никто
         // не в пути и другая поездка не лежит на карте.
         let trip_lying = self.bonuses.iter().any(|b| trip_index(b.kind).is_some());
@@ -646,7 +646,7 @@ impl Game {
 }
 
 /// Бонусы-поездки по порядку колоды `session.trips`.
-const TRIPS: [BonusKind; 4] = [BonusKind::Rocket, BonusKind::Doctor, BonusKind::Fire, BonusKind::Police];
+const TRIPS: [BonusKind; 5] = [BonusKind::Rocket, BonusKind::Doctor, BonusKind::Fire, BonusKind::Police, BonusKind::Disaster];
 
 fn trip_index(k: BonusKind) -> Option<usize> {
     TRIPS.iter().position(|t| *t == k)

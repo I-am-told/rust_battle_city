@@ -40,6 +40,9 @@ pub enum BonusKind {
     /// «Полиция» (лёгкий режим, только ребёнку): профессия «Полицейский» —
     /// ловит воришку и отвечает на вопрос (см. game/police.rs).
     Police,
+    /// «Беда» (лёгкий режим, только ребёнку): стихийное бедствие — все три
+    /// профессии по очереди в одном городке (см. game/disaster.rs).
+    Disaster,
 }
 
 impl BonusKind {
@@ -71,6 +74,7 @@ impl BonusKind {
             BonusKind::Doctor  => WHITE,
             BonusKind::Fire    => ORANGE,
             BonusKind::Police  => BLUE,
+            BonusKind::Disaster => RED,
         }
     }
 }
@@ -211,6 +215,9 @@ pub fn draw_bonus_icon(kind: BonusKind, x: f32, y: f32, s: f32) {
         }
         BonusKind::Police => {
             crate::game::police::draw_badge(p(0.5, 0.5), s * 0.95);
+        }
+        BonusKind::Disaster => {
+            crate::game::disaster::draw_icon(p(0.5, 0.5), s, get_time() as f32);
         }
         BonusKind::Fire => {
             crate::game::fire::draw_fire_icon(p(0.5, 0.45), s * 0.9, get_time() as f32);

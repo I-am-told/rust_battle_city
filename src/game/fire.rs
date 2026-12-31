@@ -340,6 +340,9 @@ pub struct Town {
     pub missed: u32,
     /// Пропустил родитель (кнопкой) — без похвалы «Молодец!».
     pub skipped: bool,
+    /// Пожар позади («Беда»: в этом городке теперь врач и полиция) — без
+    /// ряда значков пожаров и итоговой надписи.
+    pub after: bool,
     /// Всё потушено: сколько прошло.
     pub done: Option<f32>,
     /// Капли выпускаются чаще, чем кадры — копим время.
@@ -434,6 +437,7 @@ impl Town {
             left: time,
             missed: 0,
             skipped: false,
+            after: false,
             done: None,
             spray: 0.0,
             pending,

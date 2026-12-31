@@ -386,8 +386,8 @@ impl Game {
         let mut picked: Vec<(usize, BonusKind, Vec2)> = Vec::new();
         for b in self.bonuses.iter_mut() {
             for (pi, p) in self.players.iter().enumerate() {
-                // Ракету и профессии («Скорая», «Пожарная», «Полиция») берёт только ребёнок.
-                if matches!(b.kind, BonusKind::Rocket | BonusKind::Doctor | BonusKind::Fire | BonusKind::Police) && pi != self.child {
+                // Ракету и профессии («Скорая», «Пожарная», «Полиция», «Беда») берёт только ребёнок.
+                if matches!(b.kind, BonusKind::Rocket | BonusKind::Doctor | BonusKind::Fire | BonusKind::Police | BonusKind::Disaster) && pi != self.child {
                     continue;
                 }
                 if p.tank.alive && b.try_pickup(p.tank.pos, p.tank.size) {

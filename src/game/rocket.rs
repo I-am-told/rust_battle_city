@@ -45,6 +45,7 @@ use crate::map::{GameMap, Tile};
 use crate::sound::Sfx;
 use super::quiz::{self, Question, View};
 use super::worlds::{self, Decor, Place};
+use super::disaster::{self, Disaster};
 use super::doctor;
 use super::geometry;
 use super::fire::{self, Town};
@@ -89,6 +90,8 @@ pub enum Job {
     Doctor,
     Fire,
     Police,
+    /// «Беда»: все три профессии по очереди (disaster.rs).
+    Disaster,
 }
 
 /// Путешествие на планету (пока оно идёт, основная игра стоит).
@@ -121,6 +124,8 @@ pub struct Trip {
     /// Что случилось с ремнём: пристегнулся (true) или штраф, и сколько
     /// показываем.
     belt_msg: Option<(bool, f32)>,
+    /// «Беда»: какая (выбирается при выезде).
+    disaster: Option<Disaster>,
 }
 
 /// Врач едет по городку: к дому больного или (с больным) в больницу.
@@ -387,6 +392,11 @@ impl Game {
         self.start_trip_as(pi, Job::Police);
     }
 
+    /// Ребёнок взял «Беду»: все три профессии по очереди.
+    pub(crate) fn start_disaster(&mut self, pi: usize) {
+        self.start_trip_as(pi, Job::Disaster);
+    }
+
     fn start_trip_as(&mut self, pi: usize, job: Job) {
         if self.trip.is_some() {
             return;
@@ -421,12 +431,13 @@ impl Game {
             traffic: None,
             belt: false,
             belt_msg: None,
+            disaster: None,
         });
         // Ракета — гул взлёта, профессии — своя сирена.
         self.sfx.push(match job {
             Job::Rocket => Sfx::RocketLaunch,
             Job::Doctor => Sfx::SirenAmbulance,
-            Job::Fire => Sfx::SirenFire,
+            Job::Fire | Job::Disaster => Sfx::SirenFire,
             Job::Police => Sfx::SirenPolice,
         });
     }
@@ -546,7 +557,25 @@ impl Game {
                 tr.step(dt, &trip.tank, ts);
             }
         }
-        if call_done {
+        if call_done && trip.job == Job::Disaster {
+            // «Беда»: у дома — забрали пострадавшего, везём в больницу; в
+            // больнице — монетка, и теперь ты полицейский.
+            if let Phase::Call(mut call) = std::mem::replace(&mut trip.phase, Phase::Land) {
+                if !call.to_hospital {
+                    call.go_hospital();
+                    next = Some(Phase::Call(call));
+                } else {
+                    self.wallet_fx.push(wallet::change(1));
+                    let near = disaster::fire_center(&call.town);
+                    let (w, h) = (self.map.width, self.map.height);
+                    let map = &trip.map;
+                    let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && map.get_tile(t.x, t.y) == Tile::Empty;
+                    let car = ((trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0) / ts).floor().as_ivec2();
+                    let ch = Chase::cones_at(w, h, car, self.tuning.police_time, call.town, &free, near);
+                    next = Some(Phase::Police(Box::new(ch)));
+                }
+            }
+        } else if call_done {
             // Приехали: у дома — «Что болит?» (если больной может сказать,
             // иначе сразу везём в больницу); в больнице — «Что делать?».
             if let Phase::Call(mut call) = std::mem::replace(&mut trip.phase, Phase::Land) {
@@ -567,7 +596,7 @@ impl Game {
                 }
             }
         }
-        if to_planet && matches!(trip.job, Job::Fire | Job::Police) {
+        if to_planet && matches!(trip.job, Job::Fire | Job::Police | Job::Disaster) {
             self.doctor_reward();
             next = Some(Phase::Land);
         } else if to_planet && trip.job == Job::Doctor {
@@ -644,7 +673,7 @@ impl Game {
             let seen = &s.quiz_seen;
             let (q, o) = match job {
                 Job::Doctor => quiz::doctor_quiz(seen),
-                Job::Fire => quiz::fire_quiz(seen, forced),
+                Job::Fire | Job::Disaster => quiz::fire_quiz(seen, forced),
                 Job::Police => quiz::police_quiz(seen, forced),
                 Job::Rocket => quiz::new_quiz(math_max, seen),
             };

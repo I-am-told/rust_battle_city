@@ -23,6 +23,7 @@ use super::fire::{self, Icon};
 use super::runner_show::Mover;
 use super::town::{self, Ground, Lot};
 
+mod cones;
 mod controller;
 mod dog;
 mod findsign;
@@ -33,6 +34,7 @@ mod shopbag;
 pub mod signs;
 mod speeder;
 mod stolen;
+pub use cones::*;
 pub use controller::*;
 pub use dog::*;
 pub use findsign::*;
@@ -246,6 +248,8 @@ pub struct Chase {
     pub ctrl: Option<Control>,
     /// «Воришка из магазина»: сумка и выпавшие вещи.
     pub bag: Option<Bag>,
+    /// «Беда»: перекрыть улицу конусами.
+    pub cones: Option<Cones>,
 }
 
 /// Воришка прячется, если машина дальше стольких клеток (по дорогам).
@@ -408,9 +412,25 @@ impl Chase {
         Self::with_thieves(w, h, car, time, n, town, free)
     }
 
-    /// Сюжет без воришек («Найди знак», «Потерялся», «Регулировщик»).
+    /// Сюжет без воришек («Найди знак», «Потерялся», «Регулировщик»,
+    /// конусы в «Беде»).
     pub fn no_thieves(&self) -> bool {
-        self.find.is_some() || self.lost.is_some() || self.ctrl.is_some()
+        self.find.is_some() || self.lost.is_some() || self.ctrl.is_some() || self.cones.is_some()
+    }
+
+    /// «Беда»: перекрыть улицу конусами у `near` (клетки). Мест не нашлось
+    /// — обычный воришка.
+    pub fn cones_at(w: i32, h: i32, car: IVec2, time: f32, town: fire::Town, free: &impl Fn(IVec2) -> bool, near: Vec2) -> Self {
+        match Cones::place(w, h, car, near, &town, free) {
+            Some(c) => {
+                let mut ch = Self::with_thieves(w, h, car, time * 2.0, 0, town, free);
+                ch.left = time * 2.0;
+                ch.time = time * 2.0;
+                ch.cones = Some(c);
+                ch
+            }
+            None => Self::with_thieves(w, h, car, time, 1, town, free),
+        }
     }
 
     /// Грабитель внутри и машина подъехала (`car` — пиксели) — выбегает.
@@ -443,7 +463,7 @@ impl Chase {
             thieves.push(Thief { m: Mover::new(at), caught: None, waiting: false });
         }
         let left = time * (1.0 + 0.6 * (n as f32 - 1.0));
-        Self { crime: Crime::Thief, shop: None, alarm: 0.0, town, thieves, nets: Vec::new(), left, time: left, caught: None, find: None, lost: None, owner: None, ctrl: None, bag: None }
+        Self { crime: Crime::Thief, shop: None, alarm: 0.0, town, thieves, nets: Vec::new(), left, time: left, caught: None, find: None, lost: None, owner: None, ctrl: None, bag: None, cones: None }
     }
 
     /// Куда бежать воришке `k`: машина далеко — в парк или на площадку

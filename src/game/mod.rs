@@ -13,6 +13,7 @@ pub mod quiz_learn;
 pub mod quiz_syll;
 pub mod worlds;
 pub mod heli;
+pub mod disaster;
 pub mod doctor;
 pub mod fire;
 pub mod police;

@@ -94,6 +94,9 @@ impl Game {
                 }
                 police::draw_find(ch, ts);
                 police::draw_shop_bag(ch, ts, now);
+                if let Some(cn) = &ch.cones {
+                    police::draw_cones(cn, ts, now);
+                }
                 if let Some(l) = &ch.lost {
                     police::draw_lost(l, ts, now);
                 }
@@ -140,6 +143,10 @@ impl Game {
                 if let Some(p) = ch.lost.as_ref().and_then(|l| l.goal(ts)) {
                     fire::draw_arrow(c, p, ts, now);
                 }
+                // «Беда»: стрелка к ближайшему месту для конуса.
+                if let Some(p) = ch.cones.as_ref().and_then(|cn| cn.next_spot(c, ts)) {
+                    fire::draw_arrow(c, p, ts, now);
+                }
                 // «Найди знак»: прошла половина времени — стрелка-подсказка.
                 if ch.caught.is_none() && ch.left < ch.time * 0.5 {
                     if let Some(p) = ch.find_target(c, ts) {
@@ -153,6 +160,8 @@ impl Game {
                     police::find_hint(f.kind, field, ts);
                 } else if let Some(l) = &ch.lost {
                     police::lost_hint(l, field, ts);
+                } else if let (Some(cn), None) = (&ch.cones, ch.caught) {
+                    police::cones_hint(cn, field, ts);
                 } else if let (Some(rc), None) = (&ch.ctrl, ch.caught) {
                     police::control_hint(rc, field, ts);
                 } else if ch.thieves.iter().any(|t| t.waiting) {
@@ -171,6 +180,8 @@ impl Game {
                         "Нашёл знак! Молодец!"
                     } else if ch.ctrl.is_some() {
                         "Молодец, регулировщик!"
+                    } else if ch.cones.is_some() {
+                        "Улица перекрыта! Молодец!"
                     } else if let Some(l) = &ch.lost {
                         match (l.rails.is_some(), l.picked) {
                             (false, true) => "Малыш с мамой! Молодец!",
@@ -211,7 +222,7 @@ impl Game {
                 // Больница (врач) или пожарная часть: вопрос, ответы, машина
                 // (верный ответ светится зелёным).
                 match trip.job {
-                    Job::Fire => fire::draw_station(field, ts),
+                    Job::Fire | Job::Disaster => fire::draw_station(field, ts),
                     Job::Police => police::draw_station(field, ts),
                     _ => doctor::draw_hospital(field, ts),
                 }
@@ -220,7 +231,7 @@ impl Game {
                 let c = tank.pos + vec2(tank.size, tank.size) / 2.0;
                 let angle = dir_angle(tank.direction);
                 match trip.job {
-                    Job::Fire => fire::draw_firetruck(c, tank.size * 1.1, angle, get_time() as f32),
+                    Job::Fire | Job::Disaster => fire::draw_firetruck(c, tank.size * 1.1, angle, get_time() as f32),
                     Job::Police => police::draw_police_car(c, tank.size * 1.1, angle, get_time() as f32),
                     _ => doctor::draw_ambulance(c, tank.size * 1.1, angle, get_time() as f32),
                 }
@@ -356,6 +367,19 @@ impl Game {
         if matches!(trip.phase, Phase::Fire(_) | Phase::Police(_) | Phase::Call(_)) {
             draw_belt(trip, field, ts, get_time() as f32);
         }
+        // «Беда»: в начале каждого дела — кем ты теперь.
+        if let (Some(d), true) = (trip.disaster, trip.t < disaster::INTRO) {
+            let stage = match trip.phase {
+                Phase::Fire(_) => Some(0),
+                Phase::Call(ref call) if !call.to_hospital => Some(1),
+                Phase::Police(_) => Some(2),
+                _ => None,
+            };
+            if let Some(k) = stage {
+                let a = (1.0 - (trip.t - disaster::INTRO + 0.5).max(0.0) / 0.5).clamp(0.0, 1.0);
+                crate::ui_text::draw_banner(&d.intro(k), field.x, field.y * 0.55, 80.0, ts * 1.5, Color::new(1.0, 0.9, 0.4, a), 0.55 * a);
+            }
+        }
         drawn
     }
 
@@ -383,6 +407,9 @@ impl Game {
             Job::Doctor => doctor::draw_ambulance(p, self.tank_size * 1.3, angle, trip.t),
             Job::Fire => fire::draw_firetruck(p, self.tank_size * 1.3, angle, trip.t),
             Job::Police => police::draw_police_car(p, self.tank_size * 1.3, angle, trip.t),
+            // «Беда»: уезжает пожарная, возвращается полиция.
+            Job::Disaster if matches!(trip.phase, Phase::Launch) => fire::draw_firetruck(p, self.tank_size * 1.3, angle, trip.t),
+            Job::Disaster => police::draw_police_car(p, self.tank_size * 1.3, angle, trip.t),
             Job::Rocket => draw_rocket(p, self.tank_size * 1.4, angle, player_color(self.child), trip.t),
         }
     }
