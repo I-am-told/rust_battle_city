@@ -33,6 +33,23 @@ pub enum Part {
 impl Part {
     pub const ALL: [Part; 9] = [Part::Head, Part::Arm, Part::Leg, Part::Belly, Part::Nose, Part::Tooth, Part::Ear, Part::Eye, Part::Throat];
 
+    /// Корни слов, которыми нельзя подсказывать этот ответ в вопросе и в
+    /// истории перед ним.
+    #[cfg(test)]
+    fn stems(self) -> &'static [&'static str] {
+        match self {
+            Part::Head => &["голов", "лоб", "лба", "лбу"],
+            Part::Arm => &["рук", "палец", "пальц", "ладон", "локот", "локт"],
+            Part::Leg => &["ног", "колен", "пятк", "ступн"],
+            Part::Belly => &["живот"],
+            Part::Nose => &["нос"],
+            Part::Tooth => &["зуб"],
+            Part::Ear => &["ухо", "уха", "уши", "ушк"],
+            Part::Eye => &["глаз"],
+            Part::Throat => &["горл"],
+        }
+    }
+
     pub fn word(self) -> &'static str {
         match self {
             Part::Head => "голова",
@@ -879,4 +896,40 @@ pub fn draw_hospital(field: Vec2, ts: f32) {
         j += 1;
     }
     draw_rectangle(0.0, floor - ts * 0.15, field.x, ts * 0.15, Color::new(0.2, 0.4, 0.42, 1.0));
+}
+
+/// «Загадка» для «Что болит?» у случая без истории: что видно и слышно,
+/// но без названия больного места.
+pub fn riddle(case: usize) -> Option<&'static str> {
+    match case {
+        13 => Some("Девочка плохо слышит, ей больно."),
+        16 => Some("Девочка всё время чихает: апчхи!"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Перед «Что болит?» ответ нигде не называется: ни в истории, ни в
+    /// загадке. И у каждого такого случая есть одно или другое.
+    #[test]
+    fn question_does_not_name_answer() {
+        for (i, c) in CASES.iter().enumerate() {
+            let Some(part) = c.part else { continue };
+            let mut texts: Vec<&str> = Vec::new();
+            if let Some(k) = super::super::story::for_case(i) {
+                texts.extend(super::super::story::STORIES[k].frames.iter().map(|f| f.0));
+            } else {
+                texts.push(riddle(i).unwrap_or_else(|| panic!("случай {i} «{}»: ни истории, ни загадки", c.text)));
+            }
+            for t in texts {
+                let low = t.to_lowercase();
+                for st in part.stems() {
+                    assert!(!low.contains(st), "случай {i}: «{t}» подсказывает ответ «{}»", part.word());
+                }
+            }
+        }
+    }
 }

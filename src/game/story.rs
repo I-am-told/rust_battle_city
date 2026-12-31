@@ -115,32 +115,32 @@ pub struct Story {
 /// причина не в поступке (температура, ухо, насморк) или слишком серьёзно
 /// для истории (человек не отвечает, не дышит).
 pub const STORIES: [Story; 27] = [
-    Story { case: 30, frames: [("Мальчик помыл руки и не вытер их", Scene::WetHands), ("Сунул мокрую руку в розетку — его ударило током!", Scene::Socket)] },
-    Story { case: 31, frames: [("Мальчик сел в машину и не пристегнулся", Scene::NoBelt), ("Машина резко затормозила — он ударился лбом", Scene::Brake)] },
-    Story { case: 9, frames: [("Девочка побежала через дорогу не по зебре", Scene::RunRoad), ("Машина бибикнула, девочка упала и разбила коленку", Scene::Fall)] },
-    Story { case: 2, frames: [("Мальчик потянулся к горячему чайнику", Scene::Kettle), ("И обжёг руку", Scene::Burn)] },
-    Story { case: 8, frames: [("Мальчик нашёл в лесу незнакомые ягоды", Scene::Berries), ("Съел их — заболел живот", Scene::Belly)] },
-    Story { case: 12, frames: [("Мальчик долго играл на солнце без панамки", Scene::Sun), ("Закружилась голова", Scene::Dizzy)] },
-    Story { case: 23, frames: [("Мальчик весь день смотрел в планшет", Scene::Tablet), ("Заболели глаза", Scene::Eyes)] },
+    Story { case: 30, frames: [("Мальчик помылся и не вытерся", Scene::WetHands), ("Полез мокрый к розетке — его ударило током!", Scene::Socket)] },
+    Story { case: 31, frames: [("Мальчик сел в машину и не пристегнулся", Scene::NoBelt), ("Машина резко затормозила — он ударился", Scene::Brake)] },
+    Story { case: 9, frames: [("Девочка побежала через дорогу не по зебре", Scene::RunRoad), ("Машина бибикнула, девочка испугалась и упала", Scene::Fall)] },
+    Story { case: 2, frames: [("Мальчик потянулся к горячему чайнику", Scene::Kettle), ("И обжёгся", Scene::Burn)] },
+    Story { case: 8, frames: [("Мальчик нашёл в лесу незнакомые ягоды", Scene::Berries), ("Съел их — стало плохо, тошнит", Scene::Belly)] },
+    Story { case: 12, frames: [("Мальчик долго играл на солнце без панамки", Scene::Sun), ("Стало плохо, всё кружится", Scene::Dizzy)] },
+    Story { case: 23, frames: [("Мальчик весь день смотрел в планшет", Scene::Tablet), ("Стало больно смотреть", Scene::Eyes)] },
     Story { case: 18, frames: [("Девочка погладила чужую собаку без спроса", Scene::Dog), ("Собака испугалась и укусила", Scene::Bite)] },
-    Story { case: 17, frames: [("Мальчик съел много мороженого", Scene::IceCream), ("Заболело горло", Scene::Throat)] },
-    Story { case: 0, frames: [("Мальчик взял острый нож без спроса", Scene::Knife), ("И порезал палец", Scene::Cut)] },
-    Story { case: 1, frames: [("Девочка бегала по дому и не смотрела вперёд", Scene::RunHome), ("Ударилась лбом о дверь", Scene::DoorBump)] },
-    Story { case: 3, frames: [("Девочка ковыряла в носу", Scene::PickNose), ("Пошла кровь из носа", Scene::NoseBleed)] },
-    Story { case: 4, frames: [("Мальчик бегал босиком по старым доскам", Scene::Boards), ("И занозил ногу", Scene::Splinter)] },
-    Story { case: 5, frames: [("Девочка ела много конфет и не чистила зубы", Scene::Sweets), ("Заболел зуб", Scene::Toothache)] },
-    Story { case: 7, frames: [("Девочка махала руками на пчелу", Scene::WaveBee), ("Пчела испугалась и ужалила", Scene::Sting)] },
-    Story { case: 14, frames: [("Мальчики кидались песком", Scene::SandThrow), ("Песок попал мальчику в глаз", Scene::SandEye)] },
-    Story { case: 15, frames: [("Мальчик прыгнул с высокой лавочки", Scene::Bench), ("И подвернул ногу", Scene::Ankle)] },
-    Story { case: 19, frames: [("Мальчик играл с дверью", Scene::DoorPlay), ("Дверь закрылась и прищемила палец", Scene::Pinch)] },
-    Story { case: 20, frames: [("Девочка полезла на шкаф по стулу", Scene::Climb), ("Упала — на коленке синяк", Scene::Bruise)] },
-    Story { case: 21, frames: [("Мальчик тёр глаза мыльными руками", Scene::SoapHands), ("Мыло попало в глаз — щиплет", Scene::SoapEye)] },
+    Story { case: 17, frames: [("Мальчик съел много мороженого", Scene::IceCream), ("Стало больно глотать", Scene::Throat)] },
+    Story { case: 0, frames: [("Мальчик взял острый нож без спроса", Scene::Knife), ("И порезался", Scene::Cut)] },
+    Story { case: 1, frames: [("Девочка бегала по дому и не смотрела вперёд", Scene::RunHome), ("Бум! Ударилась о дверь", Scene::DoorBump)] },
+    Story { case: 3, frames: [("Девочка ковыряла пальчиком, где нельзя", Scene::PickNose), ("Ой, пошла кровь!", Scene::NoseBleed)] },
+    Story { case: 4, frames: [("Мальчик бегал босиком по старым доскам", Scene::Boards), ("И занозился", Scene::Splinter)] },
+    Story { case: 5, frames: [("Девочка ела много конфет и забывала про щётку", Scene::Sweets), ("Ой, как больно жевать!", Scene::Toothache)] },
+    Story { case: 7, frames: [("Девочка отмахивалась от пчелы", Scene::WaveBee), ("Пчела испугалась и ужалила", Scene::Sting)] },
+    Story { case: 14, frames: [("Мальчики кидались песком", Scene::SandThrow), ("Песок попал мальчику в лицо — щиплет!", Scene::SandEye)] },
+    Story { case: 15, frames: [("Мальчик прыгнул с высокой лавочки", Scene::Bench), ("Приземлился неудачно — ой!", Scene::Ankle)] },
+    Story { case: 19, frames: [("Мальчик играл с дверью", Scene::DoorPlay), ("Дверь закрылась — прищемило!", Scene::Pinch)] },
+    Story { case: 20, frames: [("Девочка полезла на шкаф по стулу", Scene::Climb), ("Упала — будет синяк", Scene::Bruise)] },
+    Story { case: 21, frames: [("Мальчик умывался с мылом и тёрся", Scene::SoapHands), ("Мыло попало куда не надо — щиплет!", Scene::SoapEye)] },
     Story { case: 22, frames: [("Девочка вечером гуляла у речки, там комары", Scene::River), ("Комар укусил — чешется", Scene::Mosquito)] },
     Story { case: 24, frames: [("Девочка пошла гулять зимой без шапки и варежек", Scene::Winter), ("И замёрзла", Scene::Frozen)] },
-    Story { case: 25, frames: [("Мальчик долго-долго крутился на карусели", Scene::Carousel), ("Закружилась голова", Scene::Spin)] },
-    Story { case: 26, frames: [("Девочка бегала там, где разбитое стекло", Scene::Glass), ("И порезала коленку", Scene::KneeCut)] },
+    Story { case: 25, frames: [("Мальчик долго-долго крутился на карусели", Scene::Carousel), ("Всё вокруг кружится!", Scene::Spin)] },
+    Story { case: 26, frames: [("Девочка бегала там, где разбитое стекло", Scene::Glass), ("Упала и порезалась", Scene::KneeCut)] },
     Story { case: 27, frames: [("Мальчик взял монетку в рот", Scene::CoinMouth), ("И проглотил её!", Scene::Swallow)] },
-    Story { case: 28, frames: [("Девочка встала ногами на качели", Scene::Swing), ("Упала, ударилась — шатается зуб", Scene::ToothHit)] },
+    Story { case: 28, frames: [("Девочка встала ногами на качели", Scene::Swing), ("Упала и ударилась ртом", Scene::ToothHit)] },
     Story { case: 29, frames: [("Мальчик весь день загорал без крема", Scene::Sunbathe), ("Кожа покраснела — обгорел", Scene::Sunburn)] },
 ];
 
@@ -170,9 +170,6 @@ pub fn draw(i: usize, k: usize, t: f32, field: Vec2, ts: f32) {
     }
     draw_rectangle(ts * 2.0, pic.y + pic.h + ts * 0.8, field.x - ts * 4.0, ts * 4.2, Color::new(0.2, 0.22, 0.3, 0.9));
     caption(text, vec2(field.x / 2.0, pic.y + pic.h + ts * 2.9), field.x - ts * 6.0, 1.0);
-    if k == 1 {
-        caption("Что теперь делать?", vec2(field.x / 2.0, field.y - ts * 1.6), field.x - ts * 6.0, (t / 1.0).min(1.0));
-    }
 }
 
 const SKIN: Color = Color::new(0.98, 0.8, 0.65, 1.0);
