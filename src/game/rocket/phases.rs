@@ -442,16 +442,17 @@ impl Game {
         } else if ch.caught.is_none() {
             let car = (cc / ts).floor().as_ivec2();
             let speed = self.tuning.thief_speed;
-            // Угонщик — только по улицам (в скверы не заезжает).
+            // Угонщик и нарушитель — только по улицам (в скверы не заезжают).
             let hides = ch.town.layout.hide_cells();
             let road = |t: IVec2| free(t) && !hides.contains(&t);
             for k in 0..ch.thieves.len() {
                 if ch.thieves[k].caught.is_some() || ch.thieves[k].waiting {
                     continue;
                 }
-                if ch.crime == police::Crime::StolenCar {
+                if matches!(ch.crime, police::Crime::StolenCar | police::Crime::Speeder) {
                     let want = ch.stolen_want(k, w, h, car, &free);
-                    ch.thieves[k].m.step(want, speed * police::CAR_SPEED, dt, false, &road);
+                    let k_speed = if ch.crime == police::Crime::Speeder { police::SPEEDER_SPEED } else { police::CAR_SPEED };
+                    ch.thieves[k].m.step(want, speed * k_speed, dt, false, &road);
                 } else {
                     let want = ch.want(k, w, h, car, &free);
                     ch.thieves[k].m.step(want, speed, dt, false, &free);

@@ -29,6 +29,7 @@ mod jewelry;
 mod kindergarten;
 mod lost;
 pub mod signs;
+mod speeder;
 mod stolen;
 pub use controller::*;
 pub use findsign::*;
@@ -36,6 +37,7 @@ pub use jewelry::*;
 pub use signs::draw_road_sign;
 pub use kindergarten::*;
 pub use lost::*;
+pub use speeder::*;
 pub use stolen::*;
 
 /// Сюжет полицейского (по очереди, см. session.rs).
@@ -55,10 +57,12 @@ pub enum Crime {
     StolenCar,
     /// Сломался светофор — регулировщик (police/controller.rs).
     Controller,
+    /// Машина едет слишком быстро — догнать (police/speeder.rs).
+    Speeder,
 }
 
 impl Crime {
-    pub const ALL: [Crime; 7] = [Crime::Thief, Crime::Jewelry, Crime::Kindergarten, Crime::FindSign, Crime::Lost, Crime::StolenCar, Crime::Controller];
+    pub const ALL: [Crime; 8] = [Crime::Thief, Crime::Jewelry, Crime::Kindergarten, Crime::FindSign, Crime::Lost, Crime::StolenCar, Crime::Controller, Crime::Speeder];
 
     /// Свой вопрос после сюжета (номер в `QUESTIONS`) или `None` — любой.
     pub fn question(self) -> Option<usize> {
@@ -73,6 +77,8 @@ impl Crime {
             Crime::Lost => Some(4),
             // «Какой свет светофора — «стой»?»
             Crime::Controller => Some(0),
+            // «Где переходить дорогу?»
+            Crime::Speeder => Some(2),
         }
     }
 }
@@ -308,6 +314,18 @@ impl Chase {
                 ch.alarm = ALARM;
                 ch.thieves.push(Thief { m: Mover::new(at), caught: None, waiting: false });
                 ch.owner = Some(owner.as_vec2() + vec2(0.5, 0.5));
+                return ch;
+            }
+        }
+        // «Нарушитель скорости»: на улице подальше, погоня чуть дольше.
+        if crime == Crime::Speeder {
+            if let Some(at) = pick_road(w, h, car, &town, free, 8, 14) {
+                let mut ch = Self::with_thieves(w, h, car, time * 1.4, 0, town, free);
+                ch.left = time * 1.4;
+                ch.time = time * 1.4;
+                ch.crime = crime;
+                ch.alarm = ALARM;
+                ch.thieves.push(Thief { m: Mover::new(at), caught: None, waiting: false });
                 return ch;
             }
         }

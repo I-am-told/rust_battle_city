@@ -32,7 +32,8 @@ pub fn pick_road(w: i32, h: i32, car: IVec2, town: &fire::Town, free: &impl Fn(I
 impl Chase {
     /// Куда ехать угонщику `k`: только по улицам; полиция далеко —
     /// катается (прямо, на перекрёстке — куда-нибудь, но не назад),
-    /// близко — подальше от полиции.
+    /// близко — подальше от полиции. Нарушитель скорости — всегда
+    /// катается.
     pub fn stolen_want(&self, k: usize, w: i32, h: i32, car: IVec2, free: &impl Fn(IVec2) -> bool) -> Option<Direction> {
         let hides = self.town.layout.hide_cells();
         let road = |t: IVec2| free(t) && !hides.contains(&t);
@@ -45,7 +46,7 @@ impl Chase {
         if dirs.is_empty() {
             return None;
         }
-        if car_d > HIDE_FAR {
+        if car_d > HIDE_FAR || self.crime == Crime::Speeder {
             let ahead: Vec<Direction> = dirs.iter().copied().filter(|d| *d != m.dir.opposite()).collect();
             if ahead.contains(&m.dir) && rand::gen_range(0, 4) != 0 {
                 return Some(m.dir);

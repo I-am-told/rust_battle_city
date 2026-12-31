@@ -107,6 +107,8 @@ impl Game {
                         police::draw_stranger(th.m.pos(ts), ts * 2.6, now, th.caught.is_some());
                     } else if ch.crime == police::Crime::StolenCar {
                         police::draw_stolen_car(th.m.pos(ts), th.m.dir, ts, now, th.caught.is_some());
+                    } else if ch.crime == police::Crime::Speeder {
+                        police::draw_speeder(th.m.pos(ts), th.m.dir, ts, now, th.caught.is_some());
                     } else {
                         police::draw_thief(th.m.pos(ts), ts * 2.6, now, th.caught.is_some());
                     }
@@ -156,6 +158,8 @@ impl Game {
                     police::hint(if kg { "У детского сада незнакомец зовёт малыша! Скорее туда" } else { "Ограбили ювелирный магазин! Едь туда" }, field, ts);
                 } else if ch.alarm > 0.0 && ch.caught.is_none() && ch.crime == police::Crime::StolenCar {
                     police::hint("Угнали машину! Догони красную машину", field, ts);
+                } else if ch.alarm > 0.0 && ch.caught.is_none() && ch.crime == police::Crime::Speeder {
+                    police::hint("Жёлтая машина едет слишком быстро! Догони её", field, ts);
                 } else if ch.alarm > 0.0 && ch.caught.is_none() {
                     police::hint(if kg { "Незнакомец убегает — догони! Малыш у воспитательницы" } else { "Грабитель убегает — догони!" }, field, ts);
                 }
@@ -170,6 +174,8 @@ impl Game {
                         "Поймал грабителя!"
                     } else if ch.crime == police::Crime::StolenCar {
                         "Поймал угонщика! Машина вернётся хозяину"
+                    } else if ch.crime == police::Crime::Speeder {
+                        "Остановил! Водитель получил штраф"
                     } else if kg {
                         "Поймал! Малыш в безопасности"
                     } else if ch.thieves.len() > 1 {
