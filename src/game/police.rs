@@ -25,6 +25,7 @@ use super::town::{self, Ground, Lot};
 
 mod jewelry;
 mod kindergarten;
+pub mod signs;
 pub use jewelry::*;
 pub use kindergarten::*;
 
@@ -76,6 +77,15 @@ pub enum Pic {
     SignStop,
     SignHospital,
     SignNoEntry,
+    SignChildren,
+    SignBike,
+    SignWalk,
+    SignUnderpass,
+    SignBus,
+    SignMain,
+    SignYield,
+    SignNoTraffic,
+    SignRail,
     Playground,
     RoadPlay,
     Rails,
@@ -108,6 +118,15 @@ impl Pic {
             Pic::SignStop => "стоп",
             Pic::SignHospital => "больница",
             Pic::SignNoEntry => "въезд запрещён",
+            Pic::SignChildren => "осторожно, дети",
+            Pic::SignBike => "велодорожка",
+            Pic::SignWalk => "пешеходная дорожка",
+            Pic::SignUnderpass => "подземный переход",
+            Pic::SignBus => "остановка",
+            Pic::SignMain => "главная дорога",
+            Pic::SignYield => "уступи дорогу",
+            Pic::SignNoTraffic => "движение запрещено",
+            Pic::SignRail => "переезд",
             Pic::Playground => "на площадке",
             Pic::RoadPlay => "на дороге",
             Pic::Rails => "у рельсов",
@@ -121,7 +140,7 @@ impl Pic {
 }
 
 /// Вопросы полицейского: текст и ответы (первый — верный).
-pub const QUESTIONS: [(&str, [Pic; 4]); 16] = [
+pub const QUESTIONS: [(&str, [Pic; 4]); 26] = [
     ("Какой свет светофора — «стой»?", [Pic::Light(0), Pic::Light(1), Pic::Light(2), Pic::Light(3)]),
     ("Какой свет светофора — «иди»?", [Pic::Light(1), Pic::Light(0), Pic::Light(2), Pic::Light(3)]),
     ("Где переходить дорогу?", [Pic::Zebra, Pic::Cars, Pic::Running, Pic::Fire(Icon::Ball)]),
@@ -138,6 +157,17 @@ pub const QUESTIONS: [(&str, [Pic; 4]); 16] = [
     ("Как маленькому переходить дорогу?", [Pic::HoldHand, Pic::Running, Pic::Cars, Pic::Fire(Icon::Ball)]),
     ("Что есть у полицейского?", [Pic::Badge, Pic::Fire(Icon::Crown), Pic::Fire(Icon::Bow), Pic::Fire(Icon::Ball)]),
     ("Какая машина у полицейского?", [Pic::Fire(Icon::Police), Pic::Fire(Icon::Bus), Pic::Fire(Icon::Ambulance), Pic::Fire(Icon::FireTruck)]),
+    // Ещё знаки (в одном вопросе — знаки разной формы, см. `Shape`).
+    ("Где знак «Въезд запрещён»?", [Pic::SignNoEntry, Pic::SignMain, Pic::SignBus, Pic::SignChildren]),
+    ("Где знак «Осторожно, дети»?", [Pic::SignChildren, Pic::SignBike, Pic::SignStop, Pic::SignHospital]),
+    ("Где знак «Велосипедная дорожка»?", [Pic::SignBike, Pic::SignStop, Pic::SignMain, Pic::SignChildren]),
+    ("Где знак «Пешеходная дорожка»?", [Pic::SignWalk, Pic::SignNoEntry, Pic::SignMain, Pic::SignRail]),
+    ("Где знак «Подземный переход»?", [Pic::SignUnderpass, Pic::SignStop, Pic::SignBike, Pic::SignYield]),
+    ("Где знак «Остановка автобуса»?", [Pic::SignBus, Pic::SignNoTraffic, Pic::SignChildren, Pic::SignMain]),
+    ("Где знак «Главная дорога»?", [Pic::SignMain, Pic::SignStop, Pic::SignWalk, Pic::SignUnderpass]),
+    ("Где знак «Уступи дорогу»?", [Pic::SignYield, Pic::SignHospital, Pic::SignBike, Pic::SignNoEntry]),
+    ("Где знак «Движение запрещено»?", [Pic::SignNoTraffic, Pic::SignMain, Pic::SignCrossing, Pic::SignRail]),
+    ("Где знак «Железнодорожный переезд»?", [Pic::SignRail, Pic::SignBus, Pic::SignWalk, Pic::SignStop]),
 ];
 
 // ---------- Погоня ----------
@@ -472,42 +502,6 @@ pub fn draw_officer(c: Vec2, s: f32, happy: bool) {
     draw_circle(c.x + s * 0.07, c.y - s * 0.05, s * 0.025, Color::new(1.0, 0.85, 0.2, 1.0));
 }
 
-/// Дорожный знак: синий квадрат или красный круг/восьмиугольник.
-fn sign(c: Vec2, s: f32, kind: Pic) {
-    draw_line(c.x, c.y + s * 0.05, c.x, c.y + s * 0.35, s * 0.03, Color::new(0.6, 0.6, 0.65, 1.0));
-    let blue = Color::new(0.15, 0.35, 0.85, 1.0);
-    let red = Color::new(0.9, 0.12, 0.1, 1.0);
-    match kind {
-        Pic::SignCrossing => {
-            draw_rectangle(c.x - s * 0.2, c.y - s * 0.3, s * 0.4, s * 0.4, blue);
-            draw_triangle(vec2(c.x - s * 0.17, c.y + s * 0.07), vec2(c.x + s * 0.17, c.y + s * 0.07), vec2(c.x, c.y - s * 0.27), WHITE);
-            // Человечек и зебра.
-            draw_circle(c.x, c.y - s * 0.12, s * 0.025, BLACK);
-            draw_line(c.x, c.y - s * 0.09, c.x - s * 0.02, c.y - s * 0.01, s * 0.02, BLACK);
-            draw_line(c.x - s * 0.02, c.y - s * 0.01, c.x - s * 0.05, c.y + s * 0.03, s * 0.02, BLACK);
-            draw_line(c.x - s * 0.02, c.y - s * 0.01, c.x + s * 0.03, c.y + s * 0.03, s * 0.02, BLACK);
-            for k in 0..3 {
-                draw_rectangle(c.x - s * 0.1 + k as f32 * s * 0.07, c.y + s * 0.04, s * 0.04, s * 0.02, BLACK);
-            }
-        }
-        Pic::SignStop => {
-            draw_poly(c.x, c.y - s * 0.1, 8, s * 0.22, 22.5, red);
-            let d = measure_text_nice("STOP", None, (s * 0.13) as u16, 1.0);
-            draw_text_nice("STOP", c.x - d.width / 2.0, c.y - s * 0.06, s * 0.13, WHITE);
-        }
-        Pic::SignHospital => {
-            draw_rectangle(c.x - s * 0.2, c.y - s * 0.3, s * 0.4, s * 0.4, blue);
-            draw_rectangle(c.x - s * 0.14, c.y - s * 0.24, s * 0.28, s * 0.28, WHITE);
-            draw_rectangle(c.x - s * 0.03, c.y - s * 0.2, s * 0.06, s * 0.2, red);
-            draw_rectangle(c.x - s * 0.1, c.y - s * 0.13, s * 0.2, s * 0.06, red);
-        }
-        _ => {
-            draw_circle(c.x, c.y - s * 0.1, s * 0.22, red);
-            draw_rectangle(c.x - s * 0.15, c.y - s * 0.13, s * 0.3, s * 0.06, WHITE);
-        }
-    }
-}
-
 /// Ответ: картинка (центр `c`, размер `s`).
 pub fn draw_pic(pic: Pic, c: Vec2, s: f32, t: f32) {
     if let Pic::Fire(ic) = pic {
@@ -593,7 +587,7 @@ pub fn draw_pic(pic: Pic, c: Vec2, s: f32, t: f32) {
             draw_rectangle(c.x - s * 0.08, c.y - s * 0.36, s * 0.16, s * 0.1, WHITE);
             draw_circle(c.x, c.y - s * 0.38, s * 0.1, WHITE);
         }
-        Pic::SignCrossing | Pic::SignStop | Pic::SignHospital | Pic::SignNoEntry => sign(c, s, pic),
+        Pic::SignCrossing | Pic::SignStop | Pic::SignHospital | Pic::SignNoEntry | Pic::SignChildren | Pic::SignBike | Pic::SignWalk | Pic::SignUnderpass | Pic::SignBus | Pic::SignMain | Pic::SignYield | Pic::SignNoTraffic | Pic::SignRail => signs::sign(c, s, pic),
         Pic::Playground => {
             draw_rectangle(c.x - s * 0.3, c.y - s * 0.2, s * 0.6, s * 0.42, Color::new(0.45, 0.75, 0.4, 1.0));
             draw_triangle(c + vec2(-s * 0.25, s * 0.15), c + vec2(-s * 0.05, s * 0.15), c + vec2(-s * 0.05, -s * 0.12), Color::new(0.95, 0.4, 0.3, 1.0));
@@ -646,7 +640,7 @@ pub fn draw_pic(pic: Pic, c: Vec2, s: f32, t: f32) {
 
 /// Подпись снизу в пузыре (у знаков подписи нет — иначе это подсказка).
 pub fn pic_caption(pic: Pic, c: Vec2, width: f32, alpha: f32) {
-    if matches!(pic, Pic::SignCrossing | Pic::SignStop | Pic::SignHospital | Pic::SignNoEntry) {
+    if pic.is_sign() {
         return;
     }
     caption(pic.word(), c, width, alpha);
