@@ -80,6 +80,12 @@ impl Game {
                     let m = g.center() + vec2(0.0, ts * 0.35);
                     draw_rectangle(m.x - ts * 1.2, m.y - ts * 0.55, ts * 2.4, ts * 1.1, Color::new(0.95, 0.95, 1.0, 0.95));
                     doctor::draw_kid(m, ts * 2.2, call.girl, -1, std::f32::consts::FRAC_PI_2, false, Color::new(0.95, 0.5, 0.2, 1.0), Color::new(0.98, 0.8, 0.65, 1.0));
+                    // Ураган: рядом сломанная ветка.
+                    if trip.disaster == Some(disaster::Disaster::Hurricane) {
+                        let b = m + vec2(ts * 1.4, ts * 0.2);
+                        draw_line(b.x - ts * 0.5, b.y + ts * 0.2, b.x + ts * 0.5, b.y - ts * 0.2, ts * 0.14, Color::new(0.5, 0.33, 0.18, 1.0));
+                        draw_circle(b.x + ts * 0.55, b.y - ts * 0.25, ts * 0.25, Color::new(0.35, 0.6, 0.3, 1.0));
+                    }
                     // Наводнение: замёрз — укрыт клетчатым пледом.
                     if trip.disaster == Some(disaster::Disaster::Flood) {
                         let (x0, y0) = (m.x - ts * 0.55, m.y - ts * 0.45);
@@ -401,6 +407,13 @@ impl Game {
         if shaking {
             set_camera(&super::super::hud::game_camera(ts, self.map.width, self.map.height));
         }
+        // Ураган: у пожарного дует ветер, летят листья (к концу стихает).
+        if let (Some(d), Phase::Fire(_)) = (trip.disaster, &trip.phase) {
+            let wind = d.wind();
+            if trip.t < wind {
+                disaster::draw_wind(field, ts, get_time() as f32, (wind - trip.t) / 2.0);
+            }
+        }
         // «Беда»: в начале каждого дела — кем ты теперь.
         if let (Some(d), true) = (trip.disaster, trip.t < disaster::INTRO) {
             let stage = match trip.phase {
@@ -411,7 +424,9 @@ impl Game {
             };
             if let Some(k) = stage {
                 let a = (1.0 - (trip.t - disaster::INTRO + 0.5).max(0.0) / 0.5).clamp(0.0, 1.0);
-                crate::ui_text::draw_banner(&d.intro(k), field.x, field.y * 0.55, 80.0, ts * 1.5, Color::new(1.0, 0.9, 0.4, a), 0.55 * a);
+                for (i, line) in d.intro(k).iter().enumerate() {
+                    crate::ui_text::draw_banner(line, field.x, field.y * 0.66 + i as f32 * 92.0, 80.0, ts * 1.5, Color::new(1.0, 0.9, 0.4, a), 0.55 * a);
+                }
             }
         }
         drawn

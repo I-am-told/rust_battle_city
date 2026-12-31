@@ -8,8 +8,7 @@
 //! т. п., врач отвозит в больницу. Бедствия идут по очереди (колода
 //! `session.disasters`).
 //!
-//! Сделаны «Большой пожар», «Землетрясение» и «Наводнение»; ураган —
-//! следующий шаг.
+//! Бедствия: большой пожар, землетрясение, наводнение, ураган.
 
 use macroquad::prelude::*;
 use super::fire::{self, Scene, Town};
@@ -29,6 +28,10 @@ pub enum Disaster {
     /// замёрзшего (укрыт пледом) в больницу, полиция забирает семью с
     /// крыши и отвозит в безопасное место.
     Flood,
+    /// Дует ветер, летят листья, на дорогах упавшие деревья. Пожарный
+    /// оттаскивает деревья, врач везёт ушибленного веткой в больницу,
+    /// полицейский регулирует перекрёсток, где ураган выключил светофор.
+    Hurricane,
 }
 
 /// Что делает полицейский в «Беде».
@@ -40,10 +43,12 @@ pub enum PoliceJob {
     Lost,
     /// Забрать семью с крыши и отвезти в безопасное место.
     Roof,
+    /// Регулировщик на перекрёстке без светофора.
+    Controller,
 }
 
 impl Disaster {
-    pub const ALL: [Disaster; 3] = [Disaster::BigFire, Disaster::Earthquake, Disaster::Flood];
+    pub const ALL: [Disaster; 4] = [Disaster::BigFire, Disaster::Earthquake, Disaster::Flood, Disaster::Hurricane];
 
     /// Название (в начале выезда).
     pub fn name(self) -> &'static str {
@@ -51,6 +56,7 @@ impl Disaster {
             Disaster::BigFire => "Большой пожар!",
             Disaster::Earthquake => "Землетрясение!",
             Disaster::Flood => "Наводнение!",
+            Disaster::Hurricane => "Ураган!",
         }
     }
 
@@ -60,6 +66,7 @@ impl Disaster {
             Disaster::BigFire => PoliceJob::Cones,
             Disaster::Earthquake => PoliceJob::Lost,
             Disaster::Flood => PoliceJob::Roof,
+            Disaster::Hurricane => PoliceJob::Controller,
         }
     }
 
@@ -83,7 +90,20 @@ impl Disaster {
             town.pending = 0;
             town.flood = Some(fire::Flood::place(&town.layout));
         }
+        if self == Disaster::Hurricane {
+            // Пожаров нет — упавшие деревья на дорогах.
+            for h in town.houses.iter_mut() {
+                h.fire = 0.0;
+            }
+            town.pending = 0;
+            town.flood = Some(fire::Flood::place_trees(&town.layout));
+        }
         town
+    }
+
+    /// Ураган: ветер и листья у пожарного (сколько секунд).
+    pub fn wind(self) -> f32 {
+        if self == Disaster::Hurricane { 8.0 } else { 0.0 }
     }
 
     /// Землетрясение: экран трясётся в начале (сколько секунд).
@@ -94,16 +114,18 @@ impl Disaster {
     /// Какой пожар у пожарного.
     pub fn fire_scene(self) -> Scene {
         match self {
-            Disaster::BigFire | Disaster::Earthquake | Disaster::Flood => Scene::Houses,
+            Disaster::BigFire | Disaster::Earthquake | Disaster::Flood | Disaster::Hurricane => Scene::Houses,
         }
     }
 
-    /// Надпись в начале дела: 0 — пожарный, 1 — врач, 2 — полицейский.
-    pub fn intro(self, stage: usize) -> String {
+    /// Надпись в начале дела (строки): 0 — пожарный, 1 — врач, 2 —
+    /// полицейский. У пожарного сначала само бедствие, ниже — «Ты —
+    /// пожарный».
+    pub fn intro(self, stage: usize) -> Vec<&'static str> {
         match stage {
-            0 => format!("{} Ты — пожарный", self.name()),
-            1 => "Теперь ты врач!".to_string(),
-            _ => "Теперь ты полицейский!".to_string(),
+            0 => vec![self.name(), "Ты — пожарный"],
+            1 => vec!["Теперь ты врач!"],
+            _ => vec!["Теперь ты полицейский!"],
         }
     }
 }
@@ -147,6 +169,27 @@ pub fn doctor_target(town: &Town) -> usize {
         .unwrap_or(0)
 }
 
+/// Ветер: летящие листья и полоски ветра поверх поля, к концу `left`
+/// стихает (`t` — время).
+pub fn draw_wind(field: Vec2, ts: f32, t: f32, k: f32) {
+    let k = k.clamp(0.0, 1.0);
+    for i in 0..26 {
+        let seed = i as f32 * 7.31;
+        let x = ((t * (0.35 + (i % 5) as f32 * 0.05) + seed * 0.13).fract()) * (field.x + ts * 4.0) - ts * 2.0;
+        let y = ((seed * 0.37).fract() * field.y) + (t * 3.0 + seed).sin() * ts * 0.8;
+        let a = t * 6.0 + seed;
+        let col = if i % 3 == 0 { Color::new(0.85, 0.6, 0.2, 0.9 * k) } else { Color::new(0.45, 0.65, 0.3, 0.9 * k) };
+        let d = vec2(a.cos(), a.sin()) * ts * 0.45;
+        draw_triangle(vec2(x, y) - d, vec2(x, y) + d, vec2(x, y) + vec2(-d.y, d.x) * 0.6, col);
+    }
+    for i in 0..6 {
+        let seed = i as f32 * 3.7;
+        let x = ((t * 0.8 + seed * 0.21).fract()) * (field.x + ts * 8.0) - ts * 4.0;
+        let y = (seed * 0.41).fract() * field.y;
+        draw_line(x, y, x + ts * 3.0, y, ts * 0.06, Color::new(1.0, 1.0, 1.0, 0.35 * k));
+    }
+}
+
 /// Значок бонуса: огонёк, красный крест и значок полиции вместе.
 pub fn draw_icon(c: Vec2, s: f32, t: f32) {
     fire::draw_fire_icon(c + vec2(0.0, -s * 0.2), s * 0.55, t);
@@ -178,7 +221,12 @@ mod tests {
             let w = Disaster::Flood.town(60.0);
             assert!(w.houses.iter().all(|h| h.fire <= 0.0));
             assert_eq!(w.pending, 0);
-            assert!(w.flood.as_ref().is_some_and(|f| !f.dry()));
+            assert!(w.flood.as_ref().is_some_and(|f| !f.dry() && !f.trees));
+            // Ураган: ни одного пожара, на дорогах деревья.
+            let u = Disaster::Hurricane.town(60.0);
+            assert!(u.houses.iter().all(|h| h.fire <= 0.0));
+            assert!(u.flood.as_ref().is_some_and(|f| !f.dry() && f.trees));
+            assert_eq!(Disaster::Hurricane.police(), PoliceJob::Controller);
             assert_eq!(Disaster::Earthquake.police(), PoliceJob::Lost);
         }
     }

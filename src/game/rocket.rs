@@ -574,6 +574,15 @@ impl Game {
                     let time = self.tuning.police_time;
                     let ch = match trip.disaster.map(|d| d.police()) {
                         Some(disaster::PoliceJob::Lost) => Chase::new(w, h, car, time, call.town, &free, police::Crime::Lost),
+                        Some(disaster::PoliceJob::Controller) => {
+                            // Ураган выключил светофор: машинки стоят у
+                            // перекрёстка, остальные светофоры горят.
+                            let ch = Chase::new(w, h, car, time, call.town, &free, police::Crime::Controller);
+                            if ch.ctrl.is_some() {
+                                trip.traffic = Some(Traffic::lights_only(&ch.town.layout));
+                            }
+                            ch
+                        }
                         Some(disaster::PoliceJob::Roof) => match police::Lost::place_roof(w, h, car, &call.town, &free) {
                             Some(l) => {
                                 let mut ch = Chase::with_thieves(w, h, car, time * 2.0, 0, call.town, &free);

@@ -2,6 +2,10 @@
 //! Пожарная машина их откачивает: подъехал к луже и держи «выстрел» —
 //! шланг тянется к луже, она уменьшается и пропадает. Все лужи откачаны —
 //! готово. Пожаров нет.
+//!
+//! Ураган — то же самое, только вместо луж на дорогах лежат упавшие
+//! деревья (`trees`): подъехал, держи «выстрел» — машина тросом
+//! оттаскивает дерево, оно становится меньше и пропадает.
 
 use super::*;
 
@@ -19,6 +23,8 @@ pub struct Puddle {
     pub left: f32,
     /// Форма: случайные «кляксы» вокруг середины.
     blobs: Vec<(Vec2, f32)>,
+    /// Упавшее дерево: куда лежит ствол (поперёк улицы).
+    pub dir: Vec2,
 }
 
 impl Puddle {
@@ -32,12 +38,23 @@ pub struct Flood {
     pub puddles: Vec<Puddle>,
     /// Сейчас качаем лужу (номер).
     pub pumping: Option<usize>,
+    /// Ураган: это упавшие деревья, а не лужи.
+    pub trees: bool,
 }
 
 impl Flood {
     /// Лужи на улицах (крупные клетки дорог), подальше от середины и друг
     /// от друга. Мест нет — меньше луж (хотя бы одна).
     pub fn place(layout: &town::Layout) -> Self {
+        Self::place_n(layout, PUDDLES, false)
+    }
+
+    /// Ураган: три упавших дерева на улицах (ствол поперёк улицы).
+    pub fn place_trees(layout: &town::Layout) -> Self {
+        Self::place_n(layout, 3, true)
+    }
+
+    fn place_n(layout: &town::Layout, n: usize, trees: bool) -> Self {
         let mut roads: Vec<IVec2> = (0..town::GRID * town::GRID)
             .map(|i| ivec2(i % town::GRID, i / town::GRID))
             .filter(|c| layout.road(*c) && (*c - town::START).abs().element_sum() >= 3)
@@ -47,16 +64,19 @@ impl Flood {
         }
         let mut puddles: Vec<Puddle> = Vec::new();
         for c in roads {
-            if puddles.len() == PUDDLES {
+            if puddles.len() == n {
                 break;
             }
             let m = (c * town::CELL).as_vec2() + vec2(1.0, 1.0);
             if puddles.iter().all(|p| (p.c - m).length() >= 6.0) {
                 let blobs = (0..5).map(|_| (vec2(rand::gen_range(-0.5, 0.5), rand::gen_range(-0.5, 0.5)), rand::gen_range(0.55, 0.8))).collect();
-                puddles.push(Puddle { c: m, left: 1.0, blobs });
+                // Улица вдоль x — ствол лежит вдоль y, и наоборот.
+                let along_x = layout.road(c + ivec2(1, 0)) || layout.road(c - ivec2(1, 0));
+                let dir = if along_x { vec2(0.25, 1.0).normalize() } else { vec2(1.0, 0.25).normalize() };
+                puddles.push(Puddle { c: m, left: 1.0, blobs, dir });
             }
         }
-        Self { puddles, pumping: None }
+        Self { puddles, pumping: None, trees }
     }
 
     /// Все откачаны.
@@ -93,8 +113,14 @@ impl Flood {
     }
 }
 
-/// Лужи: голубые кляксы с рябью.
+/// Лужи: голубые кляксы с рябью (ураган — упавшие деревья).
 pub fn draw_puddles(f: &Flood, ts: f32, t: f32) {
+    if f.trees {
+        for p in &f.puddles {
+            draw_fallen_tree(p, ts);
+        }
+        return;
+    }
     for (k, p) in f.puddles.iter().enumerate() {
         let r = p.radius();
         let c = p.c * ts;
@@ -111,10 +137,37 @@ pub fn draw_puddles(f: &Flood, ts: f32, t: f32) {
     }
 }
 
-/// Шланг от машины (`car` — центр, пиксели) к луже, которую качаем.
+/// Упавшее дерево: ствол поперёк улицы, с одной стороны крона, с другой
+/// корни; оттаскивают — становится меньше.
+fn draw_fallen_tree(p: &Puddle, ts: f32) {
+    let k = p.left.max(0.2);
+    let c = p.c * ts;
+    let half = p.dir * ts * 1.5 * k;
+    let (a, b) = (c - half, c + half);
+    draw_circle(c.x + ts * 0.1, c.y + ts * 0.15, ts * 0.9 * k, Color::new(0.0, 0.0, 0.0, 0.12));
+    draw_line(a.x, a.y, b.x, b.y, ts * 0.38 * k, Color::new(0.5, 0.33, 0.18, 1.0));
+    // Корни.
+    for s in [-1.0f32, 0.0, 1.0] {
+        let side = vec2(-p.dir.y, p.dir.x) * s * ts * 0.25 * k;
+        let r = a - p.dir * ts * 0.3 * k + side;
+        draw_line(a.x, a.y, r.x, r.y, ts * 0.1 * k, Color::new(0.4, 0.26, 0.14, 1.0));
+    }
+    // Крона.
+    for (o, r) in [(0.0f32, 0.7f32), (0.35, 0.5), (-0.35, 0.5)] {
+        let q = b + vec2(-p.dir.y, p.dir.x) * o * ts * k + p.dir * ts * 0.2 * k;
+        draw_circle(q.x, q.y, ts * r * k, Color::new(0.3, 0.55, 0.3, 1.0));
+    }
+}
+
+/// Шланг (у урагана — трос) от машины (`car` — центр, пиксели) к луже или
+/// дереву, которые сейчас убираем.
 pub fn draw_hose(f: &Flood, car: Vec2, ts: f32, t: f32) {
     if let Some(p) = f.pumping.and_then(|i| f.puddles.get(i)) {
         let c = p.c * ts;
+        if f.trees {
+            draw_line(car.x, car.y, c.x, c.y, ts * 0.1, Color::new(0.25, 0.25, 0.28, 1.0));
+            return;
+        }
         draw_line(car.x, car.y, c.x, c.y, ts * 0.22, Color::new(0.85, 0.75, 0.2, 1.0));
         // Пузырьки вдоль шланга — вода бежит в машину.
         for k in 0..4 {

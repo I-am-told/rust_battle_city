@@ -92,7 +92,11 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
         bar(b.hp, b.rect(ts), ts);
     }
     if let Some(f) = town.flood.as_ref().filter(|f| !f.dry()) {
-        let m = format!("Откачай лужи: подъедь и держи выстрел. Осталось: {}", f.puddles.len());
+        let m = if f.trees {
+            format!("Убери деревья: подъедь и держи выстрел. Осталось: {}", f.puddles.len())
+        } else {
+            format!("Откачай лужи: подъедь и держи выстрел. Осталось: {}", f.puddles.len())
+        };
         banner(&m, field, ts, Color::new(0.6, 0.85, 1.0, 1.0));
     }
     let bins_left = town.bins.iter().filter(|b| b.fire > 0.0).count();
@@ -162,7 +166,9 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
     if town.done.is_some() {
         let lost = town.burnt();
         let car_lost = town.car.as_ref().is_some_and(|c| c.burnt.is_some());
-        let msg = if town.flood.is_some() && !town.helped {
+        let msg = if town.flood.as_ref().is_some_and(|f| f.trees) && !town.helped {
+            "Дороги свободны! Молодец!".to_string()
+        } else if town.flood.is_some() && !town.helped {
             "Откачал всю воду! Молодец!".to_string()
         } else if town.helped {
             "Приехала подмога!".to_string()
