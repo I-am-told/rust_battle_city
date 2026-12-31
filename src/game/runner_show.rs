@@ -35,7 +35,7 @@ use crate::map::Tile;
 use crate::sound::Sfx;
 use crate::ui_text::{draw_text_nice, measure_text_nice};
 use super::show::Show;
-use super::wallet;
+use super::{session, wallet};
 use super::bee::{draw_bee, Bee};
 use super::fish::{draw_fish, Fish};
 use super::cheese::{draw_cheese, Cheese};
@@ -74,10 +74,21 @@ pub enum Animal {
     Fish,
 }
 
+/// Сколько разных зверят на колесе.
+pub const ANIMALS: usize = 7;
+
+/// Зверёк номер `i` (по кругу, как на колесе).
+fn animal(i: usize) -> Animal {
+    [Animal::Cat, Animal::Mouse, Animal::Hedgehog, Animal::Duckling, Animal::CheeseMouse, Animal::Bee, Animal::Fish][i % ANIMALS]
+}
+
 /// Зверёк в секторе `k` колеса.
 fn sector_animal(k: usize) -> Animal {
-    [Animal::Cat, Animal::Mouse, Animal::Hedgehog, Animal::Duckling, Animal::CheeseMouse, Animal::Bee, Animal::Fish][k % 7]
+    animal(k)
 }
+
+/// Колесо под конец «доползает» с этой скоростью до нужного зверька.
+const CREEP: f32 = 1.2;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Stage {
@@ -103,6 +114,25 @@ struct Wheel {
 }
 
 impl Wheel {
+    /// Кадр торможения (угол уже повёрнут на `speed * dt`): тормозит как
+    /// обычно, под конец доползает до сектора со зверьком `want` и плавно
+    /// встаёт на нём. Вернуть: остановилось.
+    fn brake_to(&mut self, want: Animal, dt: f32) -> bool {
+        let k = self.under_pointer();
+        if self.speed > CREEP {
+            self.speed = (self.speed * (-self.brake * dt).exp()).max(CREEP);
+        } else if sector_animal(k) != want {
+            self.speed = CREEP;
+        } else {
+            // Нужный сектор: встать, не доезжая его края.
+            let width = std::f32::consts::TAU / SECTORS as f32;
+            let a = (-std::f32::consts::FRAC_PI_2 - self.angle).rem_euclid(std::f32::consts::TAU);
+            let left = a - k as f32 * width - width * 0.2;
+            self.speed = if left <= 0.01 { 0.0 } else { (self.speed - self.speed * self.speed / (2.0 * left) * dt).max(0.0) };
+        }
+        self.speed <= 0.0
+    }
+
     /// Сектор под стрелкой (стрелка сверху).
     fn under_pointer(&self) -> usize {
         let a = (-std::f32::consts::FRAC_PI_2 - self.angle).rem_euclid(std::f32::consts::TAU);
@@ -341,11 +371,12 @@ impl Game {
                 }
             }
             Stage::Stop => {
-                w.speed *= (-w.brake * dt).exp();
-                if w.speed < 0.6 {
-                    w.speed = (w.speed - dt * 0.8).max(0.0);
-                }
-                if w.speed <= 0.0 {
+                // Очерёдность: пока не выпадут все зверята, тот же не
+                // выпадает. Колесо тормозит как обычно, а под конец медленно
+                // доползает до зверька по очереди и останавливается на нём.
+                let want = animal(session::with(|s| s.animals.peek()));
+                if w.brake_to(want, dt) {
+                    session::with(|s| s.animals.take());
                     w.stage = Stage::Result(sector_animal(w.under_pointer()), 0.0);
                 }
             }
@@ -966,5 +997,45 @@ impl Game {
         set_camera(&m);
         draw();
         set_camera(&cam);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Колесо всегда встаёт на зверька по очереди, откуда бы ни
+    /// тормозило, и встаёт внутри его сектора.
+    #[test]
+    fn wheel_stops_on_wanted_animal() {
+        for i in 0..200 {
+            let want = animal(i % ANIMALS);
+            let mut w = Wheel { angle: rand::gen_range(0.0, std::f32::consts::TAU), speed: rand::gen_range(8.0, 11.0), brake: rand::gen_range(0.9, 1.3), stage: Stage::Stop, t: 0.0 };
+            let dt = 1.0 / 60.0;
+            let mut t = 0.0;
+            loop {
+                w.angle += w.speed * dt;
+                if w.brake_to(want, dt) {
+                    break;
+                }
+                t += dt;
+                assert!(t < 20.0, "колесо не остановилось");
+            }
+            assert_eq!(sector_animal(w.under_pointer()), want);
+        }
+    }
+
+    /// Колода зверят: за круг — все по разу.
+    #[test]
+    fn animals_all_before_repeat() {
+        let mut d = session::Deck::new(ANIMALS);
+        let mut last = None;
+        for _ in 0..5 {
+            let mut got: Vec<usize> = (0..ANIMALS).map(|_| d.take()).collect();
+            assert_ne!(Some(got[0]), last, "подряд один и тот же");
+            last = got.last().copied();
+            got.sort();
+            assert_eq!(got, (0..ANIMALS).collect::<Vec<_>>());
+        }
     }
 }

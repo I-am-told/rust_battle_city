@@ -5,7 +5,8 @@
 //! - «колоды» для очерёдности: поездки (ракета, врач, пожарный,
 //!   полицейский), миры ракеты (космос, небо, море, под землёй) и виды
 //!   планет идут по кругу в случайном порядке, и одно и то же не бывает
-//!   два раза подряд (даже на стыке кругов).
+//!   два раза подряд (даже на стыке кругов);
+//! - зверята на колесе: пока не выпадут все, один и тот же не повторяется.
 
 use std::sync::Mutex;
 use macroquad::rand;
@@ -18,7 +19,7 @@ pub struct Deck {
 }
 
 impl Deck {
-    const fn new(n: usize) -> Self {
+    pub const fn new(n: usize) -> Self {
         Self { n, left: Vec::new(), last: None }
     }
 
@@ -68,6 +69,7 @@ pub struct Session {
     pub trips: Deck,
     pub places: Deck,
     pub planets: Deck,
+    pub animals: Deck,
 }
 
 static SESSION: Mutex<Session> = Mutex::new(Session {
@@ -75,6 +77,7 @@ static SESSION: Mutex<Session> = Mutex::new(Session {
     trips: Deck::new(4),
     places: Deck::new(4),
     planets: Deck::new(super::rocket::PLANET_KINDS),
+    animals: Deck::new(super::runner_show::ANIMALS),
 });
 
 /// Сделать что-то с сессией.
