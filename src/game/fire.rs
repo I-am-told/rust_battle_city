@@ -26,7 +26,8 @@
 //!
 //! Виды пожара (`Scene`, по очереди): горят домики (выше), горит машина
 //! (fire/car.rs: тушат пеной, не водой), высокий дом (fire/tower.rs: нужна
-//! лестница). После каждого — свой вопрос.
+//! лестница), спасти ребёнка из окна (fire/rescue.rs). После каждого — свой
+//! вопрос.
 //!
 //! Городок (улицы, дома, районы) — в town.rs, сама поездка — в rocket.rs.
 
@@ -38,10 +39,12 @@ use super::town::{self, Lot};
 mod car;
 mod draw;
 mod icons;
+mod rescue;
 mod tower;
 pub use car::*;
 pub use draw::*;
 pub use icons::*;
+pub use rescue::*;
 pub use tower::*;
 
 /// Вид пожара (по очереди, см. session.rs).
@@ -53,10 +56,12 @@ pub enum Scene {
     Car,
     /// Горит верхний этаж высокого дома — нужна лестница.
     Tower,
+    /// В окне горящего высокого дома ребёнок — спасти и отвезти к маме.
+    Rescue,
 }
 
 impl Scene {
-    pub const ALL: [Scene; 3] = [Scene::Houses, Scene::Car, Scene::Tower];
+    pub const ALL: [Scene; 4] = [Scene::Houses, Scene::Car, Scene::Tower, Scene::Rescue];
 
     /// Вопрос после этого пожара (номер в `QUESTIONS`) — если он свой;
     /// `None` — любой из общих.
@@ -65,6 +70,7 @@ impl Scene {
             Scene::Houses => None,
             Scene::Car => Some(CAR_QUESTION),
             Scene::Tower => Some(LADDER_QUESTION),
+            Scene::Rescue => Some(SMOKE_QUESTION),
         }
     }
 }
@@ -77,6 +83,8 @@ pub const GENERIC_QUESTIONS: usize = 18;
 const CAR_QUESTION: usize = 18;
 /// Вопрос после «Высокий дом» — общий «На чём пожарный забирается высоко?».
 const LADDER_QUESTION: usize = 12;
+/// Вопрос после «Спасти ребёнка» — общий «В доме дым. Что делать?».
+const SMOKE_QUESTION: usize = 1;
 
 /// Картинки-ответы на вопросы пожарного.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -283,6 +291,8 @@ pub struct Town {
     pub ladder: f32,
     pub hosing: bool,
     pub high: f32,
+    /// «Спасти ребёнка»: где ребёнок, где мама.
+    pub rescue: Option<Rescue>,
     pub houses: Vec<House>,
     pub drops: Vec<Drop>,
     /// Пар там, куда попала вода.
@@ -328,16 +338,19 @@ impl Town {
     pub fn new(time: f32, scene: Scene) -> Self {
         let layout = town::Layout::generate();
         let mut houses: Vec<House> = layout.buildings.iter().map(|b| House { b: b.clone(), fire: 0.0, out: None, hp: 1.0, burnt: None, missed: false }).collect();
-        let (mut car, mut barrel, mut pending, mut tower) = (None, None, FIRES - 1, None);
+        let (mut car, mut barrel, mut pending, mut tower, mut rescue) = (None, None, FIRES - 1, None, None);
         if scene == Scene::Car {
             let (c, b) = place(&layout);
             car = Some(c);
             barrel = Some(b);
             pending = 0;
-        } else if scene == Scene::Tower {
+        } else if scene == Scene::Tower || scene == Scene::Rescue {
             tower = pick_tower(&houses);
             if let Some(i) = tower {
-                houses[i].fire = 0.7;
+                houses[i].fire = if scene == Scene::Rescue { 0.5 } else { 0.7 };
+                if scene == Scene::Rescue {
+                    rescue = Some(Rescue { kid: Kid::Window, mom: place_mom(&layout, houses[i].rect(1.0), 1.0) });
+                }
             }
             pending = 0;
         } else {
@@ -356,6 +369,7 @@ impl Town {
             ladder: 0.0,
             hosing: false,
             high: 0.0,
+            rescue,
             layout,
             houses,
             drops: Vec::new(),
@@ -437,6 +451,7 @@ impl Town {
             c.missed = true;
             self.missed += 1;
         }
+        self.rescue_now();
         self.pending = 0;
         self.helped = true;
         if self.done.is_none() {
@@ -455,6 +470,7 @@ impl Town {
             c.fire = 0.0;
             c.out = Some(0.0);
         }
+        self.rescue_now();
         self.pending = 0;
         if self.done.is_none() {
             self.done = Some(0.0);
@@ -527,6 +543,8 @@ impl Town {
             s.1 += dt;
         }
         self.steam.retain(|s| s.1 < 0.6);
+        // Ребёнок ещё в доме — дом не сгорает совсем.
+        let safe = self.kid_inside();
         for (i, h) in self.houses.iter_mut().enumerate() {
             let burn_time = if Some(i) == self.tower { TOWER_BURN } else { BURN_TIME };
             if let Some(o) = &mut h.out {
@@ -539,6 +557,9 @@ impl Town {
             // (Машина — ниже.)
             if h.fire > 0.0 && self.done.is_none() {
                 h.hp -= dt / burn_time;
+                if safe && Some(i) == self.tower {
+                    h.hp = h.hp.max(SAFE_HP);
+                }
                 if h.hp <= 0.0 {
                     h.hp = 0.0;
                     h.fire = 0.0;
@@ -587,7 +608,7 @@ impl Town {
                 }
             }
         }
-        if self.done.is_none() && self.pending == 0 && self.burning() == 0 && !self.car_burning() {
+        if self.done.is_none() && self.pending == 0 && self.burning() == 0 && !self.car_burning() && self.rescued() {
             self.done = Some(0.0);
         } else if let Some(d) = &mut self.done {
             *d += dt;
@@ -787,5 +808,54 @@ mod tests {
             k += 1;
         }
         assert!(t.burnt() == 1 && t.missed == 1);
+    }
+
+    /// «Спасти ребёнка»: пока ребёнок в доме, дом не сгорает; лестница —
+    /// ребёнок спускается в машину; у мамы — выходит; потом потушили —
+    /// конец без штрафа. Мама далеко от дома, на улице.
+    #[test]
+    fn rescue_kid_then_extinguish() {
+        let ts = 32.0;
+        let dt = 1.0 / 30.0;
+        for _ in 0..30 {
+            let mut t = Town::new(1000.0, Scene::Rescue);
+            let i = t.tower.unwrap();
+            let r = t.houses[i].rect(ts);
+            let mom = t.rescue.as_ref().unwrap().mom;
+            assert!(t.layout.road((mom / town::CELL as f32).floor().as_ivec2()));
+            assert!(!near_rect(r, mom * ts, MOM_REACH * ts));
+            // Долго ничего не делать — дом стоит, ребёнок в окне, конца нет.
+            for _ in 0..(120 * 30) {
+                t.step(dt, ts);
+            }
+            assert!(t.burnt() == 0 && t.done.is_none() && t.kid_inside());
+            let spot = (0..town::GRID * town::GRID)
+                .map(|k| ivec2(k % town::GRID, k / town::GRID))
+                .filter(|c| t.layout.road(*c))
+                .map(|c| ((c * town::CELL).as_vec2() + vec2(1.0, 1.0)) * ts)
+                .find(|p| near_rect(r, *p, LADDER_REACH * ts))
+                .unwrap();
+            let mut k = 0;
+            while t.rescue.as_ref().unwrap().kid != Kid::InCar && k < 400 {
+                t.ladder_step(spot, true, dt, ts);
+                t.rescue_step(spot, dt, ts);
+                k += 1;
+            }
+            assert_eq!(t.rescue.as_ref().unwrap().kid, Kid::InCar);
+            assert_eq!(t.rescue_step(mom * ts, dt, ts), Some(RescueEvent::Home));
+            assert!(t.rescued() && !t.kid_inside());
+            let mut k = 0;
+            while t.done.is_none() && k < 900 {
+                t.ladder_step(spot, true, dt, ts);
+                t.hose_top(dt, ts);
+                t.step(dt, ts);
+                k += 1;
+            }
+            assert!(t.done.is_some() && t.missed == 0);
+        }
+        // Подмога: ребёнок у мамы, дом потушен — с штрафом за дом.
+        let mut t = Town::new(1000.0, Scene::Rescue);
+        t.help();
+        assert!(t.rescued() && t.missed == 1);
     }
 }

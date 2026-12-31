@@ -77,7 +77,18 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
         let r = if town.tower == Some(i) { tall(h.rect(ts), ts) } else { h.rect(ts) };
         draw_hp_bar(h, r, ts);
     }
-    if town.tower.is_some_and(|i| town.houses[i].fire > 0.0) {
+    if let Some(r) = &town.rescue {
+        let burning = town.tower.is_some_and(|i| town.houses[i].fire > 0.0);
+        let tip = match r.kid {
+            Kid::Window => Some("В окне ребёнок! Подъедь и держи выстрел — лестница"),
+            Kid::InCar => Some("Отвези ребёнка к маме!"),
+            Kid::Home(_) if burning && !town.ladder_up() => Some("Теперь потуши дом!"),
+            _ => None,
+        };
+        if let Some(m) = tip {
+            banner(m, field, ts, Color::new(1.0, 0.85, 0.5, 1.0));
+        }
+    } else if town.tower.is_some_and(|i| town.houses[i].fire > 0.0) {
         let tip = if town.high > 0.0 {
             Some("Не достать — нужна лестница!")
         } else if !town.ladder_up() {
@@ -122,6 +133,8 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
             "Потушил машину пеной! Молодец!".to_string()
         } else if town.scene == Scene::Tower {
             "Потушил высокий дом! Молодец!".to_string()
+        } else if town.scene == Scene::Rescue {
+            "Спас ребёнка и потушил дом! Молодец!".to_string()
         } else {
             format!("Потушил все {FIRES} домиков! Молодец!")
         };
@@ -308,6 +321,11 @@ pub fn draw_water(town: &Town, car: Vec2, ts: f32, t: f32) {
 /// Стрелка у машины (`from`) к ближайшему горящему домику.
 pub fn draw_hint_arrow(town: &Town, from: Vec2, ts: f32, t: f32) {
     if town.done.is_some() {
+        return;
+    }
+    // «Спасти ребёнка»: ребёнок в машине — к маме.
+    if let Some(r) = town.rescue.as_ref().filter(|r| r.kid == Kid::InCar) {
+        draw_arrow(from, r.mom * ts, ts, t);
         return;
     }
     // «Горит машина»: нет пены (или кончилась) — к бочке, есть — к машине.

@@ -265,6 +265,12 @@ impl Game {
         let was_full = town.water >= 1.0;
         // Высокий дом: у стены выстрел сначала поднимает лестницу.
         let raising = town.ladder_step(c, fire_held, dt, ts);
+        // Спасти ребёнка: по лестнице — в машину, из машины — к маме.
+        match town.rescue_step(c, dt, ts) {
+            Some(fire::RescueEvent::InCar) => self.sfx.push(Sfx::BonusPickup),
+            Some(fire::RescueEvent::Home) => self.sfx.push(Sfx::LifeUp),
+            None => {}
+        }
         // Бак: льём, пока есть вода; у гидранта — заправка. С лестницы —
         // прямо в верхний этаж.
         if town.tank(c, fire_held && town.done.is_none() && !raising, dt, ts) {
