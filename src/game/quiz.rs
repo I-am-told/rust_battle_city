@@ -26,6 +26,7 @@ use macroquad::prelude::*;
 use crate::ui_text::{draw_text_nice as draw_text, measure_text_nice as measure_text};
 use super::quiz_more::{draw_count, draw_season, season_of, COUNT, MONTHS, RANDOM_N, SEASON_ADJ};
 use super::quiz_learn::{draw_pic, pick_one_of, Pic, ANIMALS, FOODS, READ};
+use super::quiz_syll::{self, CONSONANTS, VOWELS};
 use super::doctor::{self, Aid, Part, CASES};
 use super::fire::{self, Icon};
 use super::police;
@@ -150,6 +151,12 @@ pub enum Question {
     /// «Проведи танком»: номер из `geometry::DRAWINGS` (ответов нет —
     /// надо объехать точки по порядку; рисует rocket.rs).
     Draw(usize),
+    /// «Выбери гласную букву» (`vowel`) / «согласную»: `right` — номер
+    /// верной в `quiz_syll::VOWELS` / `CONSONANTS`. За ним — слог.
+    Letter { vowel: bool, right: usize },
+    /// Слог по буквам: согласная `c` бежит к гласной `v` (quiz_syll.rs);
+    /// читает ребёнок, засчитывает родитель (ответов нет).
+    Syllable { c: usize, v: usize },
 }
 
 /// Что нарисовано в пузыре-ответе.
@@ -171,6 +178,8 @@ pub enum View {
     Police(police::Pic),
     /// Геометрия: фигура, число или длина.
     Geo(Ans),
+    /// Буква (вопросы про гласные и согласные).
+    Letter(&'static str),
 }
 
 /// Чем вопрос отличается от других (для «не повторять за игру»).
@@ -190,6 +199,9 @@ pub fn key(q: &Question) -> String {
         Question::Police(i) => format!("pol{i}"),
         Question::Geo(i) => format!("g{i}"),
         Question::Draw(i) => format!("p{i}"),
+        Question::Letter { vowel: true, right } => format!("lv{right}"),
+        Question::Letter { vowel: false, right } => format!("lc{right}"),
+        Question::Syllable { c, v } => quiz_syll::syll_key(*c, *v),
     }
 }
 
@@ -220,7 +232,23 @@ pub fn rocket_keys(math_max: u32) -> Vec<String> {
     v.extend((0..FOODS.len()).map(|i| format!("f{i}")));
     v.extend((0..geometry::TASKS.len()).map(|i| format!("g{i}")));
     v.extend((0..geometry::DRAWINGS.len()).map(|i| format!("p{i}")));
+    v.extend((0..VOWELS.len()).map(|i| format!("lv{i}")));
+    v.extend((0..CONSONANTS.len()).map(|i| format!("lc{i}")));
     v
+}
+
+/// Вопрос про букву: «Выбери гласную» или «согласную» (поровну).
+fn letter() -> (Question, Vec<(View, bool)>) {
+    let vowel = rand::gen_range(0, 2) == 0;
+    let (right, opts) = quiz_syll::letter_options(vowel);
+    (Question::Letter { vowel, right }, opts.into_iter().map(|(l, ok)| (View::Letter(l), ok)).collect())
+}
+
+/// Слог после вопроса про букву `q` (если это он).
+pub fn syllable_after(q: &Question, seen: &[String]) -> Option<Question> {
+    let Question::Letter { vowel, right } = *q else { return None };
+    let (c, v) = quiz_syll::next_syllable(vowel, right, seen);
+    Some(Question::Syllable { c, v })
 }
 
 /// Сколько ещё не было вопросов ракеты.
@@ -309,8 +337,8 @@ pub fn doctor_step(case: usize, step: u8) -> (Question, Vec<(View, bool)>) {
 /// Новое задание и 4 ответа (вид, верный ли) в случайном порядке.
 fn one_quiz(math_max: u32) -> (Question, Vec<(View, bool)>) {
     // Примерно поровну математика, английский, «Сколько?», чтение,
-    // геометрия; чуть реже месяцы и «Проведи танком».
-    let (q, mut answers) = match rand::gen_range(0, 15) {
+    // геометрия, буквы со слогами; чуть реже месяцы и «Проведи танком».
+    let (q, mut answers) = match rand::gen_range(0, 17) {
         0..=1 => math(math_max),
         2..=3 => english(),
         4..=5 => count(),
@@ -325,7 +353,8 @@ fn one_quiz(math_max: u32) -> (Question, Vec<(View, bool)>) {
         9..=10 => choose(true),
         11 => choose(false),
         12..=13 => geo(),
-        _ => (Question::Draw(rand::gen_range(0, geometry::DRAWINGS.len())), Vec::new()),
+        14 => (Question::Draw(rand::gen_range(0, geometry::DRAWINGS.len())), Vec::new()),
+        _ => letter(),
     };
     shuffle(&mut answers);
     (q, answers)
@@ -720,6 +749,23 @@ pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f3
                 text_fit("Прочитал? Скажи взрослому", vec2(field.x / 2.0, field.y * 0.86), field.x * 0.9, 34.0, Color::new(0.7, 0.75, 0.95, 1.0));
             }
         }
+        Question::Letter { vowel, right } => {
+            title(if vowel { "Выбери гласную букву" } else { "Выбери согласную букву" }, field, ts);
+            if solved {
+                if vowel {
+                    quiz_syll::draw_all_vowels(VOWELS[right], field, t);
+                } else {
+                    text_fit(&format!("{} — согласная", CONSONANTS[right]), vec2(field.x / 2.0, field.y * 0.3), field.x * 0.9, 80.0, GREEN);
+                }
+            }
+        }
+        Question::Syllable { c, v } => {
+            title("Читаем по слогам", field, ts);
+            quiz_syll::draw_syllable(c, v, solved, field, t);
+            if !solved && t >= 2.0 {
+                text_fit("Прочитал? Скажи взрослому", vec2(field.x / 2.0, field.y * 0.86), field.x * 0.9, 34.0, Color::new(0.7, 0.75, 0.95, 1.0));
+            }
+        }
         Question::Diet { predator, right } => {
             title(if predator { "Выбери хищника" } else { "Выбери травоядное" }, field, ts);
             if solved {
@@ -898,6 +944,7 @@ pub fn draw_view(v: &View, c: Vec2, r: f32, alpha: f32, ts: f32, t: f32) {
             fire::icon_caption(ic, c + vec2(0.0, r * 0.8), r * 2.1, alpha);
         }
         View::Geo(a) => geometry::draw_ans(a, c, r, alpha),
+        View::Letter(l) => text_fit(l, c, r * 1.5, 120.0, Color::new(1.0, 1.0, 1.0, alpha)),
         View::Police(p) => {
             if alpha >= 0.99 {
                 police::draw_pic(p, c, r * 1.7, t);
@@ -1331,6 +1378,7 @@ mod tests {
                     Question::Food { fruit, .. } => matches!(v, View::Pic(p) if FOODS.iter().any(|x| x.0 == *p && x.2 == fruit)),
                     Question::Picture(it) | Question::Word(it) => matches!(v, View::Word(x) | View::Picture(x) if *x == it),
                     Question::Geo(i) => matches!(v, View::Geo(x) if geometry::fits(i, *x)),
+                    Question::Letter { vowel, .. } => matches!(v, View::Letter(l) if if vowel { VOWELS.contains(l) } else { CONSONANTS.contains(l) }),
                     _ => unreachable!(),
                 }
             };

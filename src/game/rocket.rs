@@ -595,8 +595,8 @@ impl Game {
                             }
                         }
                     }
-                    // Чтение: засчитывает родитель своей кнопкой.
-                    if matches!(task.question, Question::Read(_)) && parent_fire {
+                    // Чтение и слоги: засчитывает родитель своей кнопкой.
+                    if matches!(task.question, Question::Read(_) | Question::Syllable { .. }) && parent_fire {
                         task.solved = Some(0.0);
                         task.hole = field / 2.0;
                         task.from = tc;
@@ -922,6 +922,17 @@ impl Game {
                 self.doctor_reward();
                 next = Some(Phase::Land);
             }
+        } else if let (true, Phase::Task(Task { question: q @ Question::Letter { .. }, .. })) = (to_planet, &trip.phase) {
+            // Ракета: после «Выбери гласную / согласную» — слог с этой
+            // буквой (не повторяется, пока есть новые).
+            let q = *q;
+            let syl = super::session::with(|s| {
+                let syl = quiz::syllable_after(&q, &s.quiz_seen).expect("слог после буквы");
+                s.quiz_seen.push(quiz::key(&syl));
+                syl
+            });
+            next = Some(Phase::Task(self.task_from(syl, Vec::new(), field)));
+            place_tank_center(&mut trip.tank, field);
         } else if to_planet {
             let planet = self.new_planet(&mut trip, field);
             next = Some(Phase::Planet(Box::new(planet)));
