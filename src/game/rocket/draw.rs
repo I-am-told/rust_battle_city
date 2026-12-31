@@ -96,6 +96,7 @@ impl Game {
                 if let Some(l) = &ch.lost {
                     police::draw_lost(l, ts, now);
                 }
+
                 for (k, th) in ch.thieves.iter().enumerate() {
                     if th.waiting {
                         continue;
@@ -104,6 +105,8 @@ impl Game {
                         police::draw_bush(th.m.pos(ts), ts, now + k as f32);
                     } else if ch.crime == police::Crime::Kindergarten {
                         police::draw_stranger(th.m.pos(ts), ts * 2.6, now, th.caught.is_some());
+                    } else if ch.crime == police::Crime::StolenCar {
+                        police::draw_stolen_car(th.m.pos(ts), th.m.dir, ts, now, th.caught.is_some());
                     } else {
                         police::draw_thief(th.m.pos(ts), ts * 2.6, now, th.caught.is_some());
                     }
@@ -114,6 +117,10 @@ impl Game {
                 police::draw_police_car(c, tank.size * 1.1, dir_angle(tank.direction), now);
                 if ch.lost.as_ref().is_some_and(|l| l.picked && !l.home) {
                     police::draw_kid_in_car(c, ts);
+                }
+                // Хозяин угнанной машины — поверх машины, чтобы слова читались.
+                if let Some(o) = ch.owner {
+                    police::draw_owner(o * ts, ts, ch.caught.is_some(), now);
                 }
                 // Ювелирный: пока грабитель внутри — стрелка к магазину.
                 if let Some(th) = ch.thieves.iter().find(|t| t.waiting) {
@@ -138,6 +145,8 @@ impl Game {
                     police::lost_hint(l, field, ts);
                 } else if ch.thieves.iter().any(|t| t.waiting) {
                     police::hint(if kg { "У детского сада незнакомец зовёт малыша! Скорее туда" } else { "Ограбили ювелирный магазин! Едь туда" }, field, ts);
+                } else if ch.alarm > 0.0 && ch.caught.is_none() && ch.crime == police::Crime::StolenCar {
+                    police::hint("Угнали машину! Догони красную машину", field, ts);
                 } else if ch.alarm > 0.0 && ch.caught.is_none() {
                     police::hint(if kg { "Незнакомец убегает — догони! Малыш у воспитательницы" } else { "Грабитель убегает — догони!" }, field, ts);
                 }
@@ -148,6 +157,8 @@ impl Game {
                         if l.picked { "Малыш с мамой! Молодец!" } else { "Мама нашла малыша" }
                     } else if ch.crime == police::Crime::Jewelry {
                         "Поймал грабителя!"
+                    } else if ch.crime == police::Crime::StolenCar {
+                        "Поймал угонщика! Машина вернётся хозяину"
                     } else if kg {
                         "Поймал! Малыш в безопасности"
                     } else if ch.thieves.len() > 1 {

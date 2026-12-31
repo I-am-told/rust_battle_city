@@ -422,12 +422,20 @@ impl Game {
         } else if ch.caught.is_none() {
             let car = (cc / ts).floor().as_ivec2();
             let speed = self.tuning.thief_speed;
+            // Угонщик — только по улицам (в скверы не заезжает).
+            let hides = ch.town.layout.hide_cells();
+            let road = |t: IVec2| free(t) && !hides.contains(&t);
             for k in 0..ch.thieves.len() {
                 if ch.thieves[k].caught.is_some() || ch.thieves[k].waiting {
                     continue;
                 }
-                let want = ch.want(k, w, h, car, &free);
-                ch.thieves[k].m.step(want, speed, dt, false, &free);
+                if ch.crime == police::Crime::StolenCar {
+                    let want = ch.stolen_want(k, w, h, car, &free);
+                    ch.thieves[k].m.step(want, speed * police::CAR_SPEED, dt, false, &road);
+                } else {
+                    let want = ch.want(k, w, h, car, &free);
+                    ch.thieves[k].m.step(want, speed, dt, false, &free);
+                }
             }
             // Сетка: одна за раз, летит недалеко.
             if fire && ch.nets.is_empty() {

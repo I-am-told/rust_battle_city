@@ -28,11 +28,13 @@ mod jewelry;
 mod kindergarten;
 mod lost;
 pub mod signs;
+mod stolen;
 pub use findsign::*;
 pub use jewelry::*;
 pub use signs::draw_road_sign;
 pub use kindergarten::*;
 pub use lost::*;
+pub use stolen::*;
 
 /// Сюжет полицейского (по очереди, см. session.rs).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -47,10 +49,12 @@ pub enum Crime {
     FindSign,
     /// Малыш потерялся в сквере — отвезти к маме (police/lost.rs).
     Lost,
+    /// Угнали машину — догнать (police/stolen.rs).
+    StolenCar,
 }
 
 impl Crime {
-    pub const ALL: [Crime; 5] = [Crime::Thief, Crime::Jewelry, Crime::Kindergarten, Crime::FindSign, Crime::Lost];
+    pub const ALL: [Crime; 6] = [Crime::Thief, Crime::Jewelry, Crime::Kindergarten, Crime::FindSign, Crime::Lost, Crime::StolenCar];
 
     /// Свой вопрос после сюжета (номер в `QUESTIONS`) или `None` — любой.
     pub fn question(self) -> Option<usize> {
@@ -58,7 +62,7 @@ impl Crime {
             // «Найди знак» — вопрос про найденный знак (`Chase::question`).
             Crime::Thief | Crime::FindSign => None,
             // «Кто поможет, если что-то украли?»
-            Crime::Jewelry => Some(6),
+            Crime::Jewelry | Crime::StolenCar => Some(6),
             // «Незнакомец зовёт с собой. Что делать?»
             Crime::Kindergarten => Some(5),
             // «Потерялся в магазине. Что делать?»
@@ -214,6 +218,8 @@ pub struct Chase {
     pub find: Option<Find>,
     /// «Потерялся»: малыш и мама.
     pub lost: Option<Lost>,
+    /// «Угнали машину»: где стоит хозяин (центр, обычные клетки).
+    pub owner: Option<Vec2>,
 }
 
 /// Воришка прячется, если машина дальше стольких клеток (по дорогам).
@@ -280,6 +286,20 @@ impl Chase {
                 ch.time = time * 2.0;
                 ch.crime = crime;
                 ch.find = Some(Find::new(kind));
+                return ch;
+            }
+        }
+        // «Угнали машину»: угонщик на улице подальше, хозяин — недалеко
+        // от полиции; погоня чуть дольше обычной.
+        if crime == Crime::StolenCar {
+            if let (Some(at), Some(owner)) = (pick_road(w, h, car, &town, free, 10, 16), pick_road(w, h, car, &town, free, 5, 8)) {
+                let mut ch = Self::with_thieves(w, h, car, time * 1.4, 0, town, free);
+                ch.left = time * 1.4;
+                ch.time = time * 1.4;
+                ch.crime = crime;
+                ch.alarm = ALARM;
+                ch.thieves.push(Thief { m: Mover::new(at), caught: None, waiting: false });
+                ch.owner = Some(owner.as_vec2() + vec2(0.5, 0.5));
                 return ch;
             }
         }
@@ -351,7 +371,7 @@ impl Chase {
             thieves.push(Thief { m: Mover::new(at), caught: None, waiting: false });
         }
         let left = time * (1.0 + 0.6 * (n as f32 - 1.0));
-        Self { crime: Crime::Thief, shop: None, alarm: 0.0, town, thieves, nets: Vec::new(), left, time: left, caught: None, find: None, lost: None }
+        Self { crime: Crime::Thief, shop: None, alarm: 0.0, town, thieves, nets: Vec::new(), left, time: left, caught: None, find: None, lost: None, owner: None }
     }
 
     /// Куда бежать воришке `k`: машина далеко — в парк или на площадку
