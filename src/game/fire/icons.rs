@@ -36,6 +36,16 @@ pub fn draw_icon(icon: Icon, c: Vec2, s: f32, t: f32) {
             draw_line(c.x + s * 0.03, c.y - s * 0.27, c.x + s * 0.2, c.y - s * 0.12, s * 0.03, Color::new(0.2, 0.2, 0.2, 1.0));
             draw_rectangle(c.x - s * 0.06, c.y - s * 0.02, s * 0.12, s * 0.1, WHITE);
         }
+        Icon::Foam => {
+            // Огнетушитель, из раструба — белая пена облачками.
+            let red = Color::new(0.85, 0.15, 0.12, 1.0);
+            draw_rectangle(c.x - s * 0.22, c.y - s * 0.12, s * 0.16, s * 0.34, red);
+            draw_circle(c.x - s * 0.14, c.y - s * 0.12, s * 0.08, red);
+            draw_line(c.x - s * 0.1, c.y - s * 0.2, c.x + s * 0.05, c.y - s * 0.12, s * 0.035, Color::new(0.2, 0.2, 0.2, 1.0));
+            for (dx, dy, r) in [(0.1f32, -0.1f32, 0.07f32), (0.18, -0.02, 0.09), (0.26, -0.12, 0.07), (0.2, 0.1, 0.08), (0.3, 0.03, 0.06)] {
+                draw_circle(c.x + s * dx, c.y + s * dy, s * r, WHITE);
+            }
+        }
         Icon::Gas => {
             draw_rectangle(c.x - s * 0.17, c.y - s * 0.15, s * 0.34, s * 0.38, Color::new(0.2, 0.55, 0.25, 1.0));
             draw_rectangle(c.x + s * 0.06, c.y - s * 0.24, s * 0.08, s * 0.1, Color::new(0.2, 0.2, 0.2, 1.0));

@@ -13,13 +13,20 @@ impl Game {
             // Городок (каждый выезд новый): здания — препятствия
             // для машины (и воришки); на улицах машинки.
             let town = match trip.job {
-                Job::Fire => Some(Town::new(self.tuning.fire_time)),
+                Job::Fire => {
+                    // Вид пожара — по очереди.
+                    let scene = fire::Scene::ALL[super::super::session::with(|s| s.fire_scenes.take())];
+                    Some(Town::new(self.tuning.fire_time, scene))
+                }
                 Job::Police | Job::Doctor => Some(Town::quiet()),
                 Job::Rocket => None,
             };
             if let Some(town) = &town {
                 trip.map = self.town_map(&town.layout);
-                trip.traffic = Some(Traffic::new(&town.layout));
+                // Горит машина — улица перекрыта, машинок нет.
+                if town.car.is_none() {
+                    trip.traffic = Some(Traffic::new(&town.layout));
+                }
             }
             match (trip.job, town) {
                 (Job::Doctor, Some(town)) => {
@@ -291,7 +298,8 @@ impl Game {
         }
         // Всё потушили (полюбовались) — вопрос.
         if town.done.is_some_and(|d| d > 1.8) {
-            st.next = Some(Phase::Task(self.new_task(field, Job::Fire)));
+            // Вопрос — про этот пожар (если у вида он свой).
+            st.next = Some(Phase::Task(self.new_task_with(field, Job::Fire, town.scene.question())));
             trip.map = open_map(self.map.width, self.map.height);
             place_tank_center(&mut trip.tank, field);
         }

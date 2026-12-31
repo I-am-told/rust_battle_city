@@ -42,8 +42,19 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
             draw_hydrant(*h * ts, ts);
         }
     }
+    // «Горит машина»: бочка с пеной и машина.
+    if let Some(b) = town.barrel {
+        draw_barrel(b, ts, t);
+    }
+    if let Some(c) = &town.car {
+        draw_car_fire(c, ts, t);
+    }
     for d in &town.drops {
-        draw_circle(d.pos.x, d.pos.y, ts * 0.18, Color::new(0.45, 0.75, 1.0, 0.9));
+        if d.foam {
+            draw_circle(d.pos.x, d.pos.y, ts * 0.26, Color::new(1.0, 1.0, 1.0, 0.95));
+        } else {
+            draw_circle(d.pos.x, d.pos.y, ts * 0.18, Color::new(0.45, 0.75, 1.0, 0.9));
+        }
     }
     for (p, a) in &town.steam {
         draw_circle(p.x, p.y - a * ts, ts * 0.3 * (1.0 + a * 2.0), Color::new(1.0, 1.0, 1.0, 0.5 * (1.0 - a / 0.6)));
@@ -52,16 +63,35 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
     for h in town.houses.iter().filter(|h| h.fire > 0.0) {
         draw_hp_bar(h, h.rect(ts), ts);
     }
+    if let Some(c) = town.car.as_ref().filter(|c| c.fire > 0.0) {
+        bar(c.hp, c.rect(ts), ts);
+        // Подсказка: пока пены нет — «нужна пена»; лили водой — «водой нельзя».
+        let tip = if town.wrong > 0.0 {
+            Some("Водой машину не потушить! Нужна пена")
+        } else if !town.foam {
+            Some("Горит машина! Её тушат пеной — возьми пену")
+        } else {
+            None
+        };
+        if let Some(m) = tip {
+            banner(m, field, ts, Color::new(1.0, 0.85, 0.5, 1.0));
+        }
+    }
     // Ряд значков пожаров сверху.
     draw_fire_row(town, field, ts, t);
     if town.done.is_some() {
         let lost = town.burnt();
+        let car_lost = town.car.as_ref().is_some_and(|c| c.burnt.is_some());
         let msg = if town.helped {
             "Приехала подмога!".to_string()
+        } else if car_lost {
+            "Машина сгорела".to_string()
         } else if lost > 0 {
             format!("Сгорело домиков: {lost}")
         } else if town.skipped {
             "Потушили!".to_string()
+        } else if town.scene == Scene::Car {
+            "Потушил машину пеной! Молодец!".to_string()
         } else {
             format!("Потушил все {FIRES} домиков! Молодец!")
         };
@@ -119,12 +149,27 @@ pub(super) fn draw_fire_row(town: &Town, field: Vec2, ts: f32, t: f32) {
     }
 }
 
+/// Надпись-подсказка над полем (под рядом значков).
+fn banner(m: &str, field: Vec2, ts: f32, col: Color) {
+    let full = measure_text_nice(m, None, 44, 1.0).width;
+    let fs = 44.0 * ((field.x - ts * 3.0) / full).min(1.0);
+    let d = measure_text_nice(m, None, fs as u16, 1.0);
+    let (x, y) = (field.x / 2.0 - d.width / 2.0, ts * 4.2);
+    draw_rectangle(x - ts * 0.4, y - d.offset_y - ts * 0.25, d.width + ts * 0.8, d.height + ts * 0.5, Color::new(0.0, 0.0, 0.0, 0.6));
+    draw_text_nice(m, x, y, fs, col);
+}
+
 /// Шкала над горящим домиком: сколько он ещё простоит (зелёная → красная).
 pub(super) fn draw_hp_bar(h: &House, r: Rect, ts: f32) {
+    bar(h.hp, r, ts);
+}
+
+/// Шкала «сколько ещё простоит» над прямоугольником `r`.
+fn bar(hp: f32, r: Rect, ts: f32) {
     let (w, hh) = ((r.w * 0.8).max(ts * 2.6), ts * 0.45);
     let (x, y) = (r.x + (r.w - w) / 2.0, r.y - hh - ts * 0.15);
     draw_rectangle(x - 2.0, y - 2.0, w + 4.0, hh + 4.0, Color::new(0.0, 0.0, 0.0, 0.75));
-    let k = h.hp.clamp(0.0, 1.0);
+    let k = hp.clamp(0.0, 1.0);
     let col = Color::new(1.0 - k * 0.7, 0.25 + k * 0.6, 0.2, 1.0);
     draw_rectangle(x, y, w * k, hh, col);
 }
@@ -188,23 +233,36 @@ pub(super) fn draw_hydrant(c: Vec2, ts: f32) {
 /// и «Вода кончилась — к гидранту!».
 pub fn draw_water(town: &Town, car: Vec2, ts: f32, t: f32) {
     if town.refilling {
-        let h = town.nearest_hydrant(car, ts);
+        let h = match town.barrel {
+            Some(b) if town.foam => b * ts,
+            _ => town.nearest_hydrant(car, ts),
+        };
         draw_line(h.x, h.y, car.x, car.y, ts * 0.16, Color::new(0.85, 0.85, 0.2, 1.0));
         for k in 0..4 {
             let u = (t * 2.0 + k as f32 / 4.0) % 1.0;
             let p = h.lerp(car, u);
-            draw_circle(p.x, p.y, ts * 0.1, Color::new(0.45, 0.75, 1.0, 1.0));
+            draw_circle(p.x, p.y, ts * 0.1, if town.foam { WHITE } else { Color::new(0.45, 0.75, 1.0, 1.0) });
         }
     }
     // Полоска над машиной.
     let (w, hh) = (ts * 1.8, ts * 0.28);
     let p = car - vec2(w / 2.0, ts * 1.55);
     draw_rectangle(p.x - 2.0, p.y - 2.0, w + 4.0, hh + 4.0, Color::new(0.0, 0.0, 0.0, 0.6));
-    let col = if town.water < 0.25 { Color::new(1.0, 0.45, 0.3, 1.0) } else { Color::new(0.35, 0.7, 1.0, 1.0) };
+    let col = if town.water < 0.25 {
+        Color::new(1.0, 0.45, 0.3, 1.0)
+    } else if town.foam {
+        Color::new(0.95, 0.95, 0.95, 1.0)
+    } else {
+        Color::new(0.35, 0.7, 1.0, 1.0)
+    };
     draw_rectangle(p.x, p.y, w * town.water, hh, col);
-    let msg = if town.refilling {
+    let msg = if town.refilling && town.foam {
+        Some(("Заправка пеной…", Color::new(1.0, 1.0, 1.0, 1.0)))
+    } else if town.refilling {
         Some(("Заправка водой…", Color::new(0.6, 0.85, 1.0, 1.0)))
-    } else if town.dry > 0.0 || (town.water <= 0.0 && town.done.is_none()) {
+    } else if town.foam && (town.dry > 0.0 || (town.water <= 0.0 && town.done.is_none())) {
+        Some(("Пена кончилась — к бочке!", Color::new(1.0, 0.6, 0.4, 1.0)))
+    } else if town.dry > 0.0 || (town.water <= 0.0 && town.done.is_none() && town.car.is_none()) {
         Some(("Вода кончилась — к гидранту!", Color::new(1.0, 0.6, 0.4, 1.0)))
     } else {
         None
@@ -220,6 +278,17 @@ pub fn draw_water(town: &Town, car: Vec2, ts: f32, t: f32) {
 /// Стрелка у машины (`from`) к ближайшему горящему домику.
 pub fn draw_hint_arrow(town: &Town, from: Vec2, ts: f32, t: f32) {
     if town.done.is_some() {
+        return;
+    }
+    // «Горит машина»: нет пены (или кончилась) — к бочке, есть — к машине.
+    if let (Some(car), Some(b)) = (&town.car, town.barrel) {
+        if car.fire > 0.0 {
+            if (!town.foam || town.water <= 0.02) && !town.refilling {
+                draw_arrow(from, b * ts, ts, t);
+            } else if town.foam {
+                draw_arrow(from, car.at * ts, ts, t);
+            }
+        }
         return;
     }
     // Воды нет — к гидранту.

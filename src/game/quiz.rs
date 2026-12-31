@@ -267,7 +267,7 @@ pub fn doctor_left(seen: &[String]) -> usize {
 }
 
 pub fn fire_left(seen: &[String]) -> usize {
-    (0..fire::QUESTIONS.len()).filter(|i| !seen.contains(&format!("fire{i}"))).count()
+    (0..fire::GENERIC_QUESTIONS).filter(|i| !seen.contains(&format!("fire{i}"))).count()
 }
 
 pub fn police_left(seen: &[String]) -> usize {
@@ -302,14 +302,18 @@ pub fn doctor_quiz(seen: &[String]) -> (Question, Vec<(View, bool)>) {
 }
 
 /// Пожарный: вопрос, которого ещё не было в `seen`.
-pub fn fire_quiz(seen: &[String]) -> (Question, Vec<(View, bool)>) {
-    let mut i = rand::gen_range(0, fire::QUESTIONS.len());
+/// Вопрос пожарного: `forced` — свой вопрос вида пожара; иначе любой из
+/// общих, которого ещё не было.
+pub fn fire_quiz(seen: &[String], forced: Option<usize>) -> (Question, Vec<(View, bool)>) {
+    let n = fire::GENERIC_QUESTIONS;
+    let mut i = rand::gen_range(0, n);
     for _ in 0..40 {
         if !seen.contains(&key(&Question::Fire(i))) {
             break;
         }
-        i = rand::gen_range(0, fire::QUESTIONS.len());
+        i = rand::gen_range(0, n);
     }
+    let i = forced.unwrap_or(i);
     let mut answers: Vec<(View, bool)> = fire::QUESTIONS[i].1.iter().enumerate().map(|(k, ic)| (View::Fire(*ic), k == 0)).collect();
     shuffle(&mut answers);
     (Question::Fire(i), answers)

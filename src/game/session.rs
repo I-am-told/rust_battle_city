@@ -6,7 +6,8 @@
 //!   полицейский), миры ракеты (космос, небо, море, под землёй) и виды
 //!   планет идут по кругу в случайном порядке, и одно и то же не бывает
 //!   два раза подряд (даже на стыке кругов);
-//! - зверята на колесе: пока не выпадут все, один и тот же не повторяется.
+//! - зверята на колесе: пока не выпадут все, один и тот же не повторяется;
+//! - виды пожара у пожарного — по очереди.
 
 use std::sync::Mutex;
 use macroquad::rand;
@@ -70,6 +71,7 @@ pub struct Session {
     pub places: Deck,
     pub planets: Deck,
     pub animals: Deck,
+    pub fire_scenes: Deck,
 }
 
 static SESSION: Mutex<Session> = Mutex::new(Session {
@@ -78,6 +80,7 @@ static SESSION: Mutex<Session> = Mutex::new(Session {
     places: Deck::new(4),
     planets: Deck::new(super::rocket::PLANET_KINDS),
     animals: Deck::new(super::runner_show::ANIMALS),
+    fire_scenes: Deck::new(super::fire::SCENES),
 });
 
 /// Сделать что-то с сессией.

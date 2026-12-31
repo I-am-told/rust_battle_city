@@ -24,6 +24,9 @@
 //! «Сгорело домиков: N»; пропустил родитель — просто «Потушили!»;
 //! вышло время — «Приехала подмога!» и огонь гаснет. Потом вопрос пожарного (читает родитель), верно — награда и домой.
 //!
+//! Виды пожара (`Scene`, по очереди): горят домики (выше) или горит машина
+//! (fire/car.rs: тушат пеной, не водой). После каждого — свой вопрос.
+//!
 //! Городок (улицы, дома, районы) — в town.rs, сама поездка — в rocket.rs.
 
 use macroquad::prelude::*;
@@ -31,10 +34,41 @@ use crate::ui_text::{draw_text_nice, measure_text_nice};
 use super::doctor::{caption, draw_kid};
 use super::town::{self, Lot};
 
+mod car;
 mod draw;
 mod icons;
+pub use car::*;
 pub use draw::*;
 pub use icons::*;
+
+/// Вид пожара (по очереди, см. session.rs).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Scene {
+    /// Загораются домики по одному.
+    Houses,
+    /// Горит машина на улице — тушат пеной.
+    Car,
+}
+
+impl Scene {
+    pub const ALL: [Scene; 2] = [Scene::Houses, Scene::Car];
+
+    /// Вопрос после этого пожара (номер в `QUESTIONS`) — если он свой;
+    /// `None` — любой из общих.
+    pub fn question(self) -> Option<usize> {
+        match self {
+            Scene::Houses => None,
+            Scene::Car => Some(CAR_QUESTION),
+        }
+    }
+}
+
+/// Сколько видов пожара.
+pub const SCENES: usize = Scene::ALL.len();
+/// Общих вопросов (выпадают после любого пожара); дальше — свои у видов.
+pub const GENERIC_QUESTIONS: usize = 18;
+/// Вопрос после «Горит машина».
+const CAR_QUESTION: usize = 18;
 
 /// Картинки-ответы на вопросы пожарного.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -61,6 +95,8 @@ pub enum Icon {
     Cook,
     Clown,
     Extinguisher,
+    /// Пена (горящую машину тушат пеной).
+    Foam,
     Gas,
     Paper,
     Ball,
@@ -117,6 +153,7 @@ impl Icon {
             Icon::Cook => "повар",
             Icon::Clown => "клоун",
             Icon::Extinguisher => "огнетушитель",
+            Icon::Foam => "пена",
             Icon::Gas => "бензин",
             Icon::Paper => "бумага",
             Icon::Ball => "мяч",
@@ -155,7 +192,7 @@ impl Icon {
 /// Цвета для вопроса «Какого цвета пожарная машина?».
 const SWATCHES: [(f32, f32, f32, &str); 4] = [(0.9, 0.12, 0.1, "красная"), (0.25, 0.45, 1.0, "синяя"), (0.3, 0.75, 0.35, "зелёная"), (0.95, 0.85, 0.2, "жёлтая")];
 
-pub const QUESTIONS: [(&str, [Icon; 4]); 18] = [
+pub const QUESTIONS: [(&str, [Icon; 4]); 19] = [
     ("Чем тушат огонь?", [Icon::Extinguisher, Icon::Gas, Icon::Paper, Icon::Ball]),
     ("В доме дым. Что делать?", [Icon::Door, Icon::Bed, Icon::Wardrobe, Icon::Ball]),
     ("Что нельзя брать детям?", [Icon::Matches, Icon::Ball, Icon::Book, Icon::ToyCar]),
@@ -174,6 +211,8 @@ pub const QUESTIONS: [(&str, [Icon; 4]); 18] = [
     ("Какого цвета пожарная машина?", [Icon::Swatch(0), Icon::Swatch(1), Icon::Swatch(2), Icon::Swatch(3)]),
     ("В комнате дым. Как идти?", [Icon::Crawl, Icon::Jump, Icon::Stand, Icon::RunKid]),
     ("Кто тушит пожар?", [Icon::Fireman, Icon::Cook, Icon::Clown, Icon::Crown]),
+    // Свои вопросы видов пожара (после `GENERIC_QUESTIONS`).
+    ("Чем тушат горящую машину?", [Icon::Foam, Icon::Gas, Icon::Paper, Icon::Ball]),
 ];
 
 // ---------- Сцена: городок с пожаром ----------
@@ -214,11 +253,22 @@ pub struct Drop {
     pub pos: Vec2,
     pub vel: Vec2,
     pub life: f32,
+    /// Пена, а не вода.
+    pub foam: bool,
 }
 
 pub struct Town {
+    /// Какой пожар.
+    pub scene: Scene,
     /// Улицы, дворы, гидранты (каждый выезд — новый городок).
     pub layout: town::Layout,
+    /// «Горит машина»: машина и бочка с пеной (клетки).
+    pub car: Option<CarFire>,
+    pub barrel: Option<Vec2>,
+    /// В баке пена (а не вода).
+    pub foam: bool,
+    /// «Водой машину не потушить!»: сколько ещё показывать.
+    pub wrong: f32,
     pub houses: Vec<House>,
     pub drops: Vec<Drop>,
     /// Пар там, куда попала вода.
@@ -259,15 +309,29 @@ impl House {
 }
 
 impl Town {
-    /// Новый городок (town.rs); сначала горит один домик или магазин.
-    pub fn new(time: f32) -> Self {
+    /// Новый городок (town.rs). Домики: сначала горит один домик или
+    /// магазин. Машина: горит машина на улице, домики не горят.
+    pub fn new(time: f32, scene: Scene) -> Self {
         let layout = town::Layout::generate();
         let mut houses: Vec<House> = layout.buildings.iter().map(|b| House { b: b.clone(), fire: 0.0, out: None, hp: 1.0, burnt: None, missed: false }).collect();
-        let idx: Vec<usize> = (0..houses.len()).filter(|&i| houses[i].lot().burns()).collect();
-        if !idx.is_empty() {
-            houses[idx[rand::gen_range(0, idx.len())]].fire = 0.6;
+        let (mut car, mut barrel, mut pending) = (None, None, FIRES - 1);
+        if scene == Scene::Car {
+            let (c, b) = place(&layout);
+            car = Some(c);
+            barrel = Some(b);
+            pending = 0;
+        } else {
+            let idx: Vec<usize> = (0..houses.len()).filter(|&i| houses[i].lot().burns()).collect();
+            if !idx.is_empty() {
+                houses[idx[rand::gen_range(0, idx.len())]].fire = 0.6;
+            }
         }
         Self {
+            scene,
+            car,
+            barrel,
+            foam: false,
+            wrong: 0.0,
             layout,
             houses,
             drops: Vec::new(),
@@ -277,7 +341,7 @@ impl Town {
             skipped: false,
             done: None,
             spray: 0.0,
-            pending: FIRES - 1,
+            pending,
             next_fire: NEW_FIRE_EVERY,
             helped: false,
             water: 1.0,
@@ -292,12 +356,25 @@ impl Town {
     }
 
     /// Бак: струя тратит воду, у гидранта — заправка. `spraying` — держат
-    /// выстрел. Возвращает, можно ли сейчас лить.
+    /// выстрел. Возвращает, можно ли сейчас лить. Пена: у бочки бак
+    /// наполняется пеной; гидрант пену не трогает, пока она есть.
     pub fn tank(&mut self, car: Vec2, spraying: bool, dt: f32, ts: f32) -> bool {
         self.dry = (self.dry - dt).max(0.0);
-        self.refilling = (self.nearest_hydrant(car, ts) - car).length() < HYDRANT_REACH * ts && self.water < 1.0;
-        if self.refilling {
+        self.wrong = (self.wrong - dt).max(0.0);
+        let at_barrel = self.barrel.is_some_and(|b| (b * ts - car).length() < FOAM_REACH * ts);
+        if at_barrel && (!self.foam || self.water < 1.0) {
+            if !self.foam {
+                self.foam = true;
+                self.water = 0.0;
+            }
+            self.refilling = true;
             self.water = (self.water + dt / REFILL).min(1.0);
+        } else {
+            self.refilling = (self.nearest_hydrant(car, ts) - car).length() < HYDRANT_REACH * ts && self.water < 1.0 && !(self.foam && self.water > 0.0);
+            if self.refilling {
+                self.foam = false;
+                self.water = (self.water + dt / REFILL).min(1.0);
+            }
         }
         if !spraying {
             return false;
@@ -314,6 +391,11 @@ impl Town {
         self.houses.iter().filter(|h| h.fire > 0.0).count()
     }
 
+    /// Горит машина («Горит машина»).
+    pub fn car_burning(&self) -> bool {
+        self.car.as_ref().is_some_and(|c| c.fire > 0.0)
+    }
+
     /// Время вышло: приехала подмога, всё гаснет (не потушенные ребёнком
     /// — в штраф).
     pub fn help(&mut self) {
@@ -325,6 +407,12 @@ impl Town {
                 self.missed += 1;
             }
         }
+        if let Some(c) = self.car.as_mut().filter(|c| c.fire > 0.0) {
+            c.fire = 0.0;
+            c.out = Some(0.0);
+            c.missed = true;
+            self.missed += 1;
+        }
         self.pending = 0;
         self.helped = true;
         if self.done.is_none() {
@@ -335,13 +423,18 @@ impl Town {
     /// Родитель пропустил: всё гаснет, как будто потушили сами (без
     /// штрафа).
     pub fn finish(&mut self) {
-        let (missed, marks): (u32, Vec<bool>) = (self.missed, self.houses.iter().map(|h| h.missed).collect());
-        self.help();
-        self.missed = missed;
-        for (h, m) in self.houses.iter_mut().zip(marks) {
-            h.missed = m;
+        for h in self.houses.iter_mut().filter(|h| h.fire > 0.0) {
+            h.fire = 0.0;
+            h.out = Some(0.0);
         }
-        self.helped = false;
+        if let Some(c) = self.car.as_mut().filter(|c| c.fire > 0.0) {
+            c.fire = 0.0;
+            c.out = Some(0.0);
+        }
+        self.pending = 0;
+        if self.done.is_none() {
+            self.done = Some(0.0);
+        }
         self.skipped = true;
     }
 
@@ -352,7 +445,7 @@ impl Town {
 
     /// Городок без пожара (для полицейского).
     pub fn quiet() -> Self {
-        let mut t = Self::new(0.0);
+        let mut t = Self::new(0.0, Scene::Houses);
         for h in t.houses.iter_mut() {
             h.fire = 0.0;
         }
@@ -367,6 +460,26 @@ impl Town {
         for d in self.drops.iter_mut() {
             d.pos += d.vel * dt;
             d.life -= dt;
+            // Машина: пена гасит (и остаётся хлопьями), вода — раздувает.
+            if let Some(c) = self.car.as_mut().filter(|c| c.burnt.is_none() && c.rect(ts).contains(d.pos)) {
+                d.life = 0.0;
+                if c.fire > 0.0 {
+                    if d.foam {
+                        c.fire = (c.fire - 0.02).max(0.0);
+                        if c.foam.len() < 40 {
+                            c.foam.push(d.pos);
+                        }
+                        if c.fire <= 0.0 {
+                            c.out = Some(0.0);
+                        }
+                    } else {
+                        c.fire = (c.fire + 0.004).min(1.0);
+                        self.wrong = 2.0;
+                    }
+                    self.steam.push((d.pos, 0.0));
+                }
+                continue;
+            }
             if let Some(h) = self.houses.iter_mut().find(|h| rect(h).contains(d.pos)) {
                 d.life = 0.0;
                 if h.fire > 0.0 {
@@ -391,12 +504,31 @@ impl Town {
                 *b += dt;
             }
             // Горит — домик понемногу разрушается; кончился — сгорел.
+            // (Машина — ниже.)
             if h.fire > 0.0 && self.done.is_none() {
                 h.hp -= dt / BURN_TIME;
                 if h.hp <= 0.0 {
                     h.hp = 0.0;
                     h.fire = 0.0;
                     h.burnt = Some(0.0);
+                    self.missed += 1;
+                }
+            }
+        }
+        if let Some(c) = self.car.as_mut() {
+            if let Some(o) = &mut c.out {
+                *o += dt;
+            }
+            if let Some(b) = &mut c.burnt {
+                *b += dt;
+            }
+            if c.fire > 0.0 && self.done.is_none() {
+                c.hp -= dt / CAR_BURN;
+                if c.hp <= 0.0 {
+                    c.hp = 0.0;
+                    c.fire = 0.0;
+                    c.burnt = Some(0.0);
+                    c.foam.clear();
                     self.missed += 1;
                 }
             }
@@ -423,7 +555,7 @@ impl Town {
                 }
             }
         }
-        if self.done.is_none() && self.pending == 0 && self.burning() == 0 {
+        if self.done.is_none() && self.pending == 0 && self.burning() == 0 && !self.car_burning() {
             self.done = Some(0.0);
         } else if let Some(d) = &mut self.done {
             *d += dt;
@@ -437,7 +569,7 @@ impl Town {
         while self.spray > 0.03 {
             self.spray -= 0.03;
             let side = vec2(-dir.y, dir.x) * rand::gen_range(-1.0, 1.0) * ts * 0.8;
-            self.drops.push(Drop { pos: from, vel: dir * ts * 11.0 + side, life: 0.6 });
+            self.drops.push(Drop { pos: from, vel: dir * ts * 11.0 + side, life: 0.6, foam: self.foam });
         }
     }
 }
@@ -497,7 +629,7 @@ mod tests {
     /// `MAX_BURNING` сразу), каждый сгорает, все пять — в штраф.
     #[test]
     fn unattended_houses_burn_down_one_by_one() {
-        let mut t = Town::new(1000.0);
+        let mut t = Town::new(1000.0, Scene::Houses);
         assert_eq!(t.burning(), 1, "сначала горит один");
         let dt = 0.1;
         let mut time = 0.0;
@@ -513,11 +645,58 @@ mod tests {
     /// Родитель пропустил — без штрафа; время вышло — штраф за горящие.
     #[test]
     fn skip_has_no_fine_help_has() {
-        let mut t = Town::new(1000.0);
+        let mut t = Town::new(1000.0, Scene::Houses);
         t.finish();
         assert_eq!(t.missed, 0);
-        let mut t = Town::new(1000.0);
+        let mut t = Town::new(1000.0, Scene::Houses);
         t.help();
         assert_eq!(t.missed, 1);
+    }
+
+    /// «Горит машина»: машина и бочка — на улице, домики не горят; вода
+    /// машину не тушит (только раздувает), пена — тушит; без тушения
+    /// машина сгорает — штраф.
+    #[test]
+    fn car_fire_needs_foam() {
+        let ts = 32.0;
+        for _ in 0..30 {
+            let mut t = Town::new(1000.0, Scene::Car);
+            let (cell, barrel) = (t.car.as_ref().unwrap().at, t.barrel.unwrap());
+            let road = |p: Vec2| t.layout.road((p / town::CELL as f32).floor().as_ivec2());
+            assert!(road(cell) && road(barrel));
+            assert_eq!(t.burning(), 0);
+            assert_eq!(t.pending, 0);
+            // Вода: огонь только растёт.
+            // Льём вдоль улицы (с той стороны, куда машина смотрит).
+            let dir = if t.car.as_ref().unwrap().size.x > t.car.as_ref().unwrap().size.y { vec2(1.0, 0.0) } else { vec2(0.0, 1.0) };
+            let from = cell * ts - dir * ts * 2.5;
+            let before = t.car.as_ref().unwrap().fire;
+            for _ in 0..30 {
+                t.spray(from, dir, 1.0 / 30.0, ts);
+                t.step(1.0 / 30.0, ts);
+            }
+            assert!(t.car.as_ref().unwrap().fire > before && t.wrong > 0.0);
+            // У бочки — пена; пеной гасится.
+            t.water = 0.0;
+            for _ in 0..90 {
+                t.tank(barrel * ts, false, 1.0 / 30.0, ts);
+            }
+            assert!(t.foam && t.water >= 1.0);
+            let mut k = 0;
+            while t.done.is_none() && k < 900 {
+                t.spray(from, dir, 1.0 / 30.0, ts);
+                t.step(1.0 / 30.0, ts);
+                k += 1;
+            }
+            assert!(t.car.as_ref().unwrap().out.is_some() && t.missed == 0, "пена не потушила");
+        }
+        // Никто не тушит — сгорает, штраф.
+        let mut t = Town::new(1000.0, Scene::Car);
+        let mut k = 0;
+        while t.done.is_none() && k < 3000 {
+            t.step(1.0 / 30.0, ts);
+            k += 1;
+        }
+        assert!(t.car.as_ref().unwrap().burnt.is_some() && t.missed == 1);
     }
 }
