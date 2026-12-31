@@ -203,7 +203,9 @@ pub const CASES: [Case; 32] = [
     Case { text: "Девочка порезала коленку", girl: true, part: Some(Part::Leg), ok: &[Aid::Plaster, Aid::Water], trap: Some(Aid::Sleeve), near: &[] },
     Case { text: "Мальчик проглотил монетку", girl: false, part: None, ok: &[Aid::Adult, Aid::Call112, Aid::Doctor], trap: Some(Aid::Candy), near: &[] },
     Case { text: "У девочки шатается зуб после удара", girl: true, part: Some(Part::Tooth), ok: &[Aid::Dentist], trap: Some(Aid::Candy), near: &[Part::Head, Part::Throat] },
-    Case { text: "Мальчик обгорел на солнце", girl: false, part: Some(Part::Arm), ok: &[Aid::Shade, Aid::Cold, Aid::Water], trap: Some(Aid::Oil), near: &[] },
+    // «Что болит?» тут не спрашиваем: обгорает всё сразу (плечи, спина,
+    // лицо), и «руки» не угадать даже взрослому — сразу «Что делать?».
+    Case { text: "Мальчик обгорел на солнце", girl: false, part: None, ok: &[Aid::Shade, Aid::Cold, Aid::Water], trap: Some(Aid::Oil), near: &[] },
     // Для историй (story.rs): розетка и ремень безопасности.
     Case { text: "Мальчика ударило током из розетки", girl: false, part: Some(Part::Arm), ok: &[Aid::Adult, Aid::Call112, Aid::Doctor], trap: Some(Aid::Play), near: &[] },
     Case { text: "Мальчик не пристегнулся и ударился лбом", girl: false, part: Some(Part::Head), ok: &[Aid::Cold, Aid::Water, Aid::Doctor], trap: Some(Aid::Play), near: &[Part::Eye, Part::Nose] },

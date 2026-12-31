@@ -20,7 +20,8 @@
 //! пустой — «Вода кончилась — к гидранту!», стрелка ведёт к ближайшему
 //! гидранту; встал рядом — шланг, бак наполняется за `REFILL` секунд.
 //!
-//! Потушили всё — «Потушили!»; сгорело что-то — «Сгорело домиков: N»;
+//! Потушил всё сам — «Потушил все 5 домиков! Молодец!»; сгорело что-то —
+//! «Сгорело домиков: N»; пропустил родитель — просто «Потушили!»;
 //! вышло время — «Приехала подмога!» и огонь гаснет. Потом вопрос пожарного (читает родитель), верно — награда и домой.
 //!
 //! Городок (улицы, дома, районы) — в town.rs, сама поездка — в rocket.rs.
@@ -162,7 +163,7 @@ pub const QUESTIONS: [(&str, [Icon; 4]); 18] = [
     ("Загорелась одежда. Что делать?", [Icon::RollKid, Icon::RunKid, Icon::Blow, Icon::Ball]),
     ("Что пищит, если в доме дым?", [Icon::SmokeAlarm, Icon::Book, Icon::ToyCar, Icon::Pillow]),
     ("Где пожарные ждут вызова?", [Icon::Station, Icon::Hospital, Icon::Shop, Icon::Bed]),
-    ("Чем пожарный забирается высоко?", [Icon::Ladder, Icon::Umbrella, Icon::Rope, Icon::Ball]),
+    ("На чём пожарный забирается высоко?", [Icon::Ladder, Icon::Umbrella, Icon::Rope, Icon::Ball]),
     ("Что выключить, уходя из кухни?", [Icon::Stove, Icon::Book, Icon::Apple, Icon::Pillow]),
     ("Откуда пожарные берут воду?", [Icon::Hydrant, Icon::Cup, Icon::Puddle, Icon::Towel]),
     ("Какого цвета пожарная машина?", [Icon::Swatch(0), Icon::Swatch(1), Icon::Swatch(2), Icon::Swatch(3)]),
@@ -222,6 +223,8 @@ pub struct Town {
     /// Сколько домиков не потушил ребёнок (сгорели или потушила подмога) —
     /// за каждый штраф.
     pub missed: u32,
+    /// Пропустил родитель (кнопкой) — без похвалы «Молодец!».
+    pub skipped: bool,
     /// Всё потушено: сколько прошло.
     pub done: Option<f32>,
     /// Капли выпускаются чаще, чем кадры — копим время.
@@ -266,6 +269,7 @@ impl Town {
             steam: Vec::new(),
             left: time,
             missed: 0,
+            skipped: false,
             done: None,
             spray: 0.0,
             pending: FIRES - 1,
@@ -333,6 +337,7 @@ impl Town {
             h.missed = m;
         }
         self.helped = false;
+        self.skipped = true;
     }
 
     /// Сколько сгорело совсем.
@@ -488,8 +493,10 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
             "Приехала подмога!".to_string()
         } else if lost > 0 {
             format!("Сгорело домиков: {lost}")
-        } else {
+        } else if town.skipped {
             "Потушили!".to_string()
+        } else {
+            format!("Потушил все {FIRES} домиков! Молодец!")
         };
         let msg = msg.as_str();
         let full = measure_text_nice(msg, None, 90, 1.0).width;
