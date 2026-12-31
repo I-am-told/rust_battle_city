@@ -48,10 +48,10 @@ impl Town {
     pub fn ladder_step(&mut self, car: Vec2, held: bool, dt: f32, ts: f32) -> bool {
         self.hosing = false;
         self.high = (self.high - dt).max(0.0);
-        let Some(i) = self.tower else { return false };
-        let h = &self.houses[i];
-        let near = near_rect(h.rect(ts), car, LADDER_REACH * ts);
-        if !near || h.burnt.is_some() {
+        let Some((rect, _)) = self.ladder_target(ts) else { return false };
+        let near = near_rect(rect, car, LADDER_REACH * ts);
+        let burnt = self.tower.is_some_and(|i| self.houses[i].burnt.is_some());
+        if !near || burnt {
             self.ladder = (self.ladder - dt * 2.0).max(0.0);
             return false;
         }
@@ -124,11 +124,10 @@ pub fn draw_tower(h: &House, lot: Rect, ts: f32, t: f32) {
 /// Лестница от машины к верхнему этажу: выдвигается на долю `k`;
 /// поднята и льют — струя из её конца в окна.
 pub fn draw_ladder(town: &Town, car: Vec2, ts: f32, t: f32) {
-    let Some(i) = town.tower else { return };
+    let Some((_, top)) = town.ladder_target(ts) else { return };
     if town.ladder <= 0.0 {
         return;
     }
-    let top = top_of(town.houses[i].rect(ts), ts);
     let tip = car.lerp(top, town.ladder);
     let d = (tip - car).normalize_or_zero();
     let side = vec2(-d.y, d.x) * ts * 0.28;

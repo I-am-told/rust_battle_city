@@ -267,7 +267,7 @@ impl Game {
         let raising = town.ladder_step(c, fire_held, dt, ts);
         // Спасти ребёнка: по лестнице — в машину, из машины — к маме.
         match town.rescue_step(c, dt, ts) {
-            Some(fire::RescueEvent::InCar) => self.sfx.push(Sfx::BonusPickup),
+            Some(fire::RescueEvent::InCar) => self.sfx.push(if town.scene == fire::Scene::Kitten { Sfx::Meow } else { Sfx::BonusPickup }),
             Some(fire::RescueEvent::Home) => self.sfx.push(Sfx::LifeUp),
             None => {}
         }

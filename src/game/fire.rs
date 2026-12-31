@@ -27,7 +27,8 @@
 //! Виды пожара (`Scene`, по очереди): горят домики (выше), горит машина
 //! (fire/car.rs: тушат пеной, не водой), высокий дом (fire/tower.rs: нужна
 //! лестница), спасти ребёнка из окна (fire/rescue.rs), горит трава
-//! (fire/field.rs: огонь ползёт к домам). После каждого — свой вопрос.
+//! (fire/field.rs: огонь ползёт к домам), котёнок на дереве (без огня,
+//! fire/rescue.rs). После каждого — свой вопрос.
 //!
 //! Городок (улицы, дома, районы) — в town.rs, сама поездка — в rocket.rs.
 
@@ -62,10 +63,12 @@ pub enum Scene {
     Rescue,
     /// Горит сухая трава, огонь ползёт к домам.
     Grass,
+    /// Котёнок на дереве — снять лестницей и отвезти хозяйке (огня нет).
+    Kitten,
 }
 
 impl Scene {
-    pub const ALL: [Scene; 5] = [Scene::Houses, Scene::Car, Scene::Tower, Scene::Rescue, Scene::Grass];
+    pub const ALL: [Scene; 6] = [Scene::Houses, Scene::Car, Scene::Tower, Scene::Rescue, Scene::Grass, Scene::Kitten];
 
     /// Вопрос после этого пожара (номер в `QUESTIONS`) — если он свой;
     /// `None` — любой из общих.
@@ -76,6 +79,7 @@ impl Scene {
             Scene::Tower => Some(LADDER_QUESTION),
             Scene::Rescue => Some(SMOKE_QUESTION),
             Scene::Grass => Some(MATCHES_QUESTION),
+            Scene::Kitten => Some(LADDER_QUESTION),
         }
     }
 }
@@ -353,6 +357,11 @@ impl Town {
             car = Some(c);
             barrel = Some(b);
             pending = 0;
+        } else if scene == Scene::Kitten {
+            let tree = place_tree(&layout);
+            let mom = place_mom(&layout, Rect::new(tree.x - 1.0, tree.y - 1.0, 2.0, 2.0), 1.0);
+            rescue = Some(Rescue { kid: Kid::Window, mom, tree: Some(tree) });
+            pending = 0;
         } else if scene == Scene::Grass {
             field = Some(Field::new(&layout, &houses));
             pending = 0;
@@ -361,7 +370,7 @@ impl Town {
             if let Some(i) = tower {
                 houses[i].fire = if scene == Scene::Rescue { 0.5 } else { 0.7 };
                 if scene == Scene::Rescue {
-                    rescue = Some(Rescue { kid: Kid::Window, mom: place_mom(&layout, houses[i].rect(1.0), 1.0) });
+                    rescue = Some(Rescue { kid: Kid::Window, mom: place_mom(&layout, houses[i].rect(1.0), 1.0), tree: None });
                 }
             }
             pending = 0;
@@ -935,5 +944,37 @@ mod tests {
         }
         let c = (p / ts).floor().as_ivec2();
         assert_eq!(t.field.as_ref().unwrap().tiles[(c.y * FIELD_N + c.x) as usize], Grass::Wet);
+    }
+
+    /// «Котёнок на дереве»: огня нет; к дереву можно подъехать на длину
+    /// лестницы; лестница — котёнок в машине; у хозяйки — конец без штрафа.
+    #[test]
+    fn kitten_from_tree() {
+        let ts = 32.0;
+        let dt = 1.0 / 30.0;
+        for _ in 0..40 {
+            let mut t = Town::new(1000.0, Scene::Kitten);
+            assert_eq!(t.burning(), 0);
+            let (rect, _) = t.ladder_target(ts).expect("дерево");
+            let mom = t.rescue.as_ref().unwrap().mom;
+            assert!(t.layout.road((mom / town::CELL as f32).floor().as_ivec2()));
+            let spot = (0..town::GRID * town::GRID)
+                .map(|k| ivec2(k % town::GRID, k / town::GRID))
+                .filter(|c| t.layout.road(*c))
+                .map(|c| ((c * town::CELL).as_vec2() + vec2(1.0, 1.0)) * ts)
+                .find(|p| near_rect(rect, *p, LADDER_REACH * ts))
+                .expect("к дереву не подъехать");
+            t.step(dt, ts);
+            assert!(t.done.is_none());
+            let mut k = 0;
+            while t.rescue.as_ref().unwrap().kid != Kid::InCar && k < 400 {
+                t.ladder_step(spot, true, dt, ts);
+                t.rescue_step(spot, dt, ts);
+                k += 1;
+            }
+            assert_eq!(t.rescue_step(mom * ts, dt, ts), Some(RescueEvent::Home));
+            t.step(dt, ts);
+            assert!(t.done.is_some() && t.missed == 0);
+        }
     }
 }

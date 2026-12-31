@@ -3,6 +3,9 @@
 //! ребёнок спускается в машину; отвезти его к маме (стрелка ведёт к ней);
 //! потом потушить дом. Пока ребёнок в доме, дом не сгорает совсем — тут
 //! никто не пострадает, это история про то, что пожарные спасают.
+//!
+//! «Котёнок на дереве» — то же без огня: котёнок сидит на дереве у
+//! дороги и мяукает; лестница — спускается в машину; отвезти хозяйке.
 
 use super::*;
 
@@ -30,6 +33,35 @@ pub struct Rescue {
     pub kid: Kid,
     /// Где мама ждёт (центр клетки улицы, клетки).
     pub mom: Vec2,
+    /// Котёнок на дереве (а не ребёнок в окне): где дерево, клетки.
+    pub tree: Option<Vec2>,
+}
+
+/// Дерево для котёнка: во дворе или сквере вплотную к улице, подальше от
+/// начала (центр крупной клетки, клетки).
+pub fn place_tree(l: &town::Layout) -> Vec2 {
+    let cells: Vec<IVec2> = (0..town::GRID * town::GRID).map(|i| ivec2(i % town::GRID, i / town::GRID)).collect();
+    let ok = |c: &IVec2| {
+        matches!(l.at(*c), Some(town::Ground::Park) | Some(town::Ground::Yard))
+            && [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y].iter().any(|d| l.road(*c + *d))
+            && (*c - town::START).abs().element_sum() >= 4
+    };
+    let good: Vec<IVec2> = cells.iter().copied().filter(ok).collect();
+    let c = if good.is_empty() { town::START + IVec2::X } else { good[rand::gen_range(0, good.len())] };
+    (c * town::CELL).as_vec2() + vec2(1.0, 1.0)
+}
+
+impl Town {
+    /// Куда ставить лестницу: возле чего встать (прямоугольник, пиксели)
+    /// и куда она тянется (пиксели) — высокий дом или дерево с котёнком.
+    pub fn ladder_target(&self, ts: f32) -> Option<(Rect, Vec2)> {
+        if let Some(i) = self.tower {
+            let r = self.houses[i].rect(ts);
+            return Some((r, top_of(r, ts)));
+        }
+        let t = self.rescue.as_ref()?.tree? * ts;
+        Some((Rect::new(t.x - ts, t.y - ts, ts * 2.0, ts * 2.0), t - vec2(0.0, ts * 1.2)))
+    }
 }
 
 /// Что случилось за кадр (для звука).
@@ -101,14 +133,16 @@ const SKIN: Color = Color::new(0.98, 0.8, 0.65, 1.0);
 /// Мама на улице (машет), ребёнок в окне («Помогите!»), на лестнице, в
 /// машине или с мамой (сердечко). `car` — центр машины.
 pub fn draw_rescue(town: &Town, car: Vec2, ts: f32, t: f32) {
-    let (Some(r), Some(i)) = (&town.rescue, town.tower) else { return };
-    let top = top_of(town.houses[i].rect(ts), ts);
+    let (Some(r), Some((_, top))) = (&town.rescue, town.ladder_target(ts)) else { return };
+    if let Some(tr) = r.tree {
+        draw_big_tree(tr * ts, ts);
+    }
     let mom = r.mom * ts;
     let wave = (t * 6.0).sin() * 0.15;
     match r.kid {
         Kid::Home(k) => {
             draw_kid(mom + vec2(-ts * 0.7, 0.0), ts * 2.6, true, 1, 0.0, false, MOM_SHIRT, SKIN);
-            draw_kid(mom + vec2(ts * 0.8, ts * 0.4), ts * 1.7, false, 1, 0.0, false, KID_SHIRT, SKIN);
+            who(r, mom + vec2(ts * 0.8, ts * 0.4), ts * 1.7, 1, t);
             let h = mom + vec2(0.0, -ts * (1.6 + (k * 2.0).min(1.0) * 0.6));
             draw_circle(h.x - ts * 0.18, h.y, ts * 0.22, RED);
             draw_circle(h.x + ts * 0.18, h.y, ts * 0.22, RED);
@@ -122,9 +156,9 @@ pub fn draw_rescue(town: &Town, car: Vec2, ts: f32, t: f32) {
     }
     match r.kid {
         Kid::Window => {
-            let p = top + vec2(0.0, ts * 0.9);
-            draw_kid(p, ts * 1.8, false, -1, wave, false, KID_SHIRT, SKIN);
-            let m = "Помогите!";
+            let p = top + vec2(0.0, if r.tree.is_some() { 0.0 } else { ts * 0.9 });
+            who(r, p, ts * 1.8, -1, t);
+            let m = if r.tree.is_some() { "Мяу!" } else { "Помогите!" };
             let d = measure_text_nice(m, None, (ts * 0.7) as u16, 1.0);
             // Надпись — справа от окна, а у правого края поля — слева.
             let edge = (town::GRID * town::CELL) as f32 * ts;
@@ -138,11 +172,30 @@ pub fn draw_rescue(town: &Town, car: Vec2, ts: f32, t: f32) {
         Kid::Climbing(k) => {
             let u = (k / CLIMB).clamp(0.0, 1.0);
             let p = top.lerp(car, u);
-            draw_kid(p, ts * 1.4, false, 0, 0.0, false, KID_SHIRT, SKIN);
+            who(r, p, ts * 1.4, 0, t);
         }
         Kid::InCar => {
-            draw_kid(car + vec2(0.0, -ts * 0.4), ts * 1.4, false, 1, 0.0, false, KID_SHIRT, SKIN);
+            who(r, car + vec2(0.0, -ts * 0.4), ts * 1.4, 1, t);
         }
         Kid::Home(_) => {}
     }
+}
+
+/// Кого спасаем: ребёнка или котёнка.
+fn who(r: &Rescue, p: Vec2, s: f32, mood: i32, t: f32) {
+    if r.tree.is_some() {
+        crate::entities::runners::draw_cat(p, s * 1.1, t, false, Color::new(0.9, 0.2, 0.3, 1.0));
+    } else {
+        draw_kid(p, s, false, mood, (t * 6.0).sin() * 0.15 * (mood < 0) as i32 as f32, false, KID_SHIRT, SKIN);
+    }
+}
+
+/// Большое дерево у дороги (на нём котёнок): ствол и пышная крона.
+fn draw_big_tree(c: Vec2, ts: f32) {
+    draw_circle(c.x + ts * 0.3, c.y + ts * 0.3, ts * 1.5, Color::new(0.0, 0.0, 0.0, 0.2));
+    draw_rectangle(c.x - ts * 0.2, c.y - ts * 0.2, ts * 0.4, ts * 1.2, Color::new(0.45, 0.3, 0.18, 1.0));
+    for (dx, dy, r) in [(0.0f32, -0.9f32, 1.1f32), (-0.7, -0.4, 0.8), (0.7, -0.4, 0.8), (0.0, -0.1, 0.9)] {
+        draw_circle(c.x + dx * ts, c.y + dy * ts, r * ts, Color::new(0.25, 0.55, 0.25, 1.0));
+    }
+    draw_circle(c.x - ts * 0.3, c.y - ts * 1.2, ts * 0.4, Color::new(0.35, 0.65, 0.3, 1.0));
 }
