@@ -162,6 +162,12 @@ impl Call {
     fn target_rect(&self, ts: f32) -> Rect {
         self.town.houses[self.target].rect(ts)
     }
+
+    /// Полоска «Едем к больному!» сверху; если цель в верхнем ряду —
+    /// снизу, чтобы её не закрывать.
+    fn hud_on_top(&self, ts: f32) -> bool {
+        self.target_rect(ts).y > ts * 4.0
+    }
 }
 
 enum Phase {

@@ -361,7 +361,7 @@ pub(super) fn draw_call_hud(call: &Call, field: Vec2, ts: f32, t: f32) {
     let d = crate::ui_text::measure_text_nice(text, None, 40, 1.0);
     let w = d.width + ts * 3.2;
     // Сверху; если цель в верхнем ряду — снизу, чтобы её не закрывать.
-    let top = call.target_rect(ts).y > ts * 4.0;
+    let top = call.hud_on_top(ts);
     let (x0, y0) = (field.x / 2.0 - w / 2.0, if top { ts * 0.15 } else { field.y - ts * 1.85 });
     draw_rectangle(x0, y0, w, ts * 1.7, Color::new(0.0, 0.0, 0.0, 0.55));
     // Сердечко: меньше и чаще бьётся, когда время на исходе; кончилось —
@@ -428,13 +428,17 @@ impl Game {
         }
     }
 
-    /// Копилка на рамке и текущий пример над полем.
+    /// Копилка на рамке и текущий пример. В поездках (ракета, профессии)
+    /// пример внизу поля — сверху там подсказки заданий, чтобы не
+    /// налезали; если внизу полоска скорой — сверху. В бою — сверху, как
+    /// раньше (внизу штаб).
     pub(crate) fn draw_wallet(&self) {
         let ts = self.tile_size;
         wallet::draw(ts, self.wallet_fx.first());
         if let Some(c) = self.wallet_fx.first() {
             let field = vec2(self.map.width as f32, self.map.height as f32) * ts;
-            wallet::draw_example(c, field, ts);
+            let top = self.trip.as_ref().is_none_or(|t| matches!(&t.phase, Phase::Call(call) if !call.hud_on_top(ts)));
+            wallet::draw_example(c, field, ts, top);
         }
     }
 }

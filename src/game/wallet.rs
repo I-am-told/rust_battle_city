@@ -99,8 +99,9 @@ pub fn draw(ts: f32, now: Option<&Change>) {
     draw_text_nice(&t, m.x - d.width / 2.0, m.y + ts * 2.2, ts * 1.4, col);
 }
 
-/// Пример над полем (вверху по центру): [монетка] 5 + 1 = 6.
-pub fn draw_example(c: &Change, field: Vec2, ts: f32) {
+/// Пример внизу поля по центру: [монетка] 5 + 1 = 6 (`top` — вверху,
+/// если внизу занято).
+pub fn draw_example(c: &Change, field: Vec2, ts: f32, top: bool) {
     let a = if c.t < 0.2 { c.t / 0.2 } else if c.t > SHOW - 0.3 { ((SHOW - c.t) / 0.3).max(0.0) } else { 1.0 };
     let plus = c.delta >= 0;
     let sign = if plus { "+" } else { "−" };
@@ -112,7 +113,7 @@ pub fn draw_example(c: &Change, field: Vec2, ts: f32) {
     let icon = ts * 1.5;
     let w = icon + ts * 0.5 + dl.width + dr.width;
     let x0 = field.x / 2.0 - w / 2.0;
-    let y = ts * 3.2;
+    let y = if top { ts * 3.2 } else { field.y - ts * 0.75 };
     draw_rectangle(x0 - ts * 0.5, y - ts * 1.5, w + ts, ts * 2.3, Color::new(0.0, 0.0, 0.0, 0.6 * a));
     draw_coin(vec2(x0 + icon / 2.0, y - ts * 0.4), icon);
     let col = if plus { Color::new(0.55, 1.0, 0.55, a) } else { Color::new(1.0, 0.5, 0.45, a) };
