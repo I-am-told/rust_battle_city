@@ -101,6 +101,8 @@ async fn main() {
     // Подсказка в примерах ракеты (по умолчанию включена) — в hint.txt.
     let hint_file = hint_path(&config_dir());
     let mut hint = load_hint(&hint_file);
+    // Память между играми (колоды сюжетов, заданные вопросы) — в session.txt.
+    game::session::load(game::session::path(&config_dir()));
     let settings = |difficulty, helper, builders, runner, child, hint| PlaySettings { difficulty, helper, builders, runner, child, hint };
 
     let mut screen = Screen::Menu(Menu::new(0, &keys_path, hiscore, stage, map_count(), settings(difficulty, helper, builders, runner, child, hint)));
