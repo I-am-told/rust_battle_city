@@ -59,6 +59,43 @@ pub fn measure_text_nice(t: impl AsRef<str>, _font: Option<&Font>, font_size: u1
     text::measure_text(t, Some(&font), base, size / base as f32)
 }
 
+/// Крупная надпись по центру полосы шириной `width` (базовая линия около
+/// `y`), с полупрозрачной подложкой. Не влезает (с отступом `pad` по
+/// краям) — в две строки по самому удачному пробелу; всё ещё не влезает —
+/// мельче. Так надпись никогда не вылезает за поле.
+pub fn draw_banner(msg: &str, width: f32, y: f32, font_size: f32, pad: f32, color: Color, bg: f32) {
+    let lines = banner_lines(msg, width - pad * 2.0, font_size);
+    let w = |t: &str, f: f32| measure_text_nice(t, None, f as u16, 1.0).width;
+    let room = width - pad * 2.0;
+    let widest = lines.iter().map(|l| w(l, font_size)).fold(0.0, f32::max);
+    let fs = font_size * (room / widest.max(1.0)).min(1.0);
+    let n = lines.len() as f32;
+    let y0 = y - (n - 1.0) * fs * 0.55;
+    let bw = lines.iter().map(|l| w(l, fs)).fold(0.0, f32::max);
+    let top = y0 - fs * 0.85;
+    macroquad::shapes::draw_rectangle(width / 2.0 - bw / 2.0 - pad * 0.5, top, bw + pad, fs * (n * 1.1) + pad * 0.3, Color::new(0.0, 0.0, 0.0, bg));
+    for (i, l) in lines.iter().enumerate() {
+        draw_text_nice(l, width / 2.0 - w(l, fs) / 2.0, y0 + i as f32 * fs * 1.1, fs, color);
+    }
+}
+
+/// Разбить надпись на строки для `draw_banner`: влезает в `room` — одна,
+/// иначе две (пробел, при котором длинная из двух строк короче всего).
+pub fn banner_lines(msg: &str, room: f32, font_size: f32) -> Vec<&str> {
+    let w = |t: &str| measure_text_nice(t, None, font_size as u16, 1.0).width;
+    if w(msg) <= room {
+        return vec![msg];
+    }
+    let cut = msg.char_indices().filter(|(_, c)| *c == ' ').map(|(i, _)| i).min_by(|a, b| {
+        let worst = |i: usize| w(&msg[..i]).max(w(&msg[i + 1..]));
+        worst(*a).total_cmp(&worst(*b))
+    });
+    match cut {
+        Some(i) => vec![&msg[..i], &msg[i + 1..]],
+        None => vec![msg],
+    }
+}
+
 /// Размеры растра. Нужный размер берётся ближайшим сверху и уменьшается
 /// (крупнее 64 — увеличивается из 64).
 const BASE_SIZES: [u16; 3] = [16, 32, 64];

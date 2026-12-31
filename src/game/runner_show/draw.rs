@@ -152,11 +152,7 @@ impl Game {
             (None, _) => None,
         };
         if let Some(m) = msg {
-            let size = ts * 1.6;
-            let d = measure_text_nice(m, None, size as u16, 1.0);
-            let (x, y) = (field.x / 2.0 - d.width / 2.0, field.y * 0.45);
-            draw_rectangle(x - ts * 0.5, y - d.offset_y - ts * 0.3, d.width + ts, d.height + ts * 0.6, Color::new(0.0, 0.0, 0.0, 0.6));
-            draw_text_nice(m, x, y, size, YELLOW);
+            crate::ui_text::draw_banner(m, field.x, field.y * 0.45, ts * 1.6, ts * 1.5, YELLOW, 0.6);
         }
         if r.end.is_none() {
             let left = 1.0 - ((r.t - READY).max(0.0) / self.tuning.chase_time.max(1.0)).min(1.0);

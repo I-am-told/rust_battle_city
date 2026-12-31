@@ -456,11 +456,9 @@ pub fn draw_net(p: Vec2, ts: f32) {
     draw_line(p.x, p.y - ts * 0.3, p.x, p.y + ts * 0.3, 1.5, col);
 }
 
-/// Надпись по центру.
+/// Надпись по центру (длинная — в две строки, за поле не вылезает).
 pub fn banner(msg: &str, field: Vec2, ts: f32, col: Color) {
-    let d = measure_text_nice(msg, None, 90, 1.0);
-    draw_rectangle(field.x / 2.0 - d.width / 2.0 - ts, field.y * 0.45 - d.offset_y - ts * 0.4, d.width + ts * 2.0, d.height + ts * 0.8, Color::new(0.0, 0.0, 0.0, 0.5));
-    draw_text_nice(msg, field.x / 2.0 - d.width / 2.0, field.y * 0.45, 90.0, col);
+    crate::ui_text::draw_banner(msg, field.x, field.y * 0.45, 90.0, ts * 1.5, col, 0.5);
 }
 
 /// Полицейский (картинка вопроса и ответ «полицейский»).

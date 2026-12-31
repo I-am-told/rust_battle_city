@@ -179,12 +179,7 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
         } else {
             format!("Потушил все {FIRES} домиков! Молодец!")
         };
-        let msg = msg.as_str();
-        let full = measure_text_nice(msg, None, 90, 1.0).width;
-        let fs = 90.0 * ((field.x - ts * 4.0) / full).min(1.0);
-        let d = measure_text_nice(msg, None, fs as u16, 1.0);
-        draw_rectangle(field.x / 2.0 - d.width / 2.0 - ts, field.y * 0.45 - d.offset_y - ts * 0.4, d.width + ts * 2.0, d.height + ts * 0.8, Color::new(0.0, 0.0, 0.0, 0.5));
-        draw_text_nice(msg, field.x / 2.0 - d.width / 2.0, field.y * 0.45, fs, Color::new(0.5, 0.9, 1.0, 1.0));
+        crate::ui_text::draw_banner(&msg, field.x, field.y * 0.45, 90.0, ts * 1.5, Color::new(0.5, 0.9, 1.0, 1.0), 0.5);
     }
 }
 
