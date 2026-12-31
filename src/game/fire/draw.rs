@@ -7,6 +7,9 @@ use super::*;
 /// Городок: улицы и здания (town.rs), огонь и дым, капли, пар.
 pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
     town::draw_ground(&town.layout, field, ts);
+    if let Some(f) = &town.field {
+        draw_field(f, ts, t);
+    }
     for h in &town.houses {
         let r = h.rect(ts);
         // Огонь и дымок — по меньшей стороне здания.
@@ -77,6 +80,10 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
         let r = if town.tower == Some(i) { tall(h.rect(ts), ts) } else { h.rect(ts) };
         draw_hp_bar(h, r, ts);
     }
+    if let Some(f) = town.field.as_ref().filter(|f| f.burning() > 0 || f.reached > 0.0) {
+        let m = if f.reached > 0.0 { "Огонь дошёл до дома! Туши скорее!" } else { "Горит трава! Туши с краю — не пускай огонь к домам" };
+        banner(m, field, ts, Color::new(1.0, 0.85, 0.5, 1.0));
+    }
     if let Some(r) = &town.rescue {
         let burning = town.tower.is_some_and(|i| town.houses[i].fire > 0.0);
         let tip = match r.kid {
@@ -135,6 +142,8 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
             "Потушил высокий дом! Молодец!".to_string()
         } else if town.scene == Scene::Rescue {
             "Спас ребёнка и потушил дом! Молодец!".to_string()
+        } else if town.scene == Scene::Grass {
+            "Остановил огонь в поле! Молодец!".to_string()
         } else {
             format!("Потушил все {FIRES} домиков! Молодец!")
         };
@@ -345,8 +354,12 @@ pub fn draw_hint_arrow(town: &Town, from: Vec2, ts: f32, t: f32) {
         return;
     }
     let centre = |h: &House| h.rect(ts).center();
-    let Some(h) = town.houses.iter().filter(|h| h.fire > 0.0).min_by(|a, b| (centre(a) - from).length().total_cmp(&(centre(b) - from).length())) else { return };
-    draw_arrow(from, centre(h), ts, t);
+    let house = town.houses.iter().filter(|h| h.fire > 0.0).map(centre).min_by(|a, b| (*a - from).length().total_cmp(&(*b - from).length()));
+    // Трава: ближайший огонь — дом или клетка травы.
+    let grass = town.field.as_ref().and_then(|f| f.nearest(from, ts));
+    let target = [house, grass].into_iter().flatten().min_by(|a, b| (*a - from).length().total_cmp(&(*b - from).length()));
+    let Some(target) = target else { return };
+    draw_arrow(from, target, ts, t);
 }
 
 /// Стрелка у машины (`from`) в сторону `to` (если цель близко — нет).
