@@ -243,7 +243,7 @@ impl Default for Gameplay {
             planet_aliens: 4,
             planet_max_lives: 5,
             rocket_thaw_time: 4.0,
-            fire_time: 45.0,
+            fire_time: 75.0,
             max_lives: 10,
             police_time: 25.0,
             thief_speed: 2.8,

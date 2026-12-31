@@ -4,17 +4,24 @@
 //! справляется:
 //! - огонь от воды только уменьшается и сам не разгорается обратно;
 //! - потушенный домик больше никогда не загорается;
-//! - пожаров всего `FIRES`: сначала три, потом ещё по одному, но только
-//!   пока горит меньше трёх;
-//! - сверху ряд значков: потушенные — зелёные, горящие — красные, ещё
-//!   не начавшиеся — серые; от машины стрелка к ближайшему пожару.
+//! - пожаров всего `FIRES`, загораются по одному (не все сразу): сначала
+//!   один, потом ещё по одному, но только пока горит меньше `MAX_BURNING`;
+//! - над горящим домиком шкала: сколько он ещё простоит. Горит долго —
+//!   постепенно темнеет, трескается, проваливается крыша; за `BURN_TIME`
+//!   секунд сгорает совсем (остаются развалины);
+//! - сверху ряд значков: потушенные — зелёные, сгоревшие — чёрные,
+//!   горящие — красные, ещё не начавшиеся — серые; от машины стрелка к
+//!   ближайшему пожару.
+//!
+//! За каждый не потушенный домик (сгорел или потушила подмога) — штраф
+//! монетками (десятая часть копилки, как за ошибку).
 //!
 //! Вода в баке кончается (полного бака хватает на `TANK` секунд струи):
 //! пустой — «Вода кончилась — к гидранту!», стрелка ведёт к ближайшему
 //! гидранту; встал рядом — шланг, бак наполняется за `REFILL` секунд.
 //!
-//! Потушили всё — «Потушили!»; вышло время — «Приехала подмога!» и огонь
-//! гаснет. Потом вопрос пожарного (читает родитель), верно — награда и домой.
+//! Потушили всё — «Потушили!»; сгорело что-то — «Сгорело домиков: N»;
+//! вышло время — «Приехала подмога!» и огонь гаснет. Потом вопрос пожарного (читает родитель), верно — награда и домой.
 //!
 //! Городок (улицы, дома, районы) — в town.rs, сама поездка — в rocket.rs.
 
@@ -173,13 +180,21 @@ pub struct House {
     pub fire: f32,
     /// Потушили: сколько прошло (искорки). Потушенный больше не горит.
     pub out: Option<f32>,
+    /// Сколько ещё простоит, пока горит: 1 — целый, 0 — сгорел.
+    pub hp: f32,
+    /// Сгорел совсем: сколько прошло (дымок над развалинами).
+    pub burnt: Option<f32>,
+    /// Потушил не ребёнок, а подмога (время вышло).
+    pub missed: bool,
 }
 
-/// Сколько всего пожаров за выезд и сколько горят сразу.
+/// Сколько всего пожаров за выезд и сколько могут гореть сразу.
 pub const FIRES: u32 = 5;
-const START_FIRES: usize = 3;
+const MAX_BURNING: usize = 2;
 /// Новый пожар — не раньше, чем через столько секунд после прошлого.
-const NEW_FIRE_EVERY: f32 = 5.0;
+const NEW_FIRE_EVERY: f32 = 8.0;
+/// Горящий домик сгорает совсем за столько секунд.
+pub const BURN_TIME: f32 = 30.0;
 
 /// Полного бака хватает на столько секунд струи.
 pub const TANK: f32 = 6.0;
@@ -204,6 +219,9 @@ pub struct Town {
     pub steam: Vec<(Vec2, f32)>,
     /// Сколько осталось секунд.
     pub left: f32,
+    /// Сколько домиков не потушил ребёнок (сгорели или потушила подмога) —
+    /// за каждый штраф.
+    pub missed: u32,
     /// Всё потушено: сколько прошло.
     pub done: Option<f32>,
     /// Капли выпускаются чаще, чем кадры — копим время.
@@ -233,16 +251,13 @@ impl House {
 }
 
 impl Town {
-    /// Новый городок (town.rs); сначала горят три домика или магазина.
+    /// Новый городок (town.rs); сначала горит один домик или магазин.
     pub fn new(time: f32) -> Self {
         let layout = town::Layout::generate();
-        let mut houses: Vec<House> = layout.buildings.iter().map(|b| House { b: b.clone(), fire: 0.0, out: None }).collect();
-        let mut idx: Vec<usize> = (0..houses.len()).filter(|&i| houses[i].lot().burns()).collect();
-        for i in (1..idx.len()).rev() {
-            idx.swap(i, rand::gen_range(0, i + 1));
-        }
-        for &i in idx.iter().take(START_FIRES) {
-            houses[i].fire = 0.6;
+        let mut houses: Vec<House> = layout.buildings.iter().map(|b| House { b: b.clone(), fire: 0.0, out: None, hp: 1.0, burnt: None, missed: false }).collect();
+        let idx: Vec<usize> = (0..houses.len()).filter(|&i| houses[i].lot().burns()).collect();
+        if !idx.is_empty() {
+            houses[idx[rand::gen_range(0, idx.len())]].fire = 0.6;
         }
         Self {
             layout,
@@ -250,9 +265,10 @@ impl Town {
             drops: Vec::new(),
             steam: Vec::new(),
             left: time,
+            missed: 0,
             done: None,
             spray: 0.0,
-            pending: FIRES - START_FIRES as u32,
+            pending: FIRES - 1,
             next_fire: NEW_FIRE_EVERY,
             helped: false,
             water: 1.0,
@@ -289,12 +305,15 @@ impl Town {
         self.houses.iter().filter(|h| h.fire > 0.0).count()
     }
 
-    /// Время вышло: приехала подмога, всё гаснет.
+    /// Время вышло: приехала подмога, всё гаснет (не потушенные ребёнком
+    /// — в штраф).
     pub fn help(&mut self) {
         for h in self.houses.iter_mut() {
             if h.fire > 0.0 {
                 h.fire = 0.0;
                 h.out = Some(0.0);
+                h.missed = true;
+                self.missed += 1;
             }
         }
         self.pending = 0;
@@ -304,10 +323,21 @@ impl Town {
         }
     }
 
-    /// Родитель пропустил: всё гаснет, как будто потушили сами.
+    /// Родитель пропустил: всё гаснет, как будто потушили сами (без
+    /// штрафа).
     pub fn finish(&mut self) {
+        let (missed, marks): (u32, Vec<bool>) = (self.missed, self.houses.iter().map(|h| h.missed).collect());
         self.help();
+        self.missed = missed;
+        for (h, m) in self.houses.iter_mut().zip(marks) {
+            h.missed = m;
+        }
         self.helped = false;
+    }
+
+    /// Сколько сгорело совсем.
+    pub fn burnt(&self) -> usize {
+        self.houses.iter().filter(|h| h.burnt.is_some()).count()
     }
 
     /// Городок без пожара (для полицейского).
@@ -347,9 +377,22 @@ impl Town {
             if let Some(o) = &mut h.out {
                 *o += dt;
             }
+            if let Some(b) = &mut h.burnt {
+                *b += dt;
+            }
+            // Горит — домик понемногу разрушается; кончился — сгорел.
+            if h.fire > 0.0 && self.done.is_none() {
+                h.hp -= dt / BURN_TIME;
+                if h.hp <= 0.0 {
+                    h.hp = 0.0;
+                    h.fire = 0.0;
+                    h.burnt = Some(0.0);
+                    self.missed += 1;
+                }
+            }
         }
         // Новый пожар — только в ещё не горевшем домике и только пока
-        // горит меньше трёх.
+        // горит меньше `MAX_BURNING`.
         let mut started = false;
         if self.done.is_none() {
             self.next_fire -= dt;
@@ -357,8 +400,8 @@ impl Town {
             if self.burning() == 0 {
                 self.next_fire = self.next_fire.min(1.5);
             }
-            if self.pending > 0 && self.next_fire <= 0.0 && self.burning() < START_FIRES {
-                let calm: Vec<usize> = (0..self.houses.len()).filter(|&i| self.houses[i].lot().burns() && self.houses[i].fire <= 0.0 && self.houses[i].out.is_none()).collect();
+            if self.pending > 0 && self.next_fire <= 0.0 && self.burning() < MAX_BURNING {
+                let calm: Vec<usize> = (0..self.houses.len()).filter(|&i| self.houses[i].lot().burns() && self.houses[i].fire <= 0.0 && self.houses[i].out.is_none() && self.houses[i].burnt.is_none()).collect();
                 if calm.is_empty() {
                     self.pending = 0;
                 } else {
@@ -394,9 +437,14 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
     town::draw_ground(&town.layout, field, ts);
     for h in &town.houses {
         let r = h.rect(ts);
-        town::draw_building(&h.b, r, ts);
         // Огонь и дымок — по меньшей стороне здания.
         let (x, y, s) = (r.x + (r.w - r.w.min(r.h)) / 2.0, r.y + (r.h - r.w.min(r.h)) / 2.0, r.w.min(r.h));
+        if let Some(b) = h.burnt {
+            draw_ruins(h, r, ts, b);
+            continue;
+        }
+        town::draw_building(&h.b, r, ts);
+        draw_damage(h, r, ts);
         if h.fire > 0.0 {
             // Крыша в саже, сверху огонь.
             draw_rectangle(r.x + ts * 0.25, r.y + ts * 0.25, r.w - ts * 0.5, r.h - ts * 0.5, Color::new(0.15, 0.1, 0.08, 0.45 * h.fire.min(1.0) + 0.2));
@@ -428,10 +476,22 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
     for (p, a) in &town.steam {
         draw_circle(p.x, p.y - a * ts, ts * 0.3 * (1.0 + a * 2.0), Color::new(1.0, 1.0, 1.0, 0.5 * (1.0 - a / 0.6)));
     }
+    // Шкалы «сколько ещё простоит» — над горящими, поверх огня.
+    for h in town.houses.iter().filter(|h| h.fire > 0.0) {
+        draw_hp_bar(h, h.rect(ts), ts);
+    }
     // Ряд значков пожаров сверху.
     draw_fire_row(town, field, ts, t);
     if town.done.is_some() {
-        let msg = if town.helped { "Приехала подмога!" } else { "Потушили!" };
+        let lost = town.burnt();
+        let msg = if town.helped {
+            "Приехала подмога!".to_string()
+        } else if lost > 0 {
+            format!("Сгорело домиков: {lost}")
+        } else {
+            "Потушили!".to_string()
+        };
+        let msg = msg.as_str();
         let full = measure_text_nice(msg, None, 90, 1.0).width;
         let fs = 90.0 * ((field.x - ts * 4.0) / full).min(1.0);
         let d = measure_text_nice(msg, None, fs as u16, 1.0);
@@ -444,9 +504,11 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
 /// с галочкой), горящий (красный домик с огоньком), ещё не начавшийся
 /// (серый домик).
 fn draw_fire_row(town: &Town, field: Vec2, ts: f32, t: f32) {
-    let saved = town.houses.iter().filter(|h| h.out.is_some()).count();
+    let saved = town.houses.iter().filter(|h| h.out.is_some() && !h.missed).count();
+    // Не потушенные ребёнком: сгоревшие и потушенные подмогой.
+    let lost = town.missed as usize;
     let burning = town.burning();
-    let total = saved + burning + town.pending as usize;
+    let total = saved + lost + burning + town.pending as usize;
     if total == 0 {
         return;
     }
@@ -456,9 +518,18 @@ fn draw_fire_row(town: &Town, field: Vec2, ts: f32, t: f32) {
     draw_rectangle(x0 - step * 0.6, y - ts * 1.0, step * total as f32 + step * 0.2, ts * 2.0, Color::new(0.0, 0.0, 0.0, 0.45));
     for i in 0..total {
         let c = vec2(x0 + i as f32 * step, y);
+        let burning_from = saved + lost;
+        if (saved..burning_from).contains(&i) {
+            // Сгоревший: чёрные развалины.
+            let dark = Color::new(0.2, 0.2, 0.22, 1.0);
+            draw_rectangle(c.x - ts * 0.55, c.y + ts * 0.3, ts * 1.1, ts * 0.3, dark);
+            draw_rectangle(c.x - ts * 0.5, c.y - ts * 0.1, ts * 0.3, ts * 0.45, dark);
+            draw_rectangle(c.x + ts * 0.15, c.y + ts * 0.05, ts * 0.35, ts * 0.3, dark);
+            continue;
+        }
         let (body, roof) = if i < saved {
             (Color::new(0.4, 0.85, 0.4, 1.0), Color::new(0.2, 0.6, 0.25, 1.0))
-        } else if i < saved + burning {
+        } else if i < burning_from + burning {
             (Color::new(1.0, 0.45, 0.3, 1.0), Color::new(0.8, 0.15, 0.1, 1.0))
         } else {
             (Color::new(0.55, 0.55, 0.55, 1.0), Color::new(0.4, 0.4, 0.4, 1.0))
@@ -468,8 +539,63 @@ fn draw_fire_row(town: &Town, field: Vec2, ts: f32, t: f32) {
         if i < saved {
             draw_line(c.x - ts * 0.3, c.y + ts * 0.2, c.x - ts * 0.05, c.y + ts * 0.45, ts * 0.15, WHITE);
             draw_line(c.x - ts * 0.05, c.y + ts * 0.45, c.x + ts * 0.35, c.y - ts * 0.05, ts * 0.15, WHITE);
-        } else if i < saved + burning {
+        } else if i < burning_from + burning {
             draw_fire(c + vec2(0.0, ts * 0.5), ts * 0.9, 1.0, t + i as f32);
+        }
+    }
+}
+
+/// Шкала над горящим домиком: сколько он ещё простоит (зелёная → красная).
+fn draw_hp_bar(h: &House, r: Rect, ts: f32) {
+    let (w, hh) = ((r.w * 0.8).max(ts * 2.6), ts * 0.45);
+    let (x, y) = (r.x + (r.w - w) / 2.0, r.y - hh - ts * 0.15);
+    draw_rectangle(x - 2.0, y - 2.0, w + 4.0, hh + 4.0, Color::new(0.0, 0.0, 0.0, 0.75));
+    let k = h.hp.clamp(0.0, 1.0);
+    let col = Color::new(1.0 - k * 0.7, 0.25 + k * 0.6, 0.2, 1.0);
+    draw_rectangle(x, y, w * k, hh, col);
+}
+
+/// Следы огня на доме: чем меньше осталось, тем темнее; потом трещины и
+/// провалы в крыше. Потушенный так и остаётся «подпорченным».
+fn draw_damage(h: &House, r: Rect, ts: f32) {
+    let k = 1.0 - h.hp.clamp(0.0, 1.0);
+    if k <= 0.0 {
+        return;
+    }
+    let inner = Rect::new(r.x + ts * 0.25, r.y + ts * 0.25, r.w - ts * 0.5, r.h - ts * 0.5);
+    draw_rectangle(inner.x, inner.y, inner.w, inner.h, Color::new(0.1, 0.07, 0.05, 0.5 * k));
+    let crack = Color::new(0.08, 0.05, 0.04, 1.0);
+    if k > 0.35 {
+        let c = inner.center();
+        draw_line(inner.x + inner.w * 0.2, inner.y + inner.h * 0.3, c.x, c.y, ts * 0.1, crack);
+        draw_line(c.x, c.y, inner.x + inner.w * 0.35, inner.y + inner.h * 0.8, ts * 0.1, crack);
+        draw_line(c.x, c.y, inner.x + inner.w * 0.8, inner.y + inner.h * 0.45, ts * 0.08, crack);
+    }
+    if k > 0.65 {
+        // Провалы крыши.
+        draw_rectangle(inner.x + inner.w * 0.55, inner.y + inner.h * 0.15, inner.w * 0.25, inner.h * 0.3, Color::new(0.05, 0.03, 0.02, 1.0));
+        draw_rectangle(inner.x + inner.w * 0.15, inner.y + inner.h * 0.55, inner.w * 0.2, inner.h * 0.25, Color::new(0.05, 0.03, 0.02, 1.0));
+    }
+}
+
+/// Сгоревший домик: чёрное пятно, обломки, первые секунды — дымок.
+fn draw_ruins(h: &House, r: Rect, ts: f32, since: f32) {
+    let inner = Rect::new(r.x + ts * 0.2, r.y + ts * 0.2, r.w - ts * 0.4, r.h - ts * 0.4);
+    draw_rectangle(inner.x, inner.y, inner.w, inner.h, Color::new(0.22, 0.2, 0.19, 1.0));
+    // Обломки — всегда одни и те же для этого дома.
+    let seed = (h.b.tile.x * 31 + h.b.tile.y * 17) as f32;
+    for k in 0..7 {
+        let u = ((seed + k as f32 * 3.7).sin() * 0.5 + 0.5) * 0.8 + 0.05;
+        let v = ((seed * 1.3 + k as f32 * 2.3).cos() * 0.5 + 0.5) * 0.8 + 0.05;
+        let (w, hh) = (ts * (0.5 + 0.4 * ((k % 3) as f32)), ts * (0.3 + 0.2 * ((k % 2) as f32)));
+        let col = if k % 2 == 0 { Color::new(0.1, 0.09, 0.09, 1.0) } else { Color::new(0.4, 0.33, 0.28, 1.0) };
+        draw_rectangle(inner.x + inner.w * u - w / 2.0, inner.y + inner.h * v - hh / 2.0, w, hh, col);
+    }
+    if since < 4.0 {
+        let c = inner.center();
+        for k in 0..3 {
+            let u = ((since + k as f32 * 0.5) % 1.5) / 1.5;
+            draw_circle(c.x + ts * 0.3 * k as f32 - ts * 0.3, c.y - u * ts * 2.0, ts * (0.3 + 0.4 * u), Color::new(0.4, 0.4, 0.42, 0.5 * (1.0 - u) * (1.0 - since / 4.0)));
         }
     }
 }
@@ -1011,5 +1137,33 @@ mod tests {
             t += 0.02;
         }
         assert!((t - REFILL).abs() < 0.1, "{t}");
+    }
+
+    /// Никто не тушит: домики загораются по одному (не больше
+    /// `MAX_BURNING` сразу), каждый сгорает, все пять — в штраф.
+    #[test]
+    fn unattended_houses_burn_down_one_by_one() {
+        let mut t = Town::new(1000.0);
+        assert_eq!(t.burning(), 1, "сначала горит один");
+        let dt = 0.1;
+        let mut time = 0.0;
+        while t.done.is_none() && time < 400.0 {
+            t.step(dt, 1.0);
+            assert!(t.burning() <= MAX_BURNING);
+            time += dt;
+        }
+        assert_eq!(t.burnt(), FIRES as usize);
+        assert_eq!(t.missed, FIRES);
+    }
+
+    /// Родитель пропустил — без штрафа; время вышло — штраф за горящие.
+    #[test]
+    fn skip_has_no_fine_help_has() {
+        let mut t = Town::new(1000.0);
+        t.finish();
+        assert_eq!(t.missed, 0);
+        let mut t = Town::new(1000.0);
+        t.help();
+        assert_eq!(t.missed, 1);
     }
 }

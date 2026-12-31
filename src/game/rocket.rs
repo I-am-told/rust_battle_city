@@ -734,6 +734,7 @@ impl Game {
                     self.sfx.push(Sfx::BonusPickup);
                 }
                 let saved = town.houses.iter().filter(|h| h.out.is_some()).count();
+                let missed = town.missed;
                 if town.step(dt, ts) {
                     // Новый пожар.
                     self.sfx.push(Sfx::HitSteel);
@@ -749,6 +750,13 @@ impl Game {
                 // Время вышло — приехала подмога, всё гаснет.
                 if town.left <= 0.0 && town.done.is_none() {
                     town.help();
+                }
+                // Домик сгорел или его потушила подмога — штраф за каждый.
+                if town.missed > missed {
+                    self.sfx.push(Sfx::HitArmor);
+                    for _ in missed..town.missed {
+                        self.wallet_fx.push(wallet::fine());
+                    }
                 }
                 // Всё потушили (полюбовались) — вопрос.
                 if town.done.is_some_and(|d| d > 1.8) {
