@@ -33,6 +33,9 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
         }
         town::draw_building(&h.b, r, ts);
         draw_damage(h, r, ts);
+        if town.cracks.iter().any(|&i| std::ptr::eq(h, &town.houses[i])) {
+            draw_cracks(r, ts);
+        }
         if h.fire > 0.0 {
             // Крыша в саже, сверху огонь.
             draw_rectangle(r.x + ts * 0.25, r.y + ts * 0.25, r.w - ts * 0.5, r.h - ts * 0.5, Color::new(0.15, 0.1, 0.08, 0.45 * h.fire.min(1.0) + 0.2));
@@ -181,9 +184,28 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
         } else if town.scene == Scene::Bins {
             "Потушил все баки! Молодец!".to_string()
         } else {
-            format!("Потушил все {FIRES} домиков! Молодец!")
+            let saved = town.houses.iter().filter(|h| h.out.is_some()).count();
+            if saved == FIRES as usize {
+                format!("Потушил все {FIRES} домиков! Молодец!")
+            } else {
+                "Потушил все пожары! Молодец!".to_string()
+            }
         };
         crate::ui_text::draw_banner(&msg, field.x, field.y * 0.45, 90.0, ts * 1.5, Color::new(0.5, 0.9, 1.0, 1.0), 0.5);
+    }
+}
+
+/// Трещины на стене домика (землетрясение): тонкие ломаные линии на
+/// стене (снизу, где окна) и одна на крыше.
+fn draw_cracks(r: Rect, ts: f32) {
+    let col = Color::new(0.25, 0.2, 0.18, 0.9);
+    for (x0, y0, k, n) in [(0.22f32, 0.58f32, 1.0f32, 3), (0.78, 0.6, -1.0, 3), (0.55, 0.12, 1.0, 2)] {
+        let mut p = vec2(r.x + r.w * x0, r.y + r.h * y0);
+        for j in 0..n {
+            let q = p + vec2(k * if j % 2 == 0 { 0.14 } else { -0.08 } * ts, ts * 0.2);
+            draw_line(p.x, p.y, q.x, q.y, ts * 0.045, col);
+            p = q;
+        }
     }
 }
 

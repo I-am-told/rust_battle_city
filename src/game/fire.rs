@@ -343,6 +343,8 @@ pub struct Town {
     /// Пожар позади («Беда»: в этом городке теперь врач и полиция) — без
     /// ряда значков пожаров и итоговой надписи.
     pub after: bool,
+    /// Домики с трещинами (землетрясение в «Беде»): номера в `houses`.
+    pub cracks: Vec<usize>,
     /// Всё потушено: сколько прошло.
     pub done: Option<f32>,
     /// Капли выпускаются чаще, чем кадры — копим время.
@@ -438,6 +440,7 @@ impl Town {
             missed: 0,
             skipped: false,
             after: false,
+            cracks: Vec::new(),
             done: None,
             spray: 0.0,
             pending,

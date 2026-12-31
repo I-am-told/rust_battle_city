@@ -23,7 +23,7 @@ impl Game {
                 Job::Disaster => {
                     let d = Disaster::ALL[super::super::session::with(|s| s.disasters.take())];
                     trip.disaster = Some(d);
-                    Some(Town::new(self.tuning.fire_time, d.fire_scene()))
+                    Some(d.town(self.tuning.fire_time))
                 }
                 Job::Rocket => None,
             };

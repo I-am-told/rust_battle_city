@@ -11,6 +11,16 @@ impl Game {
         let Some(trip) = &self.trip else { return false };
         let ts = self.tile_size;
         let field = vec2(self.map.width as f32, self.map.height as f32) * ts;
+        // Землетрясение: в начале пожара экран мягко трясётся (затухая).
+        let shake = trip.disaster.map_or(0.0, |d| d.shake());
+        let shaking = matches!(trip.phase, Phase::Fire(_)) && trip.t < shake;
+        if shaking {
+            let mut cam = super::super::hud::game_camera(ts, self.map.width, self.map.height);
+            let k = (1.0 - trip.t / shake) * 0.012;
+            let t = trip.t * 40.0;
+            cam.offset += vec2(t.sin(), (t * 1.3).cos()) * k;
+            set_camera(&cam);
+        }
         let drawn = match &trip.phase {
             Phase::Task(task) if task.story.is_some() => {
                 if let Some((i, k, t)) = task.story {
@@ -366,6 +376,9 @@ impl Game {
         };
         if matches!(trip.phase, Phase::Fire(_) | Phase::Police(_) | Phase::Call(_)) {
             draw_belt(trip, field, ts, get_time() as f32);
+        }
+        if shaking {
+            set_camera(&super::super::hud::game_camera(ts, self.map.width, self.map.height));
         }
         // «Беда»: в начале каждого дела — кем ты теперь.
         if let (Some(d), true) = (trip.disaster, trip.t < disaster::INTRO) {

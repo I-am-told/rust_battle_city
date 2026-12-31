@@ -571,7 +571,11 @@ impl Game {
                     let map = &trip.map;
                     let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && map.get_tile(t.x, t.y) == Tile::Empty;
                     let car = ((trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0) / ts).floor().as_ivec2();
-                    let ch = Chase::cones_at(w, h, car, self.tuning.police_time, call.town, &free, near);
+                    let time = self.tuning.police_time;
+                    let ch = match trip.disaster.map(|d| d.police()) {
+                        Some(disaster::PoliceJob::Lost) => Chase::new(w, h, car, time, call.town, &free, police::Crime::Lost),
+                        _ => Chase::cones_at(w, h, car, time, call.town, &free, near),
+                    };
                     next = Some(Phase::Police(Box::new(ch)));
                 }
             }
