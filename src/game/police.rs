@@ -24,6 +24,7 @@ use super::runner_show::Mover;
 use super::town::{self, Ground, Lot};
 
 mod controller;
+mod dog;
 mod findsign;
 mod jewelry;
 mod kindergarten;
@@ -32,6 +33,7 @@ pub mod signs;
 mod speeder;
 mod stolen;
 pub use controller::*;
+pub use dog::*;
 pub use findsign::*;
 pub use jewelry::*;
 pub use signs::draw_road_sign;
@@ -59,10 +61,12 @@ pub enum Crime {
     Controller,
     /// Машина едет слишком быстро — догнать (police/speeder.rs).
     Speeder,
+    /// Собачка у рельсов — отвезти хозяйке (police/dog.rs).
+    Dog,
 }
 
 impl Crime {
-    pub const ALL: [Crime; 8] = [Crime::Thief, Crime::Jewelry, Crime::Kindergarten, Crime::FindSign, Crime::Lost, Crime::StolenCar, Crime::Controller, Crime::Speeder];
+    pub const ALL: [Crime; 9] = [Crime::Thief, Crime::Jewelry, Crime::Kindergarten, Crime::FindSign, Crime::Lost, Crime::StolenCar, Crime::Controller, Crime::Speeder, Crime::Dog];
 
     /// Свой вопрос после сюжета (номер в `QUESTIONS`) или `None` — любой.
     pub fn question(self) -> Option<usize> {
@@ -79,6 +83,8 @@ impl Crime {
             Crime::Controller => Some(0),
             // «Где переходить дорогу?»
             Crime::Speeder => Some(2),
+            // «Где можно играть в мяч?» (у рельсов — нельзя)
+            Crime::Dog => Some(11),
         }
     }
 }
@@ -343,10 +349,15 @@ impl Chase {
                 return ch;
             }
         }
-        // «Потерялся»: воришек нет, времени вдвое больше (скверов нет —
-        // обычный воришка).
-        if crime == Crime::Lost {
-            if let Some(l) = Lost::place(w, h, car, &town, free) {
+        // «Потерялся» и «Собачка у рельсов»: воришек нет, времени вдвое
+        // больше (места нет — обычный воришка).
+        if crime == Crime::Lost || crime == Crime::Dog {
+            let placed = if crime == Crime::Lost { Lost::place(w, h, car, &town, free) } else { Lost::place_dog(w, h, car, &town, free) };
+            if let Some(l) = placed {
+                let mut town = town;
+                if let Some(r) = l.rails {
+                    clear_rails(&mut town.layout, r);
+                }
                 let mut ch = Self::with_thieves(w, h, car, time * 2.0, 0, town, free);
                 ch.left = time * 2.0;
                 ch.time = time * 2.0;

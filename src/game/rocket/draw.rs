@@ -118,7 +118,7 @@ impl Game {
                 }
                 police::draw_police_car(c, tank.size * 1.1, dir_angle(tank.direction), now);
                 if ch.lost.as_ref().is_some_and(|l| l.picked && !l.home) {
-                    police::draw_kid_in_car(c, ts);
+                    police::draw_kid_in_car(ch.lost.as_ref().unwrap(), c, ts);
                 }
                 // Регулировщик — поверх машины полиции.
                 if let Some(rc) = &ch.ctrl {
@@ -169,7 +169,12 @@ impl Game {
                     } else if ch.ctrl.is_some() {
                         "Молодец, регулировщик!"
                     } else if let Some(l) = &ch.lost {
-                        if l.picked { "Малыш с мамой! Молодец!" } else { "Мама нашла малыша" }
+                        match (l.rails.is_some(), l.picked) {
+                            (false, true) => "Малыш с мамой! Молодец!",
+                            (false, false) => "Мама нашла малыша",
+                            (true, true) => "Собачка дома! Молодец!",
+                            (true, false) => "Хозяйка нашла собачку",
+                        }
                     } else if ch.crime == police::Crime::Jewelry {
                         "Поймал грабителя!"
                     } else if ch.crime == police::Crime::StolenCar {

@@ -19,6 +19,27 @@ pub struct Lost {
     pub picked: bool,
     /// Малыш с мамой (довезли или мама нашла сама).
     pub home: bool,
+    /// «Собачка у рельсов» (police/dog.rs): рельсы (концы, обычные
+    /// клетки); тогда `kid` — собачка, `mom` — хозяйка.
+    pub rails: Option<(Vec2, Vec2)>,
+}
+
+/// Где стоять маме (хозяйке): клетка улицы (не из `avoid`) подальше от
+/// `kid` и по дорогам, и по прямой (а не за забором рядом), и не у самой
+/// машины. `from_car` — расстояния от машины.
+pub(super) fn far_road(w: i32, h: i32, from_car: &[i32], kid: IVec2, avoid: &[IVec2], free: &impl Fn(IVec2) -> bool) -> Option<IVec2> {
+    let at = |d: &[i32], t: IVec2| d[(t.x + t.y * w) as usize];
+    let from_kid = grid_dist(w, h, kid, free);
+    let roads: Vec<IVec2> = (0..w).flat_map(|x| (0..h).map(move |y| ivec2(x, y)))
+        .filter(|t| free(*t) && !avoid.contains(t) && at(&from_kid, *t) > 0 && at(from_car, *t) > 0)
+        .collect();
+    let line = |t: IVec2| (t - kid).as_vec2().length();
+    let good: Vec<IVec2> = roads.iter().copied().filter(|t| at(&from_kid, *t) >= 12 && line(*t) >= 8.0 && at(from_car, *t) >= 5).collect();
+    if good.is_empty() {
+        roads.iter().copied().max_by(|a, b| line(*a).total_cmp(&line(*b)))
+    } else {
+        Some(good[rand::gen_range(0, good.len())])
+    }
 }
 
 /// Что случилось за кадр.
@@ -43,15 +64,8 @@ impl Lost {
         }
         let good: Vec<IVec2> = parks.iter().copied().filter(|t| (8..=18).contains(&at(&from_car, *t))).collect();
         let kid = if good.is_empty() { *parks.iter().max_by_key(|t| at(&from_car, **t)).unwrap() } else { good[rand::gen_range(0, good.len())] };
-        let from_kid = grid_dist(w, h, kid, free);
-        let roads: Vec<IVec2> = (0..w).flat_map(|x| (0..h).map(move |y| ivec2(x, y)))
-            .filter(|t| free(*t) && !parks.contains(t) && at(&from_kid, *t) > 0 && at(&from_car, *t) > 0)
-            .collect();
-        // Подальше и по дорогам, и по прямой (а не за забором рядом).
-        let line = |t: IVec2| (t - kid).as_vec2().length();
-        let good: Vec<IVec2> = roads.iter().copied().filter(|t| at(&from_kid, *t) >= 12 && line(*t) >= 8.0 && at(&from_car, *t) >= 5).collect();
-        let mom = if good.is_empty() { *roads.iter().max_by(|a, b| line(**a).total_cmp(&line(**b)))? } else { good[rand::gen_range(0, good.len())] };
-        Some(Self { kid: kid.as_vec2() + vec2(0.5, 0.5), mom: mom.as_vec2() + vec2(0.5, 0.5), picked: false, home: false })
+        let mom = far_road(w, h, &from_car, kid, &parks, free)?;
+        Some(Self { kid: kid.as_vec2() + vec2(0.5, 0.5), mom: mom.as_vec2() + vec2(0.5, 0.5), picked: false, home: false, rails: None })
     }
 
     /// Шаг: `car` — центр машины (обычные клетки).
@@ -87,7 +101,7 @@ const SKIN: Color = Color::new(0.98, 0.8, 0.65, 1.0);
 const KID_SHIRT: Color = Color::new(0.95, 0.6, 0.2, 1.0);
 
 /// Облачко со словами над `p`.
-fn bubble(text: &str, p: Vec2, ts: f32) {
+pub(super) fn bubble(text: &str, p: Vec2, ts: f32) {
     let fs = ts * 0.6;
     let d = measure_text_nice(text, None, fs as u16, 1.0);
     let fw = (town::GRID * town::CELL) as f32 * ts;
@@ -97,8 +111,13 @@ fn bubble(text: &str, p: Vec2, ts: f32) {
     draw_text_nice(text, x, y, fs, Color::new(0.2, 0.25, 0.35, 1.0));
 }
 
-/// Малыш (плачет в сквере или уже с мамой) и мама.
+/// Малыш (плачет в сквере или уже с мамой) и мама; собачка у рельсов и
+/// хозяйка — `draw_dog_scene`.
 pub fn draw_lost(l: &Lost, ts: f32, t: f32) {
+    if l.rails.is_some() {
+        draw_dog_scene(l, ts, t);
+        return;
+    }
     let mom = l.mom * ts;
     let mom_shirt = Color::new(0.85, 0.35, 0.55, 1.0);
     if l.home {
@@ -128,8 +147,12 @@ pub fn draw_lost(l: &Lost, ts: f32, t: f32) {
     }
 }
 
-/// Малыш в машине — выглядывает из окна.
-pub fn draw_kid_in_car(car: Vec2, ts: f32) {
+/// Малыш (или собачка) в машине — выглядывает из окна.
+pub fn draw_kid_in_car(l: &Lost, car: Vec2, ts: f32) {
+    if l.rails.is_some() {
+        draw_dog(car, ts * 1.2, 0.0, false);
+        return;
+    }
     draw_circle(car.x, car.y - ts * 0.1, ts * 0.32, SKIN);
     draw_circle(car.x - ts * 0.1, car.y - ts * 0.14, ts * 0.04, BLACK);
     draw_circle(car.x + ts * 0.1, car.y - ts * 0.14, ts * 0.04, BLACK);
@@ -141,7 +164,12 @@ pub fn lost_hint(l: &Lost, field: Vec2, ts: f32) {
     if l.home {
         return;
     }
-    hint(if l.picked { "Малыш в машине. Отвези его к маме!" } else { "Малыш потерялся в сквере! Найди его" }, field, ts);
+    hint(match (l.rails.is_some(), l.picked) {
+        (false, true) => "Малыш в машине. Отвези его к маме!",
+        (false, false) => "Малыш потерялся в сквере! Найди его",
+        (true, true) => "Собачка в машине. Отвези её хозяйке!",
+        (true, false) => "Собачка бегает у рельсов! Забери её",
+    }, field, ts);
 }
 
 #[cfg(test)]
