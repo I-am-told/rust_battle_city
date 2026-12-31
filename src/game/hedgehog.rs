@@ -1,17 +1,21 @@
 //! «Ёжик идёт домой» — зверёк с колеса «Зверята» (runner_show.rs).
 //!
-//! Ночь, лес. Ребёнок — ёжик: стрелками идёт по клеткам к своей норке
-//! (тёплый огонёк в другом углу). Над лесом кружит сова, под ней пятно
+//! Ночь, лес. Ребёнок — ёжик: стрелками собирает по лесу жучков (ёжик —
+//! хищник, ест жуков и червяков, а не яблоки) и несёт их к своей норке
+//! (тёплый огонёк в другом углу). Пока не собраны все — в норку рано:
+//! «Сначала собери жучков!». Над лесом кружит сова, под ней пятно
 //! лунного света — куда она смотрит. Сова замечает ёжика, только если он
 //! в пятне, идёт и не прячется в кучке листьев. Стоит или в листьях — не
 //! видно. Заметила — «Уху!», сова хватает ёжика и уносит (игра кончилась,
-//! награды нет). Дошёл до норки — «Ёжик дома!», награда и монетка.
+//! награды нет). Собрал всех и дошёл до норки — «Ёжик дома!», награда и
+//! монетка.
 //!
 //! Тут ребёнок не охотник, а маленький и осторожный: учимся терпению и
 //! тому, как страшно бывает маленьким.
 
 use macroquad::prelude::*;
 use crate::entities::direction::Direction;
+use crate::ui_text::{draw_text_nice, measure_text_nice};
 use super::runner_show::Mover;
 
 /// Поле — клеток.
@@ -24,12 +28,22 @@ const OWL_LAP: f32 = 11.0;
 const LIGHT: f32 = 3.2;
 /// Сколько видно «Уху!».
 const HOOT: f32 = 1.2;
+/// Сколько жучков собрать.
+pub const BUGS: usize = 4;
+/// Сколько видно «Сначала собери жучков!».
+const NUDGE: f32 = 1.8;
 
 pub struct Hedge {
     /// Деревья (клетки, где не пройти).
     trees: Vec<bool>,
     /// Кучки листьев — где можно спрятаться.
     leaves: Vec<IVec2>,
+    /// Жучки, которых ещё не собрал.
+    pub bugs: Vec<IVec2>,
+    /// Только что собрал жучка (для звука).
+    pub picked: bool,
+    /// «Сначала собери жучков!»: сколько ещё показывать.
+    nudge: f32,
     pub me: Mover,
     pub home: IVec2,
     /// Сколько секунд прошло.
@@ -112,6 +126,24 @@ impl Hedge {
                 leaves.push(*p);
             }
         }
+        // Жучки: на клетках, куда можно дойти, подальше от начала, норки и
+        // друг от друга.
+        let mut spots: Vec<IVec2> = (0..N * N)
+            .map(|i| ivec2(i % N, i / N))
+            .filter(|c| prev[idx(*c)] >= 0 && (*c - start).abs().max_element() >= 5 && (*c - home).abs().max_element() >= 4)
+            .collect();
+        for i in (1..spots.len()).rev() {
+            spots.swap(i, rand::gen_range(0, i + 1));
+        }
+        let mut bugs: Vec<IVec2> = Vec::new();
+        for c in spots {
+            if bugs.len() < BUGS && bugs.iter().all(|b| (*b - c).abs().max_element() >= 5) && !leaves.contains(&c) {
+                bugs.push(c);
+            }
+        }
+        if bugs.len() < BUGS {
+            return None;
+        }
         let mut me = Mover::new(start);
         me.left = home.x < start.x;
         let owl_c = vec2(13.0, 13.0) + vec2(rand::gen_range(-2.0, 2.0), rand::gen_range(-2.0, 2.0));
@@ -119,6 +151,9 @@ impl Hedge {
         Some(Self {
             trees,
             leaves,
+            bugs,
+            picked: false,
+            nudge: 0.0,
             me,
             home,
             t: 0.0,
@@ -157,6 +192,7 @@ impl Hedge {
     pub fn tick(&mut self, dt: f32, want: Option<Direction>, skip: bool, ready: bool) -> bool {
         self.t += dt;
         self.hoot = (self.hoot - dt).max(0.0);
+        self.nudge = (self.nudge - dt).max(0.0);
         if let Some(h) = &mut self.home_t {
             *h += dt;
             return false;
@@ -190,9 +226,20 @@ impl Hedge {
             self.hoot = HOOT;
             return false;
         }
+        // Жучок под ёжиком — собрал.
+        let cell = if self.me.u < 0.5 { self.me.from } else { self.me.to };
+        if let Some(i) = self.bugs.iter().position(|b| *b == cell) {
+            self.bugs.remove(i);
+            self.picked = true;
+        }
         if self.me.from == self.home && !self.me.moving() || self.me.to == self.home && self.me.u > 0.6 {
-            self.home_t = Some(0.0);
-            return true;
+            if self.bugs.is_empty() {
+                self.home_t = Some(0.0);
+                return true;
+            }
+            if self.nudge <= 0.0 {
+                self.nudge = NUDGE;
+            }
         }
         false
     }
@@ -214,9 +261,18 @@ impl Hedge {
                 draw_circle(c.x + a.cos() * ts * 0.25, c.y + a.sin() * ts * 0.18, ts * 0.28, [Color::new(0.62, 0.38, 0.16, 1.0), Color::new(0.75, 0.5, 0.2, 1.0)][k % 2]);
             }
         }
-        // Норка: холмик, тёмный вход, тёплый огонёк.
+        // Жучки: мягкое свечение вокруг, чтобы видно было ночью.
+        for (k, b) in self.bugs.iter().enumerate() {
+            let c = (b.as_vec2() + 0.5) * ts;
+            let glow = 0.18 + 0.08 * (self.t * 3.0 + k as f32).sin();
+            draw_circle(c.x, c.y, ts * 0.9, Color::new(0.7, 1.0, 0.6, glow));
+            draw_bug(c, ts * 1.1, self.t + k as f32);
+        }
+        // Норка: холмик, тёмный вход, тёплый огонёк (ярче, когда все
+        // жучки собраны — пора домой).
         let h = (self.home.as_vec2() + 0.5) * ts;
-        draw_circle(h.x, h.y, ts * 1.5, Color::new(0.95, 0.75, 0.35, 0.12));
+        let warm = if self.bugs.is_empty() { 0.3 + 0.1 * (self.t * 4.0).sin() } else { 0.12 };
+        draw_circle(h.x, h.y, ts * 1.5, Color::new(0.95, 0.75, 0.35, warm));
         draw_circle(h.x, h.y, ts * 0.9, Color::new(0.45, 0.32, 0.2, 1.0));
         draw_circle(h.x, h.y + ts * 0.15, ts * 0.45, Color::new(0.12, 0.08, 0.05, 1.0));
         draw_circle(h.x, h.y + ts * 0.15, ts * 0.15, Color::new(1.0, 0.8, 0.4, 0.8));
@@ -248,9 +304,39 @@ impl Hedge {
         draw_owl(owl * ts, ts * 1.8, self.t);
         if self.hoot > 0.0 {
             let o = owl * ts;
-            crate::ui_text::draw_text_nice("Уху!", o.x + ts * 0.9, o.y - ts * 0.6, ts * 1.0, Color::new(1.0, 0.95, 0.8, 1.0));
+            draw_text_nice("Уху!", o.x + ts * 0.9, o.y - ts * 0.6, ts * 1.0, Color::new(1.0, 0.95, 0.8, 1.0));
+        }
+        if self.nudge > 0.0 {
+            let m = "Сначала собери жучков!";
+            let d = measure_text_nice(m, None, (ts * 0.9) as u16, 1.0);
+            let q = self.me.pos(ts);
+            let x = (q.x - d.width / 2.0).clamp(ts * 0.3, field - d.width - ts * 0.3);
+            draw_rectangle(x - ts * 0.2, q.y - ts * 2.3, d.width + ts * 0.4, ts * 1.2, Color::new(0.0, 0.0, 0.0, 0.5));
+            draw_text_nice(m, x, q.y - ts * 1.4, ts * 0.9, Color::new(1.0, 0.9, 0.5, 1.0));
+        }
+        // Счётчик сверху.
+        let txt = format!("Жучки: {} из {}", BUGS - self.bugs.len(), BUGS);
+        let d = measure_text_nice(&txt, None, (ts * 0.9) as u16, 1.0);
+        draw_rectangle(field / 2.0 - d.width / 2.0 - ts * 0.3, ts * 2.2, d.width + ts * 0.6, ts * 1.2, Color::new(0.0, 0.0, 0.0, 0.4));
+        draw_text_nice(&txt, field / 2.0 - d.width / 2.0, ts * 3.05, ts * 0.9, Color::new(0.75, 1.0, 0.6, 1.0));
+    }
+}
+
+/// Жучок сверху: зелёная блестящая спинка с полоской, головка, лапки
+/// (чуть шевелятся).
+pub fn draw_bug(c: Vec2, s: f32, t: f32) {
+    let leg = Color::new(0.12, 0.1, 0.08, 1.0);
+    let w = (t * 8.0).sin() * s * 0.03;
+    for k in [-1.0f32, 1.0] {
+        for (j, y) in [-0.12f32, 0.02, 0.16].iter().enumerate() {
+            let sw = if j % 2 == 0 { w } else { -w };
+            draw_line(c.x + k * s * 0.12, c.y + y * s, c.x + k * s * 0.3, c.y + y * s + sw + s * 0.05, s * 0.04, leg);
         }
     }
+    draw_ellipse(c.x, c.y + s * 0.03, s * 0.2, s * 0.26, 0.0, Color::new(0.15, 0.55, 0.3, 1.0));
+    draw_line(c.x, c.y - s * 0.18, c.x, c.y + s * 0.28, s * 0.03, Color::new(0.05, 0.25, 0.12, 1.0));
+    draw_circle(c.x - s * 0.07, c.y - s * 0.05, s * 0.05, Color::new(0.7, 1.0, 0.8, 0.7));
+    draw_circle(c.x, c.y - s * 0.24, s * 0.1, Color::new(0.08, 0.15, 0.1, 1.0));
 }
 
 /// Ёжик сбоку (мордой вправо): колючая спинка, светлая мордочка. Клубком —
@@ -315,12 +401,15 @@ mod tests {
             let mut h = Hedge::new();
             assert!(h.free(h.home) && h.free(h.me.from));
             assert!(h.leaves.iter().all(|l| h.free(*l)));
+            assert!(h.bugs.len() == BUGS && h.bugs.iter().all(|b| h.free(*b)));
             let mut t = 0.0;
             let dt = 1.0 / 30.0;
-            while h.home_t.is_none() && h.lost.is_none() && t < 180.0 {
+            while h.home_t.is_none() && h.lost.is_none() && t < 240.0 {
+                // Цель: ближайший жучок, собрал всех — норка.
+                let goal = h.bugs.iter().copied().min_by_key(|b| (*b - h.me.to).abs().element_sum()).unwrap_or(h.home);
                 let mut dist = vec![-1i32; (N * N) as usize];
-                let mut q = std::collections::VecDeque::from([h.home]);
-                dist[idx(h.home)] = 0;
+                let mut q = std::collections::VecDeque::from([goal]);
+                dist[idx(goal)] = 0;
                 while let Some(c) = q.pop_front() {
                     for d in Direction::all() {
                         let n = c + d.vector();
@@ -335,7 +424,7 @@ mod tests {
                 let danger = careful && (h.me.pos(1.0) - look).length() < LIGHT + 3.5;
                 let want = if danger {
                     None
-                } else if at == h.home {
+                } else if at == goal {
                     Some(h.me.dir)
                 } else {
                     Direction::all().into_iter().filter(|d| h.free(at + d.vector())).min_by_key(|d| dist[idx(at + d.vector())])

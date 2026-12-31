@@ -432,11 +432,15 @@ impl Game {
         let ready = r.t < READY;
         let Some(h) = r.hedge.as_mut() else { return };
         let arrived = h.tick(dt, want, skip, ready);
+        let picked = std::mem::take(&mut h.picked);
         let at = h.me.pos(ts);
         let lost_now = h.lost == Some(0.0);
         let finished = h.home_t.or(h.lost).is_some_and(|a| a >= AFTER * 2.0);
         if lost_now {
             self.sfx.push(Sfx::Caught);
+        }
+        if picked {
+            self.sfx.push(Sfx::BonusPickup);
         }
         if arrived {
             self.run_won(at);
@@ -736,7 +740,7 @@ impl Game {
         if let Some(h) = &r.hedge {
             h.draw(ts);
             let msg: Vec<&str> = if r.t < READY {
-                vec!["Иди домой, ёжик!", "Замри или спрячься в листьях"]
+                vec!["Собери жучков и иди домой!", "Замри или спрячься в листьях"]
             } else if h.home_t.is_some() {
                 vec!["Ёжик дома!", "Сова не заметила — молодец!"]
             } else if h.lost.is_some_and(|l| l > 0.6) {
@@ -908,7 +912,7 @@ impl Game {
             let (pic, title, task) = match a {
                 Animal::Cat => (Animal::Cat, "Ты — кошка!", if self.runner_parent() { "Догони папу!".to_string() } else { "Догони мышку!".to_string() }),
                 Animal::Mouse => (Animal::Mouse, "Ты — мышка!", format!("Убегай от {who}!")),
-                Animal::Hedgehog => (Animal::Hedgehog, "Ты — ёжик!", "Иди домой, прячься от совы!".to_string()),
+                Animal::Hedgehog => (Animal::Hedgehog, "Ты — ёжик!", "Собери жучков, прячься от совы!".to_string()),
                 Animal::Duckling => (Animal::Duckling, "Ты — утёнок!", "Догони маму, переходи по зебре!".to_string()),
                 Animal::CheeseMouse => (Animal::CheeseMouse, "Ты — мышка-воришка!", "Собери сыр, пока кот спит!".to_string()),
                 Animal::Bee => (Animal::Bee, "Ты — пчёлка!", "Собери пыльцу, спрячься от дождя!".to_string()),
