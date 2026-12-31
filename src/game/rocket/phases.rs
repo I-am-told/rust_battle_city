@@ -263,10 +263,17 @@ impl Game {
         trip.tank.update(dt, desired, &trip.map, &[], ts);
         let c = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
         let was_full = town.water >= 1.0;
-        // Бак: льём, пока есть вода; у гидранта — заправка.
-        if town.tank(c, fire_held && town.done.is_none(), dt, ts) {
-            let d = trip.tank.direction.vector().as_vec2();
-            town.spray(c + d * trip.tank.size * 0.6, d, dt, ts);
+        // Высокий дом: у стены выстрел сначала поднимает лестницу.
+        let raising = town.ladder_step(c, fire_held, dt, ts);
+        // Бак: льём, пока есть вода; у гидранта — заправка. С лестницы —
+        // прямо в верхний этаж.
+        if town.tank(c, fire_held && town.done.is_none() && !raising, dt, ts) {
+            if town.ladder_up() {
+                town.hose_top(dt, ts);
+            } else {
+                let d = trip.tank.direction.vector().as_vec2();
+                town.spray(c + d * trip.tank.size * 0.6, d, dt, ts);
+            }
         }
         if !was_full && town.water >= 1.0 {
             self.sfx.push(Sfx::BonusPickup);

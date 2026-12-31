@@ -15,6 +15,19 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
             draw_ruins(h, r, ts, b);
             continue;
         }
+        // Высокий дом рисуется сам (окна, огонь сверху).
+        if town.tower.is_some_and(|i| std::ptr::eq(h, &town.houses[i])) {
+            draw_tower(h, r, ts, t);
+            if let Some(o) = h.out.filter(|o| *o < 1.5) {
+                let p = top_of(r, ts);
+                for k in 0..5 {
+                    let a = k as f32 * 1.26 + o * 2.0;
+                    let q = p + vec2(a.cos(), a.sin()) * s * (0.3 + o * 0.3);
+                    draw_circle(q.x, q.y, s * 0.03 * (1.5 - o), YELLOW);
+                }
+            }
+            continue;
+        }
         town::draw_building(&h.b, r, ts);
         draw_damage(h, r, ts);
         if h.fire > 0.0 {
@@ -60,8 +73,21 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
         draw_circle(p.x, p.y - a * ts, ts * 0.3 * (1.0 + a * 2.0), Color::new(1.0, 1.0, 1.0, 0.5 * (1.0 - a / 0.6)));
     }
     // Шкалы «сколько ещё простоит» — над горящими, поверх огня.
-    for h in town.houses.iter().filter(|h| h.fire > 0.0) {
-        draw_hp_bar(h, h.rect(ts), ts);
+    for (i, h) in town.houses.iter().enumerate().filter(|(_, h)| h.fire > 0.0) {
+        let r = if town.tower == Some(i) { tall(h.rect(ts), ts) } else { h.rect(ts) };
+        draw_hp_bar(h, r, ts);
+    }
+    if town.tower.is_some_and(|i| town.houses[i].fire > 0.0) {
+        let tip = if town.high > 0.0 {
+            Some("Не достать — нужна лестница!")
+        } else if !town.ladder_up() {
+            Some("Высокий дом! Подъедь вплотную и держи выстрел — лестница")
+        } else {
+            None
+        };
+        if let Some(m) = tip {
+            banner(m, field, ts, Color::new(1.0, 0.85, 0.5, 1.0));
+        }
     }
     if let Some(c) = town.car.as_ref().filter(|c| c.fire > 0.0) {
         bar(c.hp, c.rect(ts), ts);
@@ -86,12 +112,16 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
             "Приехала подмога!".to_string()
         } else if car_lost {
             "Машина сгорела".to_string()
+        } else if lost > 0 && town.scene == Scene::Tower {
+            "Дом сгорел".to_string()
         } else if lost > 0 {
             format!("Сгорело домиков: {lost}")
         } else if town.skipped {
             "Потушили!".to_string()
         } else if town.scene == Scene::Car {
             "Потушил машину пеной! Молодец!".to_string()
+        } else if town.scene == Scene::Tower {
+            "Потушил высокий дом! Молодец!".to_string()
         } else {
             format!("Потушил все {FIRES} домиков! Молодец!")
         };

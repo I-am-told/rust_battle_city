@@ -24,8 +24,9 @@
 //! «Сгорело домиков: N»; пропустил родитель — просто «Потушили!»;
 //! вышло время — «Приехала подмога!» и огонь гаснет. Потом вопрос пожарного (читает родитель), верно — награда и домой.
 //!
-//! Виды пожара (`Scene`, по очереди): горят домики (выше) или горит машина
-//! (fire/car.rs: тушат пеной, не водой). После каждого — свой вопрос.
+//! Виды пожара (`Scene`, по очереди): горят домики (выше), горит машина
+//! (fire/car.rs: тушат пеной, не водой), высокий дом (fire/tower.rs: нужна
+//! лестница). После каждого — свой вопрос.
 //!
 //! Городок (улицы, дома, районы) — в town.rs, сама поездка — в rocket.rs.
 
@@ -37,9 +38,11 @@ use super::town::{self, Lot};
 mod car;
 mod draw;
 mod icons;
+mod tower;
 pub use car::*;
 pub use draw::*;
 pub use icons::*;
+pub use tower::*;
 
 /// Вид пожара (по очереди, см. session.rs).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -48,10 +51,12 @@ pub enum Scene {
     Houses,
     /// Горит машина на улице — тушат пеной.
     Car,
+    /// Горит верхний этаж высокого дома — нужна лестница.
+    Tower,
 }
 
 impl Scene {
-    pub const ALL: [Scene; 2] = [Scene::Houses, Scene::Car];
+    pub const ALL: [Scene; 3] = [Scene::Houses, Scene::Car, Scene::Tower];
 
     /// Вопрос после этого пожара (номер в `QUESTIONS`) — если он свой;
     /// `None` — любой из общих.
@@ -59,6 +64,7 @@ impl Scene {
         match self {
             Scene::Houses => None,
             Scene::Car => Some(CAR_QUESTION),
+            Scene::Tower => Some(LADDER_QUESTION),
         }
     }
 }
@@ -69,6 +75,8 @@ pub const SCENES: usize = Scene::ALL.len();
 pub const GENERIC_QUESTIONS: usize = 18;
 /// Вопрос после «Горит машина».
 const CAR_QUESTION: usize = 18;
+/// Вопрос после «Высокий дом» — общий «На чём пожарный забирается высоко?».
+const LADDER_QUESTION: usize = 12;
 
 /// Картинки-ответы на вопросы пожарного.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -269,6 +277,12 @@ pub struct Town {
     pub foam: bool,
     /// «Водой машину не потушить!»: сколько ещё показывать.
     pub wrong: f32,
+    /// «Высокий дом»: какой из `houses`; лестница 0…1; льют с лестницы;
+    /// «Не достать — нужна лестница!» — сколько ещё показывать.
+    pub tower: Option<usize>,
+    pub ladder: f32,
+    pub hosing: bool,
+    pub high: f32,
     pub houses: Vec<House>,
     pub drops: Vec<Drop>,
     /// Пар там, куда попала вода.
@@ -314,11 +328,17 @@ impl Town {
     pub fn new(time: f32, scene: Scene) -> Self {
         let layout = town::Layout::generate();
         let mut houses: Vec<House> = layout.buildings.iter().map(|b| House { b: b.clone(), fire: 0.0, out: None, hp: 1.0, burnt: None, missed: false }).collect();
-        let (mut car, mut barrel, mut pending) = (None, None, FIRES - 1);
+        let (mut car, mut barrel, mut pending, mut tower) = (None, None, FIRES - 1, None);
         if scene == Scene::Car {
             let (c, b) = place(&layout);
             car = Some(c);
             barrel = Some(b);
+            pending = 0;
+        } else if scene == Scene::Tower {
+            tower = pick_tower(&houses);
+            if let Some(i) = tower {
+                houses[i].fire = 0.7;
+            }
             pending = 0;
         } else {
             let idx: Vec<usize> = (0..houses.len()).filter(|&i| houses[i].lot().burns()).collect();
@@ -332,6 +352,10 @@ impl Town {
             barrel,
             foam: false,
             wrong: 0.0,
+            tower,
+            ladder: 0.0,
+            hosing: false,
+            high: 0.0,
             layout,
             houses,
             drops: Vec::new(),
@@ -480,8 +504,15 @@ impl Town {
                 }
                 continue;
             }
-            if let Some(h) = self.houses.iter_mut().find(|h| rect(h).contains(d.pos)) {
+            if let Some((i, h)) = self.houses.iter_mut().enumerate().find(|(_, h)| rect(h).contains(d.pos)) {
                 d.life = 0.0;
+                // Высокий дом: снизу до огня не достать.
+                if Some(i) == self.tower {
+                    if h.fire > 0.0 {
+                        self.high = 2.0;
+                    }
+                    continue;
+                }
                 if h.fire > 0.0 {
                     h.fire = (h.fire - 0.02).max(0.0);
                     self.steam.push((d.pos, 0.0));
@@ -496,7 +527,8 @@ impl Town {
             s.1 += dt;
         }
         self.steam.retain(|s| s.1 < 0.6);
-        for h in self.houses.iter_mut() {
+        for (i, h) in self.houses.iter_mut().enumerate() {
+            let burn_time = if Some(i) == self.tower { TOWER_BURN } else { BURN_TIME };
             if let Some(o) = &mut h.out {
                 *o += dt;
             }
@@ -506,7 +538,7 @@ impl Town {
             // Горит — домик понемногу разрушается; кончился — сгорел.
             // (Машина — ниже.)
             if h.fire > 0.0 && self.done.is_none() {
-                h.hp -= dt / BURN_TIME;
+                h.hp -= dt / burn_time;
                 if h.hp <= 0.0 {
                     h.hp = 0.0;
                     h.fire = 0.0;
@@ -698,5 +730,62 @@ mod tests {
             k += 1;
         }
         assert!(t.car.as_ref().unwrap().burnt.is_some() && t.missed == 1);
+    }
+
+    /// «Высокий дом»: к нему можно подъехать на расстояние лестницы; снизу
+    /// струя не тушит; у стены выстрел поднимает лестницу, с лестницы
+    /// тушится; не тушить — сгорает за `TOWER_BURN`.
+    #[test]
+    fn tower_needs_ladder() {
+        let ts = 32.0;
+        let dt = 1.0 / 30.0;
+        for _ in 0..40 {
+            let mut t = Town::new(1000.0, Scene::Tower);
+            let i = t.tower.expect("высокий дом");
+            let r = t.houses[i].rect(ts);
+            assert_eq!(t.burning(), 1);
+            // Улица рядом со стеной — центр крупной клетки дороги.
+            let spot = (0..town::GRID * town::GRID)
+                .map(|k| ivec2(k % town::GRID, k / town::GRID))
+                .filter(|c| t.layout.road(*c))
+                .map(|c| ((c * town::CELL).as_vec2() + vec2(1.0, 1.0)) * ts)
+                .find(|p| near_rect(r, *p, LADDER_REACH * ts))
+                .expect("к высокому дому не подъехать");
+            // Снизу: льём в стену — не гаснет.
+            let before = t.houses[i].fire;
+            let to = r.center() - spot;
+            for _ in 0..30 {
+                t.spray(spot, to.normalize(), dt, ts);
+                t.step(dt, ts);
+            }
+            assert!(t.houses[i].fire >= before);
+            // Лестница: держим выстрел у стены.
+            let mut k = 0;
+            while !t.ladder_up() && k < 200 {
+                assert!(t.ladder_step(spot, true, dt, ts));
+                k += 1;
+            }
+            assert!(t.ladder_up());
+            let mut k = 0;
+            while t.done.is_none() && k < 600 {
+                t.ladder_step(spot, true, dt, ts);
+                t.hose_top(dt, ts);
+                t.step(dt, ts);
+                k += 1;
+            }
+            assert!(t.houses[i].out.is_some() && t.missed == 0);
+            // Отъехал — лестница складывается.
+            for _ in 0..60 {
+                t.ladder_step(spot + vec2(100.0, 100.0) * ts, false, dt, ts);
+            }
+            assert_eq!(t.ladder, 0.0);
+        }
+        let mut t = Town::new(1000.0, Scene::Tower);
+        let mut k = 0;
+        while t.done.is_none() && k < 3000 {
+            t.step(dt, ts);
+            k += 1;
+        }
+        assert!(t.burnt() == 1 && t.missed == 1);
     }
 }

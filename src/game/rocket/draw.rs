@@ -29,6 +29,7 @@ impl Game {
                     tr.draw(ts);
                 }
                 fire::draw_firetruck(c, tank.size * 1.1, dir_angle(tank.direction), now);
+                fire::draw_ladder(town, c, ts, now);
                 fire::draw_hint_arrow(town, c, ts, now);
                 if town.done.is_none() {
                     fire::draw_water(town, c, ts, now);
