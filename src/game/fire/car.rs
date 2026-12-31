@@ -4,11 +4,18 @@
 //! наполняется пеной — и тушить. Пена кончилась — снова к бочке (гидрант
 //! даёт только воду). Машина горит долго, но если не тушить, сгорает
 //! (штраф, как за домик).
+//!
+//! Мусорные баки («Горят баки») — то же устройство, только маленькие, во
+//! дворах, и гасятся обычной водой.
 
 use super::*;
 
 /// Горящая машина сгорает совсем за столько секунд.
 pub const CAR_BURN: f32 = 40.0;
+/// Горящий бак сгорает совсем за столько секунд.
+pub const BIN_BURN: f32 = 35.0;
+/// Сколько баков горит.
+pub const BINS: usize = 3;
 /// Бочка с пеной заправляет, если центр машины ближе стольких клеток.
 pub const FOAM_REACH: f32 = 1.6;
 
@@ -24,6 +31,8 @@ pub struct CarFire {
     pub missed: bool,
     /// Где на машину попала пена (остаётся белыми хлопьями).
     pub foam: Vec<Vec2>,
+    /// Это мусорный бак (гасится водой), а не машина.
+    pub bin: bool,
 }
 
 impl CarFire {
@@ -59,7 +68,7 @@ pub fn place(l: &town::Layout) -> (CarFire, Vec2) {
     let (cell, along_x) = pool[rand::gen_range(0, pool.len())];
     let center = |c: IVec2| (c * town::CELL).as_vec2() + vec2(1.0, 1.0);
     let size = if along_x { vec2(2.6, 1.5) } else { vec2(1.5, 2.6) };
-    let car = CarFire { at: center(cell), size, fire: 0.7, hp: 1.0, out: None, burnt: None, missed: false, foam: Vec::new() };
+    let car = CarFire { at: center(cell), size, fire: 0.7, hp: 1.0, out: None, burnt: None, missed: false, foam: Vec::new(), bin: false };
     // Бочка: 2–3 клетки от начала, не на машине.
     let near: Vec<IVec2> = roads.iter().copied().filter(|c| *c != cell && (2..=3).contains(&(*c - town::START).abs().element_sum())).collect();
     let near = if near.is_empty() { roads.iter().copied().filter(|c| *c != cell).collect() } else { near };
@@ -67,9 +76,58 @@ pub fn place(l: &town::Layout) -> (CarFire, Vec2) {
     (car, barrel)
 }
 
+/// Баки: во дворах или скверах вплотную к улице (чтобы достала струя),
+/// подальше от начала и друг от друга.
+pub fn place_bins(l: &town::Layout) -> Vec<CarFire> {
+    let mut cells: Vec<IVec2> = (0..town::GRID * town::GRID)
+        .map(|i| ivec2(i % town::GRID, i / town::GRID))
+        .filter(|c| matches!(l.at(*c), Some(town::Ground::Yard) | Some(town::Ground::Park)))
+        .filter(|c| [IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y].iter().any(|d| l.road(*c + *d)))
+        .filter(|c| (*c - town::START).abs().element_sum() >= 3)
+        .collect();
+    for i in (1..cells.len()).rev() {
+        cells.swap(i, rand::gen_range(0, i + 1));
+    }
+    let mut out: Vec<IVec2> = Vec::new();
+    for c in cells {
+        if out.len() < BINS && out.iter().all(|o| (*o - c).abs().element_sum() >= 3) {
+            out.push(c);
+        }
+    }
+    out.into_iter()
+        .map(|c| CarFire { at: (c * town::CELL).as_vec2() + vec2(1.0, 1.0), size: vec2(1.3, 1.3), fire: 0.6, hp: 1.0, out: None, burnt: None, missed: false, foam: Vec::new(), bin: true })
+        .collect()
+}
+
+/// Мусорный бак сверху: зелёный бак с крышкой; горит — огонь сверху;
+/// сгорел — чёрное пятно.
+fn draw_bin(b: &CarFire, ts: f32, t: f32) {
+    let r = b.rect(ts);
+    let c = r.center();
+    if b.burnt.is_some() {
+        draw_circle(c.x, c.y, r.w * 0.6, Color::new(0.15, 0.14, 0.13, 1.0));
+        return;
+    }
+    draw_rectangle(r.x + ts * 0.1, r.y + ts * 0.12, r.w, r.h, Color::new(0.0, 0.0, 0.0, 0.25));
+    let k = 1.0 - b.hp.clamp(0.0, 1.0);
+    let body = Color::new(0.2 + 0.1 * (1.0 - k), 0.5 * (1.0 - k * 0.7), 0.3 * (1.0 - k * 0.7), 1.0);
+    draw_rectangle(r.x, r.y, r.w, r.h, body);
+    draw_rectangle_lines(r.x, r.y, r.w, r.h, ts * 0.1, Color::new(0.1, 0.25, 0.15, 1.0));
+    for x in [0.3f32, 0.5, 0.7] {
+        draw_line(r.x + r.w * x, r.y + r.h * 0.2, r.x + r.w * x, r.y + r.h * 0.85, ts * 0.06, Color::new(0.1, 0.3, 0.15, 1.0));
+    }
+    if b.fire > 0.0 {
+        draw_fire(vec2(c.x, c.y + r.h * 0.1), r.w * (0.9 + 0.6 * b.fire), b.fire, t);
+    }
+}
+
 /// Горящая машина: кузов, крыша, стёкла; горит — темнеет, сверху огонь;
-/// сгорела — чёрный остов; на ней хлопья пены.
+/// сгорела — чёрный остов; на ней хлопья пены. (Бак — `draw_bin`.)
 pub fn draw_car_fire(car: &CarFire, ts: f32, t: f32) {
+    if car.bin {
+        draw_bin(car, ts, t);
+        return;
+    }
     let r = car.rect(ts);
     let along_x = r.w >= r.h;
     if car.burnt.is_some() {

@@ -28,7 +28,8 @@
 //! (fire/car.rs: тушат пеной, не водой), высокий дом (fire/tower.rs: нужна
 //! лестница), спасти ребёнка из окна (fire/rescue.rs), горит трава
 //! (fire/field.rs: огонь ползёт к домам), котёнок на дереве (без огня,
-//! fire/rescue.rs), дым в доме (fire/smoke.rs: вывести людей). После
+//! fire/rescue.rs), дым в доме (fire/smoke.rs: вывести людей), горят
+//! мусорные баки (fire/car.rs: маленькие, вода сразу гасит). После
 //! каждого — свой вопрос.
 //!
 //! Городок (улицы, дома, районы) — в town.rs, сама поездка — в rocket.rs.
@@ -70,10 +71,12 @@ pub enum Scene {
     Kitten,
     /// Дым в доме — вывести людей (ползком в дыму).
     Smoke,
+    /// Горят мусорные баки во дворах.
+    Bins,
 }
 
 impl Scene {
-    pub const ALL: [Scene; 7] = [Scene::Houses, Scene::Car, Scene::Tower, Scene::Rescue, Scene::Grass, Scene::Kitten, Scene::Smoke];
+    pub const ALL: [Scene; 8] = [Scene::Houses, Scene::Car, Scene::Tower, Scene::Rescue, Scene::Grass, Scene::Kitten, Scene::Smoke, Scene::Bins];
 
     /// Вопрос после этого пожара (номер в `QUESTIONS`) — если он свой;
     /// `None` — любой из общих.
@@ -86,6 +89,7 @@ impl Scene {
             Scene::Grass => Some(MATCHES_QUESTION),
             Scene::Kitten => Some(LADDER_QUESTION),
             Scene::Smoke => Some(CRAWL_QUESTION),
+            Scene::Bins => Some(WHO_QUESTION),
         }
     }
 }
@@ -104,6 +108,8 @@ const SMOKE_QUESTION: usize = 1;
 const MATCHES_QUESTION: usize = 2;
 /// Вопрос после «Дым в доме» — общий «В комнате дым. Как идти?» (ползком).
 const CRAWL_QUESTION: usize = 16;
+/// Вопрос после «Горят баки» — общий «Кто тушит пожар?».
+const WHO_QUESTION: usize = 17;
 
 /// Картинки-ответы на вопросы пожарного.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -299,6 +305,8 @@ pub struct Town {
     pub layout: town::Layout,
     /// «Горит машина»: машина и бочка с пеной (клетки).
     pub car: Option<CarFire>,
+    /// «Горят баки»: мусорные баки.
+    pub bins: Vec<CarFire>,
     pub barrel: Option<Vec2>,
     /// В баке пена (а не вода).
     pub foam: bool,
@@ -362,10 +370,14 @@ impl Town {
         let layout = town::Layout::generate();
         let mut houses: Vec<House> = layout.buildings.iter().map(|b| House { b: b.clone(), fire: 0.0, out: None, hp: 1.0, burnt: None, missed: false }).collect();
         let (mut car, mut barrel, mut pending, mut tower, mut rescue, mut field, mut smoke) = (None, None, FIRES - 1, None, None, None, None);
+        let mut bins = Vec::new();
         if scene == Scene::Car {
             let (c, b) = place(&layout);
             car = Some(c);
             barrel = Some(b);
+            pending = 0;
+        } else if scene == Scene::Bins {
+            bins = place_bins(&layout);
             pending = 0;
         } else if scene == Scene::Smoke {
             smoke = place_smoke(&layout, &houses);
@@ -396,6 +408,7 @@ impl Town {
         Self {
             scene,
             car,
+            bins,
             barrel,
             foam: false,
             wrong: 0.0,
@@ -465,9 +478,9 @@ impl Town {
         self.houses.iter().filter(|h| h.fire > 0.0).count()
     }
 
-    /// Горит машина («Горит машина»).
+    /// Горит машина («Горит машина») или бак.
     pub fn car_burning(&self) -> bool {
-        self.car.as_ref().is_some_and(|c| c.fire > 0.0)
+        self.car.iter().chain(self.bins.iter()).any(|c| c.fire > 0.0)
     }
 
     /// Время вышло: приехала подмога, всё гаснет (не потушенные ребёнком
@@ -481,7 +494,7 @@ impl Town {
                 self.missed += 1;
             }
         }
-        if let Some(c) = self.car.as_mut().filter(|c| c.fire > 0.0) {
+        for c in self.car.iter_mut().chain(self.bins.iter_mut()).filter(|c| c.fire > 0.0) {
             c.fire = 0.0;
             c.out = Some(0.0);
             c.missed = true;
@@ -506,7 +519,7 @@ impl Town {
             h.fire = 0.0;
             h.out = Some(0.0);
         }
-        if let Some(c) = self.car.as_mut().filter(|c| c.fire > 0.0) {
+        for c in self.car.iter_mut().chain(self.bins.iter_mut()).filter(|c| c.fire > 0.0) {
             c.fire = 0.0;
             c.out = Some(0.0);
         }
@@ -551,6 +564,18 @@ impl Town {
                     self.steam.push((d.pos, 0.0));
                     continue;
                 }
+            }
+            // Мусорный бак: вода гасит.
+            if let Some(b) = self.bins.iter_mut().find(|b| b.burnt.is_none() && b.rect(ts).contains(d.pos)) {
+                d.life = 0.0;
+                if b.fire > 0.0 {
+                    b.fire = (b.fire - 0.05).max(0.0);
+                    self.steam.push((d.pos, 0.0));
+                    if b.fire <= 0.0 {
+                        b.out = Some(0.0);
+                    }
+                }
+                continue;
             }
             // Машина: пена гасит (и остаётся хлопьями), вода — раздувает.
             if let Some(c) = self.car.as_mut().filter(|c| c.burnt.is_none() && c.rect(ts).contains(d.pos)) {
@@ -632,7 +657,7 @@ impl Town {
                 }
             }
         }
-        if let Some(c) = self.car.as_mut() {
+        for c in self.car.iter_mut().chain(self.bins.iter_mut()) {
             if let Some(o) = &mut c.out {
                 *o += dt;
             }
@@ -640,7 +665,7 @@ impl Town {
                 *b += dt;
             }
             if c.fire > 0.0 && self.done.is_none() {
-                c.hp -= dt / CAR_BURN;
+                c.hp -= dt / if c.bin { BIN_BURN } else { CAR_BURN };
                 if c.hp <= 0.0 {
                     c.hp = 0.0;
                     c.fire = 0.0;
@@ -1028,5 +1053,36 @@ mod tests {
         let mut t = Town::new(1000.0, Scene::Smoke);
         t.help();
         assert!(t.smoke.as_ref().unwrap().all_safe());
+    }
+
+    /// «Горят баки»: три бака во дворах у улицы; вода гасит; не тушить —
+    /// сгорают, штраф за каждый.
+    #[test]
+    fn bins_put_out_with_water() {
+        let ts = 32.0;
+        let dt = 1.0 / 30.0;
+        for _ in 0..40 {
+            let mut t = Town::new(1000.0, Scene::Bins);
+            assert_eq!(t.bins.len(), BINS);
+            for b in &t.bins {
+                let c = (b.at / town::CELL as f32).floor().as_ivec2();
+                assert!([IVec2::X, -IVec2::X, IVec2::Y, -IVec2::Y].iter().any(|d| t.layout.road(c + *d)));
+            }
+            let targets: Vec<Vec2> = t.bins.iter().map(|b| b.at * ts).collect();
+            for p in targets {
+                for _ in 0..60 {
+                    t.spray(p - vec2(ts * 0.5, 0.0), vec2(1.0, 0.0), dt, ts);
+                    t.step(dt, ts);
+                }
+            }
+            assert!(t.done.is_some() && t.missed == 0);
+        }
+        let mut t = Town::new(1000.0, Scene::Bins);
+        let mut k = 0;
+        while t.done.is_none() && k < 30 * 100 {
+            t.step(dt, ts);
+            k += 1;
+        }
+        assert_eq!(t.missed, BINS as u32);
     }
 }

@@ -64,7 +64,7 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
     if let Some(b) = town.barrel {
         draw_barrel(b, ts, t);
     }
-    if let Some(c) = &town.car {
+    for c in town.car.iter().chain(town.bins.iter()) {
         draw_car_fire(c, ts, t);
     }
     for d in &town.drops {
@@ -81,6 +81,13 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
     for (i, h) in town.houses.iter().enumerate().filter(|(_, h)| h.fire > 0.0) {
         let r = if town.tower == Some(i) { tall(h.rect(ts), ts) } else { h.rect(ts) };
         draw_hp_bar(h, r, ts);
+    }
+    for b in town.bins.iter().filter(|b| b.fire > 0.0) {
+        bar(b.hp, b.rect(ts), ts);
+    }
+    let bins_left = town.bins.iter().filter(|b| b.fire > 0.0).count();
+    if bins_left > 0 {
+        banner(&format!("Во дворах горят мусорные баки! Осталось: {bins_left}"), field, ts, Color::new(1.0, 0.85, 0.5, 1.0));
     }
     if let Some(s) = town.smoke.as_ref().filter(|s| s.inside > 0) {
         let m = format!("В доме дым! Подъедь и держи выстрел — выводи людей. Внутри: {}", s.inside);
@@ -157,6 +164,10 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
             "Котёнок дома! Молодец!".to_string()
         } else if town.scene == Scene::Smoke {
             "Все вышли из дыма! Молодец!".to_string()
+        } else if town.scene == Scene::Bins && town.missed > 0 {
+            format!("Сгорело баков: {}", town.missed)
+        } else if town.scene == Scene::Bins {
+            "Потушил все баки! Молодец!".to_string()
         } else {
             format!("Потушил все {FIRES} домиков! Молодец!")
         };
@@ -382,7 +393,8 @@ pub fn draw_hint_arrow(town: &Town, from: Vec2, ts: f32, t: f32) {
     let house = town.houses.iter().filter(|h| h.fire > 0.0).map(centre).min_by(|a, b| (*a - from).length().total_cmp(&(*b - from).length()));
     // Трава: ближайший огонь — дом или клетка травы.
     let grass = town.field.as_ref().and_then(|f| f.nearest(from, ts));
-    let target = [house, grass].into_iter().flatten().min_by(|a, b| (*a - from).length().total_cmp(&(*b - from).length()));
+    let bin = town.bins.iter().filter(|b| b.fire > 0.0).map(|b| b.at * ts).min_by(|a, b| (*a - from).length().total_cmp(&(*b - from).length()));
+    let target = [house, grass, bin].into_iter().flatten().min_by(|a, b| (*a - from).length().total_cmp(&(*b - from).length()));
     let Some(target) = target else { return };
     draw_arrow(from, target, ts, t);
 }
