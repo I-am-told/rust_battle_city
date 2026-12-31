@@ -55,6 +55,7 @@ use super::wallet;
 use super::state::{player_color, Game};
 
 mod draw;
+mod phases;
 mod planet;
 use planet::*;
 pub use draw::draw_rocket;
@@ -307,6 +308,22 @@ struct Storm {
     r: f32,
 }
 
+/// Общее для кадра поездки: время, размеры, ввод ребёнка и родителя — и
+/// что шаг фазы решил дальше (следующая фаза, на планету, скорая доехала).
+struct Step {
+    dt: f32,
+    ts: f32,
+    field: Vec2,
+    child: usize,
+    desired: Option<Direction>,
+    fire: bool,
+    fire_held: bool,
+    parent_fire: bool,
+    next: Option<Phase>,
+    to_planet: bool,
+    call_done: bool,
+}
+
 impl Game {
     /// Что сейчас с ракетой (для отладки): none, launch, task, planet, land.
     /// Какая сирена должна звучать: машина экстренной службы едет по
@@ -449,16 +466,16 @@ impl Game {
         // Кнопка родителя («1»): «прочитано» в задании на чтение; в городке
         // — пропуск («как будто справились»), если что-то пошло не так.
         let parent_fire = self.parent_pressed();
-        let mut next: Option<Phase> = None;
-        let mut to_planet = false;
-        let mut call_done = false;
         if let Some((_, t)) = &mut trip.belt_msg {
             *t += dt;
             if *t > BELT_MSG {
                 trip.belt_msg = None;
             }
         }
-        match &mut trip.phase {
+        // Фазу вынимаем, чтобы её шаг мог менять и её, и остальную поездку.
+        let mut st = Step { dt, ts, field, child, desired, fire, fire_held, parent_fire, next: None, to_planet: false, call_done: false };
+        let mut phase = std::mem::replace(&mut trip.phase, Phase::Land);
+        match &mut phase {
             // История у врача: кадр 3,5 с или выстрел — следующий; потом вопрос.
             Phase::Task(task) if task.story.is_some() => {
                 if let Some((_, k, t)) = &mut task.story {
@@ -490,381 +507,22 @@ impl Game {
                 }
             }
             Phase::Launch => {
-                if trip.t >= LAUNCH {
-                    trip.map = open_map(self.map.width, self.map.height);
-                    place_tank_center(&mut trip.tank, field);
-                    // Городок (каждый выезд новый): здания — препятствия
-                    // для машины (и воришки); на улицах машинки.
-                    let town = match trip.job {
-                        Job::Fire => Some(Town::new(self.tuning.fire_time)),
-                        Job::Police | Job::Doctor => Some(Town::quiet()),
-                        Job::Rocket => None,
-                    };
-                    if let Some(town) = &town {
-                        trip.map = self.town_map(&town.layout);
-                        trip.traffic = Some(Traffic::new(&town.layout));
-                    }
-                    match (trip.job, town) {
-                        (Job::Doctor, Some(town)) => {
-                            // Скорая: к дому больного (вопрос выбран сразу —
-                            // мальчик или девочка лежит у дома).
-                            let homes: Vec<usize> = (0..town.houses.len()).filter(|&i| town.houses[i].lot() == super::town::Lot::Home).collect();
-                            let target = homes[rand::gen_range(0, homes.len())];
-                            let mut task = self.new_task(field, Job::Doctor);
-                        // Есть история про этот случай — сначала она.
-                        if let Question::Doctor { case, .. } = task.question {
-                            task.story = story::for_case(case).map(|i| (i, 0, 0.0));
-                        }
-                            let girl = match task.question {
-                                Question::Doctor { case, .. } => doctor::CASES[case].girl,
-                                _ => false,
-                            };
-                            next = Some(Phase::Call(Box::new(Call { town, target, to_hospital: false, left: CALL_TIME, arrived: None, pending: Some(task), girl, car: trip.tank.pos })));
-                        }
-                        (_, Some(town)) => {
-                            if trip.job == Job::Fire {
-                                next = Some(Phase::Fire(Box::new(town)));
-                            } else {
-                                let (w, h) = (self.map.width, self.map.height);
-                                let map = &trip.map;
-                                let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && map.get_tile(t.x, t.y) == Tile::Empty;
-                                let car = ((trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0) / ts).floor().as_ivec2();
-                                next = Some(Phase::Police(Box::new(Chase::new(w, h, car, self.tuning.police_time, town, &free))));
-                            }
-                        }
-                        (_, None) => next = Some(Phase::Task(self.new_task(field, trip.job))),
-                    }
-                }
+                self.launch_step(&mut trip, &mut st);
             }
             Phase::Task(task) => {
-                for ans in task.answers.iter_mut() {
-                    if let Some(p) = &mut ans.popped {
-                        *p += dt;
-                    }
-                }
-                if let Some(s) = &mut task.solved {
-                    // Танк затягивает в чёрную дыру — он больше не едет.
-                    *s += dt;
-                    let pause = if trip.job == Job::Rocket { SOLVED_PAUSE } else { DOCTOR_PAUSE };
-                    if *s >= pause {
-                        to_planet = true;
-                    }
-                } else {
-                    trip.tank.update(dt, desired, &trip.map, &[], ts);
-                    let tc = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
-                    let bubble = ts * BUBBLE;
-                    task.over = task
-                        .answers
-                        .iter()
-                        .position(|a| a.popped.is_none() && (a.pos - tc).length() < bubble + trip.tank.size * 0.3);
-                    // Ответ — только выстрелом, стоя на пузыре.
-                    if let (Some(i), true) = (task.over, fire) {
-                        let ans = &mut task.answers[i];
-                        if ans.correct {
-                            task.solved = Some(0.0);
-                            task.hole = ans.pos;
-                            task.from = tc;
-                            self.sfx.push(Sfx::LifeUp);
-                            // Верно — плюс монетка.
-                            self.wallet_fx.push(wallet::change(1));
-                        } else {
-                            ans.popped = Some(0.0);
-                            self.sfx.push(Sfx::HitArmor);
-                            // Неверно — штраф (десятая часть копилки):
-                            // торопиться не стоит, сначала прочитай вопрос.
-                            self.wallet_fx.push(wallet::fine());
-                        }
-                        task.over = None;
-                    }
-                    // «Проведи танком»: доехал до следующей точки — отрезок
-                    // готов; всё — 2 с любуемся рисунком, потом дыра.
-                    if let Question::Draw(i) = task.question {
-                        if task.trail.last().is_none_or(|p| (*p - tc).length() > ts * 0.3) && task.trail.len() < 2000 {
-                            task.trail.push(tc);
-                        }
-                        let route = geometry::DRAWINGS[i].route(ts);
-                        if task.done < route.len() && (route[task.done] - tc).length() < ts * 1.1 {
-                            task.done += 1;
-                            self.sfx.push(if task.done == route.len() { Sfx::LifeUp } else { Sfx::BonusPickup });
-                            if task.done == route.len() {
-                                task.admire = Some(0.0);
-                                self.wallet_fx.push(wallet::change(1));
-                            }
-                        }
-                        if let Some(a) = &mut task.admire {
-                            *a += dt;
-                            if *a >= DRAW_ADMIRE {
-                                task.solved = Some(0.0);
-                                task.hole = route[route.len() - 1];
-                                task.from = tc;
-                            }
-                        }
-                    }
-                    // Чтение и слоги: засчитывает родитель своей кнопкой.
-                    if matches!(task.question, Question::Read(_) | Question::Syllable { .. }) && parent_fire {
-                        task.solved = Some(0.0);
-                        task.hole = field / 2.0;
-                        task.from = tc;
-                        self.sfx.push(Sfx::LifeUp);
-                        self.wallet_fx.push(wallet::change(1));
-                    }
-                }
+                self.task_step(&mut trip, task, &mut st);
             }
             Phase::Planet(pl) => {
-                pl.left -= dt;
-                worlds::move_decor(&mut pl.decor, field, ts, dt);
-                trip.tank.update(dt, desired, &trip.map, &[], ts);
-                if pl.place == Place::Underground {
-                    // Бур роет тоннель; в TUNNEL тайлах позади земля обваливается.
-                    let head = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
-                    if pl.tunnel.last().is_none_or(|p| (*p - head).length() >= ts) {
-                        pl.tunnel.push(head);
-                        if pl.tunnel.len() > TUNNEL {
-                            let old = pl.tunnel.remove(0);
-                            pl.crumbs.push((old, 0.0));
-                        }
-                    }
-                    for c in pl.crumbs.iter_mut() {
-                        c.1 += dt;
-                    }
-                    pl.crumbs.retain(|c| c.1 < 0.6);
-                }
-                // Ураганы дрейфуют (просто для красоты — танку не мешают).
-                for s in pl.storms.iter_mut() {
-                    s.pos += s.vel * dt;
-                    let off = s.pos - pl.c;
-                    if off.length() > pl.r - s.r * 0.6 {
-                        let n = off.normalize_or_zero();
-                        s.vel -= 2.0 * s.vel.dot(n) * n;
-                        s.pos = pl.c + n * (pl.r - s.r * 0.6);
-                    }
-                }
-                // Выстрел ребёнка (не больше двух пуль сразу).
-                if fire && pl.shots.len() < 2 {
-                    let d = trip.tank.direction.vector().as_vec2();
-                    let c = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
-                    pl.shots.push((c + d * trip.tank.size * 0.55, d * ts * 12.0));
-                    self.sfx.push(Sfx::Shot);
-                }
-                for sh in pl.shots.iter_mut() {
-                    sh.0 += sh.1 * dt;
-                }
-                pl.shots.retain(|(p, _)| p.x > -ts && p.y > -ts && p.x < field.x + ts && p.y < field.y + ts);
-                // Инопланетяне бродят по планете.
-                for a in pl.aliens.iter_mut() {
-                    a.turn -= dt;
-                    if a.turn <= 0.0 {
-                        let ang = rand::gen_range(0.0, std::f32::consts::TAU);
-                        a.vel = vec2(ang.cos(), ang.sin()) * ts * rand::gen_range(1.2, 2.6);
-                        a.turn = rand::gen_range(0.8, 2.2);
-                    }
-                    a.pos += a.vel * dt;
-                    keep_inside(pl.place, pl.c, pl.r, pl.field, a, ts);
-                }
-                // Попадания: инопланетянин хлопает, на его месте — бонус
-                // (если ещё есть что дать), прилетает новый.
-                let hit_r = ts * 1.1;
-                let mut hits: Vec<Vec2> = Vec::new();
-                pl.shots.retain(|(p, _)| {
-                    if let Some(i) = pl.aliens.iter().position(|a| (a.pos - *p).length() < hit_r) {
-                        hits.push(pl.aliens[i].pos);
-                        pl.aliens.swap_remove(i);
-                        false
-                    } else {
-                        true
-                    }
-                });
-                for at in hits {
-                    pl.pops.push((at, 0.0));
-                    self.sfx.push(Sfx::EnemyBoom);
-                    if let Some(k) = self.planet_drop(pl) {
-                        let size = self.tank_size;
-                        let p = (at - vec2(size, size) / 2.0).clamp(vec2(0.0, 0.0), field - vec2(size, size));
-                        pl.bonuses.push((k, p));
-                    } else {
-                        // Бонусов больше не положено — монетка с очками.
-                        pl.coins.push(at.clamp(vec2(ts, ts), field - vec2(ts, ts)));
-                    }
-                    let a = new_alien(pl, trip.tank.pos, ts);
-                    pl.aliens.push(a);
-                }
-                for pop in pl.pops.iter_mut() {
-                    pop.1 += dt;
-                }
-                pl.pops.retain(|p| p.1 < 0.6);
-                // Бонусы: взял — действует.
-                let (tp, tsz) = (trip.tank.pos, trip.tank.size);
-                let mut got: Vec<BonusKind> = Vec::new();
-                pl.bonuses.retain(|(k, p)| {
-                    let hit = tp.x < p.x + tsz && tp.x + tsz > p.x && tp.y < p.y + tsz && tp.y + tsz > p.y;
-                    if hit {
-                        got.push(*k);
-                    }
-                    !hit
-                });
-                for k in got {
-                    self.sfx.push(if k == BonusKind::Life { Sfx::LifeUp } else { Sfx::BonusPickup });
-                    self.apply_bonus(child, k);
-                }
-                // Монетки: наехал — очки.
-                let tc = tp + vec2(tsz, tsz) / 2.0;
-                let mut coins_got: Vec<Vec2> = Vec::new();
-                pl.coins.retain(|c| {
-                    let hit = (*c - tc).length() < tsz * 0.75;
-                    if hit {
-                        coins_got.push(*c);
-                    }
-                    !hit
-                });
-                for c in coins_got {
-                    self.sfx.push(Sfx::BonusPickup);
-                    self.award(child, COIN_POINTS, c);
-                    // Монетка — в копилку.
-                    self.wallet_fx.push(wallet::change(1));
-                }
-                if pl.left <= 0.0 {
-                    next = Some(Phase::Land);
-                }
+                self.planet_step(&mut trip, pl, &mut st);
             }
             Phase::Fire(town) => {
-                trip.tank.update(dt, desired, &trip.map, &[], ts);
-                let c = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
-                let was_full = town.water >= 1.0;
-                // Бак: льём, пока есть вода; у гидранта — заправка.
-                if town.tank(c, fire_held && town.done.is_none(), dt, ts) {
-                    let d = trip.tank.direction.vector().as_vec2();
-                    town.spray(c + d * trip.tank.size * 0.6, d, dt, ts);
-                }
-                if !was_full && town.water >= 1.0 {
-                    self.sfx.push(Sfx::BonusPickup);
-                }
-                let saved = town.houses.iter().filter(|h| h.out.is_some()).count();
-                let missed = town.missed;
-                if town.step(dt, ts) {
-                    // Новый пожар.
-                    self.sfx.push(Sfx::HitSteel);
-                }
-                if town.houses.iter().filter(|h| h.out.is_some()).count() > saved {
-                    self.sfx.push(Sfx::Extinguish);
-                }
-                town.left -= dt;
-                // Родитель нажал свою кнопку — как будто всё потушили сами.
-                if parent_fire && town.done.is_none() {
-                    town.finish();
-                }
-                // Время вышло — приехала подмога, всё гаснет.
-                if town.left <= 0.0 && town.done.is_none() {
-                    town.help();
-                }
-                // Домик сгорел или его потушила подмога — штраф за каждый.
-                if town.missed > missed {
-                    self.sfx.push(Sfx::HitArmor);
-                    for _ in missed..town.missed {
-                        self.wallet_fx.push(wallet::fine());
-                    }
-                }
-                // Всё потушили (полюбовались) — вопрос.
-                if town.done.is_some_and(|d| d > 1.8) {
-                    next = Some(Phase::Task(self.new_task(field, Job::Fire)));
-                    trip.map = open_map(self.map.width, self.map.height);
-                    place_tank_center(&mut trip.tank, field);
-                }
+                self.fire_step(&mut trip, town, &mut st);
             }
             Phase::Call(call) => {
-                trip.tank.update(dt, desired, &trip.map, &[], ts);
-                let tk = &trip.tank;
-                let goal = call.target_rect(ts);
-                // Зазор между машиной и зданием (0 — вплотную).
-                let gap_x = (goal.x - (tk.pos.x + tk.size)).max(tk.pos.x - (goal.x + goal.w));
-                let gap_y = (goal.y - (tk.pos.y + tk.size)).max(tk.pos.y - (goal.y + goal.h));
-                match &mut call.arrived {
-                    None => {
-                        call.left -= dt;
-                        // Родитель нажал свою кнопку — как будто доехали сами.
-                        if gap_x.max(gap_y) <= ts * 0.3 || parent_fire {
-                            call.arrived = Some(0.0);
-                            self.sfx.push(Sfx::LifeUp);
-                            // Успели, пока бьётся сердечко, — очки.
-                            if call.left > 0.0 && child < self.players.len() {
-                                let at = tk.pos;
-                                self.award(child, COIN_POINTS, at);
-                            }
-                        }
-                    }
-                    Some(a) => {
-                        *a += dt;
-                        if *a >= CALL_ARRIVE {
-                            call_done = true;
-                        }
-                    }
-                }
+                self.call_step(&mut trip, call, &mut st);
             }
             Phase::Police(ch) => {
-                trip.tank.update(dt, desired, &trip.map, &[], ts);
-                let (w, h) = (self.map.width, self.map.height);
-                let map = &trip.map;
-                let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && map.get_tile(t.x, t.y) == Tile::Empty;
-                let cc = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
-                // Родитель нажал свою кнопку — как будто поймали всех сами.
-                if parent_fire && ch.caught.is_none() {
-                    for th in ch.thieves.iter_mut().filter(|t| t.caught.is_none()) {
-                        th.caught = Some(0.0);
-                    }
-                    self.sfx.push(Sfx::Caught);
-                }
-                if ch.caught.is_none() {
-                    let car = (cc / ts).floor().as_ivec2();
-                    let speed = self.tuning.thief_speed;
-                    for k in 0..ch.thieves.len() {
-                        if ch.thieves[k].caught.is_some() {
-                            continue;
-                        }
-                        let want = ch.want(k, w, h, car, &free);
-                        ch.thieves[k].m.step(want, speed, dt, false, &free);
-                    }
-                    // Сетка: одна за раз, летит недалеко.
-                    if fire && ch.nets.is_empty() {
-                        let d = trip.tank.direction.vector().as_vec2();
-                        ch.nets.push((cc + d * trip.tank.size * 0.6, d * ts * 12.0, 0.7));
-                        self.sfx.push(Sfx::Shot);
-                    }
-                    for n in ch.nets.iter_mut() {
-                        n.0 += n.1 * dt;
-                        n.2 -= dt;
-                    }
-                    for th in ch.thieves.iter_mut().filter(|t| t.caught.is_none()) {
-                        let tp = th.m.pos(ts);
-                        let mut hit = (tp - cc).length() < ts * 1.5;
-                        for n in ch.nets.iter_mut() {
-                            if n.2 > 0.0 && (n.0 - tp).length() < ts * 1.1 {
-                                hit = true;
-                                n.2 = 0.0;
-                            }
-                        }
-                        if hit {
-                            th.caught = Some(0.0);
-                            self.sfx.push(Sfx::Caught);
-                        }
-                    }
-                    ch.nets.retain(|n| n.2 > 0.0);
-                    for th in ch.thieves.iter_mut() {
-                        if let Some(c) = &mut th.caught {
-                            *c += dt;
-                        }
-                    }
-                    if ch.thieves.iter().all(|t| t.caught.is_some()) {
-                        ch.caught = Some(0.0);
-                        ch.nets.clear();
-                    }
-                } else if let Some(c) = &mut ch.caught {
-                    *c += dt;
-                }
-                ch.left -= dt;
-                if ch.caught.is_some_and(|c| c > 1.8) || (ch.caught.is_none() && ch.left <= 0.0) {
-                    next = Some(Phase::Task(self.new_task(field, Job::Police)));
-                    trip.map = open_map(self.map.width, self.map.height);
-                    place_tank_center(&mut trip.tank, field);
-                }
+                self.police_step(&mut trip, ch, &mut st);
             }
             Phase::Land => {
                 if trip.t >= LAND {
@@ -874,6 +532,8 @@ impl Game {
                 }
             }
         }
+        trip.phase = phase;
+        let Step { mut next, to_planet, call_done, .. } = st;
         // Городок: светофоры и машинки (машине ребёнка уступают дорогу).
         if matches!(trip.phase, Phase::Fire(_) | Phase::Police(_) | Phase::Call(_)) {
             if let Some(tr) = &mut trip.traffic {
