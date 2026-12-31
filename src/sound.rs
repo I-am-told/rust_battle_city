@@ -67,6 +67,16 @@ pub enum Sfx {
     Meow,
     /// Ремень пристегнулся: «клац».
     Buckle,
+    /// Ёжик пыхтит: «фр-фр-фр».
+    Snuffle,
+    /// Пчёлка жужжит: «ж-ж-ж».
+    Buzz,
+    /// Рыбка: пузырьки «буль-буль».
+    Bubble,
+    /// Мышка пищит: «пи-пи».
+    Squeak,
+    /// Утёнок: «пип-пип».
+    Peep,
 }
 
 const RATE: u32 = 22_050;
@@ -352,6 +362,48 @@ fn samples(s: Sfx) -> Vec<f32> {
                 t(Square(0.25), 900.0, 430.0, 0.42, 0.08, 1.0),
             ]),
         ),
+        // Ёжик: три коротких пыхтения — глухой шум и низкое «ворчание».
+        Sfx::Snuffle => {
+            let mut a = Vec::new();
+            let mut b = Vec::new();
+            for k in 0..3 {
+                let f = 1100.0 - k as f32 * 120.0;
+                a.push(t(Noise, f, f * 0.5, 0.09, 0.4, 1.2));
+                a.push(t(Noise, 100.0, 100.0, 0.06, 0.0, 1.0));
+                b.push(t(Square(0.25), 95.0, 80.0, 0.09, 0.12, 1.0));
+                b.push(t(Square(0.25), 100.0, 100.0, 0.06, 0.0, 1.0));
+            }
+            mix(tones(&a), tones(&b))
+        }
+        // Пчёлка: низкое жужжание, чуть «плавает» по высоте.
+        Sfx::Buzz => mix(
+            tones(&[
+                t(Square(0.5), 175.0, 205.0, 0.16, 0.16, 0.0),
+                t(Square(0.5), 205.0, 180.0, 0.16, 0.16, 0.0),
+                t(Square(0.5), 180.0, 195.0, 0.14, 0.16, 1.0),
+            ]),
+            tones(&[t(Triangle, 360.0, 390.0, 0.46, 0.08, 1.0)]),
+        ),
+        // Рыбка: три пузырька, каждый выше.
+        Sfx::Bubble => tones(&[
+            t(Triangle, 450.0, 1100.0, 0.06, 0.32, 1.2),
+            t(Triangle, 100.0, 100.0, 0.07, 0.0, 1.0),
+            t(Triangle, 550.0, 1300.0, 0.055, 0.3, 1.2),
+            t(Triangle, 100.0, 100.0, 0.06, 0.0, 1.0),
+            t(Triangle, 650.0, 1500.0, 0.05, 0.28, 1.2),
+        ]),
+        // Мышка: тоненькое «пи-пи».
+        Sfx::Squeak => tones(&[
+            t(Triangle, 2300.0, 2900.0, 0.08, 0.28, 0.6),
+            t(Triangle, 100.0, 100.0, 0.05, 0.0, 1.0),
+            t(Triangle, 2450.0, 3050.0, 0.07, 0.26, 0.8),
+        ]),
+        // Утёнок: «пип-пип».
+        Sfx::Peep => tones(&[
+            t(Triangle, 1500.0, 1900.0, 0.09, 0.3, 0.5),
+            t(Triangle, 100.0, 100.0, 0.06, 0.0, 1.0),
+            t(Triangle, 1600.0, 2000.0, 0.09, 0.3, 0.8),
+        ]),
         // Грустный спуск.
         Sfx::GameOver => mix(
             tones(&melody(&[(G5, 0.22), (E5, 0.22), (D5, 0.22), (C5, 0.6)], 0.5, 0.22)),
@@ -428,13 +480,14 @@ pub fn wav_bytes(samples: &[f32]) -> Vec<u8> {
     b
 }
 
-pub const ALL_SFX: [Sfx; 28] = [
+pub const ALL_SFX: [Sfx; 33] = [
     Sfx::Shot, Sfx::HitBrick, Sfx::HitSteel, Sfx::HitArmor, Sfx::EnemyBoom,
     Sfx::PlayerBoom, Sfx::BaseBoom, Sfx::BonusAppear, Sfx::BonusPickup,
     Sfx::LifeUp, Sfx::Pause, Sfx::LevelStart, Sfx::GameOver, Sfx::Teleport,
     Sfx::Fart, Sfx::Splash, Sfx::Magic, Sfx::Bark,
     Sfx::RocketLaunch, Sfx::SirenAmbulance, Sfx::SirenFire, Sfx::SirenPolice,
     Sfx::Extinguish, Sfx::Caught, Sfx::Honk, Sfx::Quack, Sfx::Meow, Sfx::Buckle,
+    Sfx::Snuffle, Sfx::Buzz, Sfx::Bubble, Sfx::Squeak, Sfx::Peep,
 ];
 
 // ---------- воспроизведение ----------

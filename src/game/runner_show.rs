@@ -87,6 +87,31 @@ fn sector_animal(k: usize) -> Animal {
     animal(k)
 }
 
+/// Голос зверька: ёжик пыхтит, пчёлка жужжит, рыбка пускает пузырьки,
+/// мышки пищат, утёнок пипикает, кошка мяукает.
+fn voice(a: Animal) -> Sfx {
+    match a {
+        Animal::Cat => Sfx::Meow,
+        Animal::Mouse | Animal::CheeseMouse => Sfx::Squeak,
+        Animal::Hedgehog => Sfx::Snuffle,
+        Animal::Duckling => Sfx::Peep,
+        Animal::Bee => Sfx::Buzz,
+        Animal::Fish => Sfx::Bubble,
+    }
+}
+
+/// Раз в сколько секунд зверёк подаёт голос, пока идёт.
+fn voice_every(a: Animal) -> f32 {
+    match a {
+        Animal::Cat => 2.6,
+        Animal::Mouse | Animal::CheeseMouse => 1.4,
+        Animal::Hedgehog => 1.6,
+        Animal::Duckling => 1.2,
+        Animal::Bee => 0.9,
+        Animal::Fish => 1.5,
+    }
+}
+
 /// Колесо под конец «доползает» с этой скоростью до нужного зверька.
 const CREEP: f32 = 1.2;
 
@@ -259,6 +284,8 @@ pub struct RunShow {
     fish: Option<Box<Fish>>,
     /// Конец и сколько прошло после него.
     end: Option<(End, f32)>,
+    /// Через сколько секунд зверёк снова подаст голос (пока идёт).
+    voice: f32,
 }
 
 impl RunShow {
@@ -340,7 +367,7 @@ impl Game {
         self.quiet_enemy_bullets();
         self.bullets.clear();
         let wheel = Wheel { angle: rand::gen_range(0.0, std::f32::consts::TAU), speed: 0.0, brake: 1.0, stage: Stage::Wait, t: 0.0 };
-        let mut r = RunShow { t: 0.0, cat: Mover::new(cat_at), mouse: Mover::new(mouse_at), parent, wheel: Some(wheel), child: Animal::Cat, start: (cat_at, mouse_at), hedge: None, duck: None, cheese: None, bee: None, fish: None, end: None };
+        let mut r = RunShow { t: 0.0, cat: Mover::new(cat_at), mouse: Mover::new(mouse_at), parent, wheel: Some(wheel), child: Animal::Cat, start: (cat_at, mouse_at), hedge: None, duck: None, cheese: None, bee: None, fish: None, end: None, voice: 0.0 };
         r.place(Animal::Cat);
         self.show = Some(Show::Run(r));
     }
@@ -387,9 +414,14 @@ impl Game {
                 }
             }
         }
-        let stopped = matches!(w.stage, Stage::Result(_, s) if s == 0.0);
-        if stopped {
+        let stopped = match w.stage {
+            Stage::Result(a, 0.0) => Some(a),
+            _ => None,
+        };
+        if let Some(a) = stopped {
+            // Выпал зверёк — он сразу «здоровается» своим голосом.
             self.sfx.push(Sfx::LifeUp);
+            self.sfx.push(voice(a));
         }
         done
     }
@@ -436,6 +468,8 @@ impl Game {
         let at = h.me.pos(ts);
         let lost_now = h.lost == Some(0.0);
         let finished = h.home_t.or(h.lost).is_some_and(|a| a >= AFTER * 2.0);
+        let on = want.is_some() && !ready && h.home_t.is_none() && h.lost.is_none();
+        self.voice_step(on, dt);
         if lost_now {
             self.sfx.push(Sfx::Caught);
         }
@@ -465,6 +499,8 @@ impl Game {
         let at = d.me.pos(ts);
         let lost_now = d.lost == Some(0.0);
         let finished = d.home_t.or(d.lost).is_some_and(|a| a >= AFTER * 2.0);
+        let on = want.is_some() && !ready && d.home_t.is_none() && d.lost.is_none();
+        self.voice_step(on, dt);
         if lost_now {
             self.sfx.push(Sfx::Caught);
         }
@@ -496,6 +532,8 @@ impl Game {
         let at = c.me.pos(ts);
         let lost_now = c.lost == Some(0.0);
         let finished = c.home_t.or(c.lost).is_some_and(|a| a >= AFTER * 2.0);
+        let on = want.is_some() && !ready && c.home_t.is_none() && c.lost.is_none();
+        self.voice_step(on, dt);
         if lost_now {
             self.sfx.push(Sfx::Caught);
         }
@@ -529,6 +567,8 @@ impl Game {
         let at = b.pos * ts;
         let lost_now = b.lost == Some(0.0);
         let finished = b.home_t.or(b.lost).is_some_and(|a| a >= AFTER * 2.0);
+        let on = want.is_some() && !ready && b.home_t.is_none() && b.lost.is_none();
+        self.voice_step(on, dt);
         if lost_now {
             self.sfx.push(Sfx::Caught);
         }
@@ -562,6 +602,8 @@ impl Game {
         let at = f.pos * ts;
         let lost_now = f.lost == Some(0.0);
         let finished = f.home_t.or(f.lost).is_some_and(|a| a >= AFTER * 2.0);
+        let on = want.is_some() && !ready && f.home_t.is_none() && f.lost.is_none();
+        self.voice_step(on, dt);
         if lost_now {
             self.sfx.push(Sfx::Caught);
         }
@@ -706,12 +748,32 @@ impl Game {
             r.mouse = mouse;
             r.end = end;
         }
+        let me_moving = if child_cat { cat.moving() } else { mouse.moving() };
+        self.voice_step(me_moving && !ready && end.is_none(), dt);
         if let Some(at) = win_now {
             self.run_won(at);
         }
         if finished {
             self.show = None;
         }
+    }
+
+    /// Зверёк ребёнка, пока идёт (`on` — держат стрелку и игра идёт),
+    /// время от времени подаёт голос; остановился — замолкает, а тронулся
+    /// — почти сразу снова.
+    fn voice_step(&mut self, on: bool, dt: f32) {
+        let Some(Show::Run(r)) = &mut self.show else { return };
+        if !on {
+            r.voice = r.voice.min(0.25);
+            return;
+        }
+        r.voice -= dt;
+        if r.voice > 0.0 {
+            return;
+        }
+        r.voice = voice_every(r.child);
+        let s = voice(r.child);
+        self.sfx.push(s);
     }
 
     /// Ребёнок выиграл (кошкой поймал, мышкой убежал, зверёк дошёл домой
