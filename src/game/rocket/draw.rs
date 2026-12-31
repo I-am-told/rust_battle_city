@@ -87,7 +87,11 @@ impl Game {
                 }
                 let tank = &trip.tank;
                 let c = tank.pos + vec2(tank.size, tank.size) / 2.0;
+                police::draw_jewelry(ch, ts, now);
                 for (k, th) in ch.thieves.iter().enumerate() {
+                    if th.waiting {
+                        continue;
+                    }
                     if ch.hidden(k, c, ts) {
                         police::draw_bush(th.m.pos(ts), ts, now + k as f32);
                     } else {
@@ -98,10 +102,26 @@ impl Game {
                     police::draw_net(n.0, ts);
                 }
                 police::draw_police_car(c, tank.size * 1.1, dir_angle(tank.direction), now);
+                // Ювелирный: пока грабитель внутри — стрелка к магазину.
+                if let Some(th) = ch.thieves.iter().find(|t| t.waiting) {
+                    fire::draw_arrow(c, th.m.pos(ts), ts, now);
+                }
                 worlds::unclip();
                 police::draw_minimap(ch, c, field, ts, now);
+                if ch.thieves.iter().any(|t| t.waiting) {
+                    police::hint("Ограбили ювелирный магазин! Едь туда", field, ts);
+                } else if ch.alarm > 0.0 && ch.caught.is_none() {
+                    police::hint("Грабитель убегает — догони!", field, ts);
+                }
                 if ch.caught.is_some() {
-                    police::banner(if ch.thieves.len() > 1 { "Поймал обоих!" } else { "Поймал!" }, field, ts, Color::new(0.5, 0.8, 1.0, 1.0));
+                    let msg = if ch.crime == police::Crime::Jewelry {
+                        "Поймал грабителя!"
+                    } else if ch.thieves.len() > 1 {
+                        "Поймал обоих!"
+                    } else {
+                        "Поймал!"
+                    };
+                    police::banner(msg, field, ts, Color::new(0.5, 0.8, 1.0, 1.0));
                 } else {
                     let k = (ch.left / ch.time.max(0.01)).clamp(0.0, 1.0);
                     draw_rectangle(ts, ts * 0.4, (field.x - 2.0 * ts) * k, ts * 0.35, Color::new(0.4, 0.6, 1.0, 0.9));

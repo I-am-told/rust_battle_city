@@ -53,7 +53,8 @@ impl Game {
                         let map = &trip.map;
                         let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && map.get_tile(t.x, t.y) == Tile::Empty;
                         let car = ((trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0) / ts).floor().as_ivec2();
-                        st.next = Some(Phase::Police(Box::new(Chase::new(w, h, car, self.tuning.police_time, town, &free))));
+                        let crime = police::Crime::ALL[super::super::session::with(|s| s.crimes.take())];
+                        st.next = Some(Phase::Police(Box::new(Chase::new(w, h, car, self.tuning.police_time, town, &free, crime))));
                     }
                 }
                 (_, None) => st.next = Some(Phase::Task(self.new_task(field, trip.job))),
@@ -377,11 +378,16 @@ impl Game {
             }
             self.sfx.push(Sfx::Caught);
         }
+        // Грабитель в ювелирном: подъехал — выбегает (сигнализация).
+        ch.alarm = (ch.alarm - dt).max(0.0);
+        if ch.release(cc, ts) {
+            self.sfx.push(Sfx::HitSteel);
+        }
         if ch.caught.is_none() {
             let car = (cc / ts).floor().as_ivec2();
             let speed = self.tuning.thief_speed;
             for k in 0..ch.thieves.len() {
-                if ch.thieves[k].caught.is_some() {
+                if ch.thieves[k].caught.is_some() || ch.thieves[k].waiting {
                     continue;
                 }
                 let want = ch.want(k, w, h, car, &free);
@@ -397,7 +403,7 @@ impl Game {
                 n.0 += n.1 * dt;
                 n.2 -= dt;
             }
-            for th in ch.thieves.iter_mut().filter(|t| t.caught.is_none()) {
+            for th in ch.thieves.iter_mut().filter(|t| t.caught.is_none() && !t.waiting) {
                 let tp = th.m.pos(ts);
                 let mut hit = (tp - cc).length() < ts * 1.5;
                 for n in ch.nets.iter_mut() {
@@ -426,7 +432,7 @@ impl Game {
         }
         ch.left -= dt;
         if ch.caught.is_some_and(|c| c > 1.8) || (ch.caught.is_none() && ch.left <= 0.0) {
-            st.next = Some(Phase::Task(self.new_task(field, Job::Police)));
+            st.next = Some(Phase::Task(self.new_task_with(field, Job::Police, ch.crime.question())));
             trip.map = open_map(self.map.width, self.map.height);
             place_tank_center(&mut trip.tank, field);
         }

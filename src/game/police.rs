@@ -7,6 +7,10 @@
 //! Мини-карта в углу показывает, где машина и где воришки. Потом вопрос полицейского (читает
 //! родитель), верно — награда и домой.
 //!
+//! Сюжеты (`Crime`, по очереди): воришка (выше) или ограбили ювелирный
+//! (police/jewelry.rs: грабитель выбегает, когда подъедешь). После
+//! каждого — свой вопрос (если он у сюжета свой).
+//!
 //! Сама поездка — в rocket.rs.
 
 use std::collections::VecDeque;
@@ -17,6 +21,34 @@ use super::doctor::{caption, draw_kid};
 use super::fire::{self, Icon};
 use super::runner_show::Mover;
 use super::town::{self, Ground, Lot};
+
+mod jewelry;
+pub use jewelry::*;
+
+/// Сюжет полицейского (по очереди, см. session.rs).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Crime {
+    /// Воришка убегает и прячется (иногда двое).
+    Thief,
+    /// Ограбили ювелирный — грабитель выбегает, когда подъедешь.
+    Jewelry,
+}
+
+impl Crime {
+    pub const ALL: [Crime; 2] = [Crime::Thief, Crime::Jewelry];
+
+    /// Свой вопрос после сюжета (номер в `QUESTIONS`) или `None` — любой.
+    pub fn question(self) -> Option<usize> {
+        match self {
+            Crime::Thief => None,
+            // «Кто поможет, если что-то украли?»
+            Crime::Jewelry => Some(6),
+        }
+    }
+}
+
+/// Сколько сюжетов.
+pub const CRIMES: usize = Crime::ALL.len();
 
 /// Картинки-ответы полицейского.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -107,9 +139,17 @@ pub const QUESTIONS: [(&str, [Pic; 4]); 16] = [
 pub struct Thief {
     pub m: Mover,
     pub caught: Option<f32>,
+    /// Ещё внутри (грабитель в ювелирном): не бежит и не виден.
+    pub waiting: bool,
 }
 
 pub struct Chase {
+    /// Сюжет.
+    pub crime: Crime,
+    /// Ювелирный: номер здания в `town.layout.buildings`.
+    pub shop: Option<usize>,
+    /// «Грабитель убегает — догони!»: сколько ещё показывать.
+    pub alarm: f32,
     /// Городок (как у пожарного, только без огня).
     pub town: fire::Town,
     /// Воришки: обычно один, иногда двое.
@@ -177,9 +217,34 @@ impl Chase {
     /// Воришки — подальше от машины (`car` — клетка машины) и друг от
     /// друга; двое — в 4 случаях из 10, тогда и времени больше. `town` —
     /// городок этого выезда (по нему уже построена карта `free`).
-    pub fn new(w: i32, h: i32, car: IVec2, time: f32, town: fire::Town, free: &impl Fn(IVec2) -> bool) -> Self {
+    pub fn new(w: i32, h: i32, car: IVec2, time: f32, town: fire::Town, free: &impl Fn(IVec2) -> bool, crime: Crime) -> Self {
+        if crime == Crime::Jewelry {
+            if let Some((shop, door)) = pick_shop(&town, car, free) {
+                let mut ch = Self::with_thieves(w, h, car, time, 1, town, free);
+                ch.crime = crime;
+                ch.shop = Some(shop);
+                ch.thieves[0] = Thief { m: Mover::new(door), caught: None, waiting: true };
+                return ch;
+            }
+        }
         let n = if rand::gen_range(0, 10) < 4 { 2 } else { 1 };
         Self::with_thieves(w, h, car, time, n, town, free)
+    }
+
+    /// Грабитель внутри и машина подъехала (`car` — пиксели) — выбегает.
+    /// Вернуть: кто-то выбежал.
+    pub fn release(&mut self, car: Vec2, ts: f32) -> bool {
+        let mut out = false;
+        for th in self.thieves.iter_mut().filter(|t| t.waiting) {
+            if (th.m.pos(ts) - car).length() < RELEASE * ts {
+                th.waiting = false;
+                out = true;
+            }
+        }
+        if out {
+            self.alarm = 2.5;
+        }
+        out
     }
 
     pub fn with_thieves(w: i32, h: i32, car: IVec2, time: f32, n: usize, town: fire::Town, free: &impl Fn(IVec2) -> bool) -> Self {
@@ -193,16 +258,19 @@ impl Chase {
             } else {
                 good[rand::gen_range(0, good.len())]
             };
-            thieves.push(Thief { m: Mover::new(at), caught: None });
+            thieves.push(Thief { m: Mover::new(at), caught: None, waiting: false });
         }
         let left = time * (1.0 + 0.6 * (n as f32 - 1.0));
-        Self { town, thieves, nets: Vec::new(), left, time: left, caught: None }
+        Self { crime: Crime::Thief, shop: None, alarm: 0.0, town, thieves, nets: Vec::new(), left, time: left, caught: None }
     }
 
     /// Куда бежать воришке `k`: машина далеко — в парк или на площадку
     /// (там сидит тихо, пока машина не подъедет близко); близко — в
     /// соседнюю клетку подальше от машины (назад — только если некуда).
     pub fn want(&self, k: usize, w: i32, h: i32, car: IVec2, free: &impl Fn(IVec2) -> bool) -> Option<Direction> {
+        if self.thieves[k].waiting {
+            return None;
+        }
         let m = &self.thieves[k].m;
         let dist = grid_dist(w, h, car, free);
         let at = m.to;
@@ -687,5 +755,29 @@ mod tests {
         eprintln!("поймали {caught_runs}, прятались {hid_runs} из {runs}");
         assert!(caught_runs >= runs * 8 / 10, "поймали {caught_runs} из {runs}");
         assert!(hid_runs >= runs / 2, "прятались {hid_runs} из {runs}");
+    }
+
+    /// «Ограбили ювелирный»: грабитель один, ждёт у магазина далеко от
+    /// машины и не бегает; машина далеко — не выбегает, рядом — выбегает.
+    #[test]
+    fn jewelry_robber_waits_then_runs() {
+        let (w, h) = (26, 26);
+        let ts = 32.0;
+        for _ in 0..30 {
+            let town = fire::Town::quiet();
+            let solid = town.layout.solid_tiles();
+            let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && !solid.contains(&t);
+            let car = ivec2(13, 13);
+            let mut ch = Chase::new(w, h, car, 25.0, town, &free, Crime::Jewelry);
+            assert_eq!(ch.crime, Crime::Jewelry);
+            assert_eq!(ch.thieves.len(), 1);
+            assert!(ch.thieves[0].waiting && ch.shop.is_some());
+            let at = ch.thieves[0].m.to;
+            assert!(free(at));
+            assert_eq!(ch.want(0, w, h, car, &free), None);
+            assert!(!ch.release(vec2(-50.0, -50.0) * ts, ts));
+            assert!(ch.release(ch.thieves[0].m.pos(ts) + vec2(ts * 2.0, 0.0), ts));
+            assert!(!ch.thieves[0].waiting && ch.alarm > 0.0);
+        }
     }
 }

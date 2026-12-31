@@ -64,6 +64,19 @@ impl Field {
     }
 
     fn make(l: &town::Layout, houses: &[House], forest: bool) -> Self {
+        let f = Self::make_on(l, houses, forest);
+        // Леса (сквера) в городке нет или огню негде начаться — горит
+        // трава во дворах, но вертолёт всё равно помогает.
+        if forest && f.burning() == 0 {
+            let mut g = Self::make_on(l, houses, false);
+            g.max = f.max;
+            g.heli = f.heli;
+            return g;
+        }
+        f
+    }
+
+    fn make_on(l: &town::Layout, houses: &[House], forest: bool) -> Self {
         let mut tiles = vec![Grass::None; (FIELD_N * FIELD_N) as usize];
         for y in 0..FIELD_N {
             for x in 0..FIELD_N {
@@ -85,7 +98,15 @@ impl Field {
             .filter(|c| f.tiles[idx(*c)] == Grass::Dry && (*c - start_t).abs().element_sum() >= 10)
             .collect();
         let park: Vec<IVec2> = cands.iter().copied().filter(|c| l.at(*c / town::CELL) == Some(town::Ground::Park)).collect();
-        let pool = if park.is_empty() { &cands } else { &park };
+        // Далеко от начала травы нет — где угодно.
+        let any: Vec<IVec2> = (0..FIELD_N * FIELD_N).map(|i| ivec2(i % FIELD_N, i / FIELD_N)).filter(|c| f.tiles[idx(*c)] == Grass::Dry).collect();
+        let pool = if !park.is_empty() {
+            &park
+        } else if !cands.is_empty() {
+            &cands
+        } else {
+            &any
+        };
         if !pool.is_empty() {
             let c0 = pool[rand::gen_range(0, pool.len())];
             f.light(c0);

@@ -623,8 +623,9 @@ impl Game {
         self.new_task_with(field, job, None)
     }
 
-    /// То же, но у пожарного `fire_q` — свой вопрос вида пожара.
-    fn new_task_with(&mut self, field: Vec2, job: Job, fire_q: Option<usize>) -> Task {
+    /// То же, но `forced` — свой вопрос сюжета (вида пожара у пожарного,
+    /// сюжета у полицейского).
+    fn new_task_with(&mut self, field: Vec2, job: Job, forced: Option<usize>) -> Task {
         // Вопросы за одну игру не повторяются.
         // (пока игра запущена — и в новой игре тоже; см. session.rs).
         let math_max = self.tuning.math_max;
@@ -637,8 +638,8 @@ impl Game {
             let seen = &s.quiz_seen;
             let (q, o) = match job {
                 Job::Doctor => quiz::doctor_quiz(seen),
-                Job::Fire => quiz::fire_quiz(seen, fire_q),
-                Job::Police => quiz::police_quiz(seen),
+                Job::Fire => quiz::fire_quiz(seen, forced),
+                Job::Police => quiz::police_quiz(seen, forced),
                 Job::Rocket => quiz::new_quiz(math_max, seen),
             };
             s.quiz_seen.push(quiz::key(&q));

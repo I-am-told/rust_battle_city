@@ -1104,11 +1104,12 @@ mod tests {
         for _ in 0..30 {
             let mut t = Town::new(10000.0, Scene::Forest);
             let f = t.field.as_ref().unwrap();
-            assert!(f.heli.is_some() && f.burning() >= 3);
+            // Огонь всегда есть (леса нет — горит трава), и только на траве.
+            assert!(f.heli.is_some() && f.burning() >= 1);
             for (i, g) in f.tiles.iter().enumerate() {
                 if matches!(g, Grass::Burning { .. }) {
                     let c = ivec2(i as i32 % FIELD_N, i as i32 / FIELD_N);
-                    assert_eq!(t.layout.at(c / town::CELL), Some(town::Ground::Park));
+                    assert!(matches!(t.layout.at(c / town::CELL), Some(town::Ground::Park) | Some(town::Ground::Yard)));
                 }
             }
             // Машина далеко за полем — вертолёт не летит.
@@ -1127,5 +1128,16 @@ mod tests {
             helped += (t.field.as_ref().unwrap().burning() < before) as i32;
         }
         assert!(helped >= 25, "вертолёт гасит: {helped}/30");
+    }
+
+    /// Трава и лес: огонь есть всегда (иначе пожар «кончился» бы сразу).
+    #[test]
+    fn field_fire_always_starts() {
+        for _ in 0..300 {
+            for sc in [Scene::Grass, Scene::Forest] {
+                let t = Town::new(1000.0, sc);
+                assert!(t.field.as_ref().unwrap().burning() >= 1, "{sc:?}: огня нет");
+            }
+        }
     }
 }

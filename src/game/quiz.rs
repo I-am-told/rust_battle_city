@@ -320,7 +320,9 @@ pub fn fire_quiz(seen: &[String], forced: Option<usize>) -> (Question, Vec<(View
 }
 
 /// Полицейский: вопрос, которого ещё не было в `seen`.
-pub fn police_quiz(seen: &[String]) -> (Question, Vec<(View, bool)>) {
+/// Вопрос полицейского: `forced` — свой вопрос сюжета; иначе любой,
+/// которого ещё не было.
+pub fn police_quiz(seen: &[String], forced: Option<usize>) -> (Question, Vec<(View, bool)>) {
     let mut i = rand::gen_range(0, police::QUESTIONS.len());
     for _ in 0..40 {
         if !seen.contains(&key(&Question::Police(i))) {
@@ -328,6 +330,7 @@ pub fn police_quiz(seen: &[String]) -> (Question, Vec<(View, bool)>) {
         }
         i = rand::gen_range(0, police::QUESTIONS.len());
     }
+    let i = forced.unwrap_or(i);
     let mut answers: Vec<(View, bool)> = police::QUESTIONS[i].1.iter().enumerate().map(|(k, p)| (View::Police(*p), k == 0)).collect();
     shuffle(&mut answers);
     (Question::Police(i), answers)
