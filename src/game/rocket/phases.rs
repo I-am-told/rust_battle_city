@@ -271,6 +271,12 @@ impl Game {
             self.sfx.push(Sfx::BonusPickup);
         }
         let raising = raising || calling;
+        // Лес: вертолёт сбрасывает воду рядом с машиной.
+        if let Some(f) = town.field.as_mut() {
+            if town.done.is_none() && f.heli_step(c, dt, ts) {
+                self.sfx.push(Sfx::Extinguish);
+            }
+        }
         // Спасти ребёнка: по лестнице — в машину, из машины — к маме.
         match town.rescue_step(c, dt, ts) {
             Some(fire::RescueEvent::InCar) => self.sfx.push(if town.scene == fire::Scene::Kitten { Sfx::Meow } else { Sfx::BonusPickup }),

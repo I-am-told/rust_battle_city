@@ -31,6 +31,9 @@ impl Game {
                 fire::draw_firetruck(c, tank.size * 1.1, dir_angle(tank.direction), now);
                 fire::draw_ladder(town, c, ts, now);
                 fire::draw_rescue(town, c, ts, now);
+                if let Some(f) = &town.field {
+                    fire::draw_field_heli(f, field, ts, now);
+                }
                 fire::draw_hint_arrow(town, c, ts, now);
                 if town.done.is_none() {
                     fire::draw_water(town, c, ts, now);

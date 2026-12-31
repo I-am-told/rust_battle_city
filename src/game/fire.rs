@@ -29,8 +29,8 @@
 //! лестница), спасти ребёнка из окна (fire/rescue.rs), горит трава
 //! (fire/field.rs: огонь ползёт к домам), котёнок на дереве (без огня,
 //! fire/rescue.rs), дым в доме (fire/smoke.rs: вывести людей), горят
-//! мусорные баки (fire/car.rs: маленькие, вода сразу гасит). После
-//! каждого — свой вопрос.
+//! мусорные баки (fire/car.rs: маленькие, вода сразу гасит), горит лес
+//! (fire/field.rs: помогает вертолёт). После каждого — свой вопрос.
 //!
 //! Городок (улицы, дома, районы) — в town.rs, сама поездка — в rocket.rs.
 
@@ -73,10 +73,12 @@ pub enum Scene {
     Smoke,
     /// Горят мусорные баки во дворах.
     Bins,
+    /// Горит лес — помогает вертолёт.
+    Forest,
 }
 
 impl Scene {
-    pub const ALL: [Scene; 8] = [Scene::Houses, Scene::Car, Scene::Tower, Scene::Rescue, Scene::Grass, Scene::Kitten, Scene::Smoke, Scene::Bins];
+    pub const ALL: [Scene; 9] = [Scene::Houses, Scene::Car, Scene::Tower, Scene::Rescue, Scene::Grass, Scene::Kitten, Scene::Smoke, Scene::Bins, Scene::Forest];
 
     /// Вопрос после этого пожара (номер в `QUESTIONS`) — если он свой;
     /// `None` — любой из общих.
@@ -90,6 +92,7 @@ impl Scene {
             Scene::Kitten => Some(LADDER_QUESTION),
             Scene::Smoke => Some(CRAWL_QUESTION),
             Scene::Bins => Some(WHO_QUESTION),
+            Scene::Forest => Some(WATER_QUESTION),
         }
     }
 }
@@ -110,6 +113,8 @@ const MATCHES_QUESTION: usize = 2;
 const CRAWL_QUESTION: usize = 16;
 /// Вопрос после «Горят баки» — общий «Кто тушит пожар?».
 const WHO_QUESTION: usize = 17;
+/// Вопрос после «Горит лес» — общий «Откуда пожарные берут воду?».
+const WATER_QUESTION: usize = 14;
 
 /// Картинки-ответы на вопросы пожарного.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -386,6 +391,9 @@ impl Town {
             let tree = place_tree(&layout);
             let mom = place_mom(&layout, Rect::new(tree.x - 1.0, tree.y - 1.0, 2.0, 2.0), 1.0);
             rescue = Some(Rescue { kid: Kid::Window, mom, tree: Some(tree) });
+            pending = 0;
+        } else if scene == Scene::Forest {
+            field = Some(Field::forest(&layout, &houses));
             pending = 0;
         } else if scene == Scene::Grass {
             field = Some(Field::new(&layout, &houses));
@@ -1084,5 +1092,40 @@ mod tests {
             k += 1;
         }
         assert_eq!(t.missed, BINS as u32);
+    }
+
+    /// «Горит лес»: огонь только в сквере-лесу; машина рядом с огнём —
+    /// вертолёт прилетает и гасит круг клеток; далеко — не прилетает.
+    #[test]
+    fn forest_helicopter_helps() {
+        let ts = 32.0;
+        let dt = 1.0 / 30.0;
+        let mut helped = 0;
+        for _ in 0..30 {
+            let mut t = Town::new(10000.0, Scene::Forest);
+            let f = t.field.as_ref().unwrap();
+            assert!(f.heli.is_some() && f.burning() >= 3);
+            for (i, g) in f.tiles.iter().enumerate() {
+                if matches!(g, Grass::Burning { .. }) {
+                    let c = ivec2(i as i32 % FIELD_N, i as i32 / FIELD_N);
+                    assert_eq!(t.layout.at(c / town::CELL), Some(town::Ground::Park));
+                }
+            }
+            // Машина далеко за полем — вертолёт не летит.
+            let far = vec2(-100.0, -100.0) * ts;
+            for _ in 0..(30 * 10) {
+                assert!(!t.field.as_mut().unwrap().heli_step(far, dt, ts));
+            }
+            // Машина у огня — прилетает и гасит.
+            let car = t.field.as_ref().unwrap().nearest(Vec2::ZERO, ts).unwrap();
+            let before = t.field.as_ref().unwrap().burning();
+            let mut splashed = false;
+            for _ in 0..(30 * 10) {
+                splashed |= t.field.as_mut().unwrap().heli_step(car, dt, ts);
+            }
+            assert!(splashed);
+            helped += (t.field.as_ref().unwrap().burning() < before) as i32;
+        }
+        assert!(helped >= 25, "вертолёт гасит: {helped}/30");
     }
 }

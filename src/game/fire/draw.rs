@@ -94,7 +94,13 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
         banner(&m, field, ts, Color::new(1.0, 0.85, 0.5, 1.0));
     }
     if let Some(f) = town.field.as_ref().filter(|f| f.burning() > 0 || f.reached > 0.0) {
-        let m = if f.reached > 0.0 { "Огонь дошёл до дома! Туши скорее!" } else { "Горит трава! Туши с краю — не пускай огонь к домам" };
+        let m = if f.reached > 0.0 {
+            "Огонь дошёл до дома! Туши скорее!"
+        } else if f.heli.is_some() {
+            "Горит лес! Подъедь ближе к огню — вертолёт сбросит воду"
+        } else {
+            "Горит трава! Туши с краю — не пускай огонь к домам"
+        };
         banner(m, field, ts, Color::new(1.0, 0.85, 0.5, 1.0));
     }
     if let Some(r) = &town.rescue {
@@ -160,6 +166,8 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
             "Спас ребёнка и потушил дом! Молодец!".to_string()
         } else if town.scene == Scene::Grass {
             "Остановил огонь в поле! Молодец!".to_string()
+        } else if town.scene == Scene::Forest {
+            "Потушили лес вместе с вертолётом! Молодец!".to_string()
         } else if town.scene == Scene::Kitten {
             "Котёнок дома! Молодец!".to_string()
         } else if town.scene == Scene::Smoke {
