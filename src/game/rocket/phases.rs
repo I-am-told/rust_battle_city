@@ -265,6 +265,12 @@ impl Game {
         let was_full = town.water >= 1.0;
         // Высокий дом: у стены выстрел сначала поднимает лестницу.
         let raising = town.ladder_step(c, fire_held, dt, ts);
+        // Дым в доме: у дома выстрел — зовём людей (струи нет).
+        let (calling, came_out) = town.smoke_step(c, fire_held, dt, ts);
+        if came_out {
+            self.sfx.push(Sfx::BonusPickup);
+        }
+        let raising = raising || calling;
         // Спасти ребёнка: по лестнице — в машину, из машины — к маме.
         match town.rescue_step(c, dt, ts) {
             Some(fire::RescueEvent::InCar) => self.sfx.push(if town.scene == fire::Scene::Kitten { Sfx::Meow } else { Sfx::BonusPickup }),

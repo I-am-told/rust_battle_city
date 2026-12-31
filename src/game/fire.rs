@@ -28,7 +28,8 @@
 //! (fire/car.rs: тушат пеной, не водой), высокий дом (fire/tower.rs: нужна
 //! лестница), спасти ребёнка из окна (fire/rescue.rs), горит трава
 //! (fire/field.rs: огонь ползёт к домам), котёнок на дереве (без огня,
-//! fire/rescue.rs). После каждого — свой вопрос.
+//! fire/rescue.rs), дым в доме (fire/smoke.rs: вывести людей). После
+//! каждого — свой вопрос.
 //!
 //! Городок (улицы, дома, районы) — в town.rs, сама поездка — в rocket.rs.
 
@@ -42,12 +43,14 @@ mod draw;
 mod field;
 mod icons;
 mod rescue;
+mod smoke;
 mod tower;
 pub use car::*;
 pub use draw::*;
 pub use field::*;
 pub use icons::*;
 pub use rescue::*;
+pub use smoke::*;
 pub use tower::*;
 
 /// Вид пожара (по очереди, см. session.rs).
@@ -65,10 +68,12 @@ pub enum Scene {
     Grass,
     /// Котёнок на дереве — снять лестницей и отвезти хозяйке (огня нет).
     Kitten,
+    /// Дым в доме — вывести людей (ползком в дыму).
+    Smoke,
 }
 
 impl Scene {
-    pub const ALL: [Scene; 6] = [Scene::Houses, Scene::Car, Scene::Tower, Scene::Rescue, Scene::Grass, Scene::Kitten];
+    pub const ALL: [Scene; 7] = [Scene::Houses, Scene::Car, Scene::Tower, Scene::Rescue, Scene::Grass, Scene::Kitten, Scene::Smoke];
 
     /// Вопрос после этого пожара (номер в `QUESTIONS`) — если он свой;
     /// `None` — любой из общих.
@@ -80,6 +85,7 @@ impl Scene {
             Scene::Rescue => Some(SMOKE_QUESTION),
             Scene::Grass => Some(MATCHES_QUESTION),
             Scene::Kitten => Some(LADDER_QUESTION),
+            Scene::Smoke => Some(CRAWL_QUESTION),
         }
     }
 }
@@ -96,6 +102,8 @@ const LADDER_QUESTION: usize = 12;
 const SMOKE_QUESTION: usize = 1;
 /// Вопрос после «Горит трава» — общий «Что нельзя брать детям?» (спички).
 const MATCHES_QUESTION: usize = 2;
+/// Вопрос после «Дым в доме» — общий «В комнате дым. Как идти?» (ползком).
+const CRAWL_QUESTION: usize = 16;
 
 /// Картинки-ответы на вопросы пожарного.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -306,6 +314,8 @@ pub struct Town {
     pub rescue: Option<Rescue>,
     /// «Горит трава»: клетки травы.
     pub field: Option<Field>,
+    /// «Дым в доме»: дом, люди, безопасное место.
+    pub smoke: Option<Smoke>,
     pub houses: Vec<House>,
     pub drops: Vec<Drop>,
     /// Пар там, куда попала вода.
@@ -351,11 +361,14 @@ impl Town {
     pub fn new(time: f32, scene: Scene) -> Self {
         let layout = town::Layout::generate();
         let mut houses: Vec<House> = layout.buildings.iter().map(|b| House { b: b.clone(), fire: 0.0, out: None, hp: 1.0, burnt: None, missed: false }).collect();
-        let (mut car, mut barrel, mut pending, mut tower, mut rescue, mut field) = (None, None, FIRES - 1, None, None, None);
+        let (mut car, mut barrel, mut pending, mut tower, mut rescue, mut field, mut smoke) = (None, None, FIRES - 1, None, None, None, None);
         if scene == Scene::Car {
             let (c, b) = place(&layout);
             car = Some(c);
             barrel = Some(b);
+            pending = 0;
+        } else if scene == Scene::Smoke {
+            smoke = place_smoke(&layout, &houses);
             pending = 0;
         } else if scene == Scene::Kitten {
             let tree = place_tree(&layout);
@@ -392,6 +405,7 @@ impl Town {
             high: 0.0,
             rescue,
             field,
+            smoke,
             layout,
             houses,
             drops: Vec::new(),
@@ -474,6 +488,7 @@ impl Town {
             self.missed += 1;
         }
         self.rescue_now();
+        self.smoke_now();
         if let Some(f) = self.field.as_mut() {
             f.put_out();
         }
@@ -496,6 +511,7 @@ impl Town {
             c.out = Some(0.0);
         }
         self.rescue_now();
+        self.smoke_now();
         if let Some(f) = self.field.as_mut() {
             f.put_out();
         }
@@ -656,7 +672,7 @@ impl Town {
                 }
             }
         }
-        if self.done.is_none() && self.pending == 0 && self.burning() == 0 && !self.car_burning() && self.rescued() && self.field.as_ref().is_none_or(|f| f.burning() == 0) {
+        if self.done.is_none() && self.pending == 0 && self.burning() == 0 && !self.car_burning() && self.rescued() && self.field.as_ref().is_none_or(|f| f.burning() == 0) && self.smoke.as_ref().is_none_or(|s| s.all_safe()) {
             self.done = Some(0.0);
         } else if let Some(d) = &mut self.done {
             *d += dt;
@@ -976,5 +992,41 @@ mod tests {
             t.step(dt, ts);
             assert!(t.done.is_some() && t.missed == 0);
         }
+    }
+
+    /// «Дым в доме»: огня нет; к дому можно подъехать; держим выстрел — все
+    /// трое выходят и доходят до флажка, конец без штрафа; без выстрела
+    /// никто не выходит; подмога выводит всех.
+    #[test]
+    fn smoke_people_out() {
+        let ts = 32.0;
+        let dt = 1.0 / 30.0;
+        for _ in 0..40 {
+            let mut t = Town::new(1000.0, Scene::Smoke);
+            assert_eq!(t.burning(), 0);
+            let s = t.smoke.as_ref().expect("дом с дымом");
+            let r = t.houses[s.house].rect(ts);
+            let spot = (0..town::GRID * town::GRID)
+                .map(|k| ivec2(k % town::GRID, k / town::GRID))
+                .filter(|c| t.layout.road(*c))
+                .map(|c| ((c * town::CELL).as_vec2() + vec2(1.0, 1.0)) * ts)
+                .find(|p| near_rect(r, *p, LADDER_REACH * ts))
+                .expect("к дому не подъехать");
+            for _ in 0..90 {
+                t.smoke_step(spot, false, dt, ts);
+                t.step(dt, ts);
+            }
+            assert_eq!(t.smoke.as_ref().unwrap().inside, PEOPLE);
+            let mut k = 0;
+            while t.done.is_none() && k < 600 {
+                t.smoke_step(spot, true, dt, ts);
+                t.step(dt, ts);
+                k += 1;
+            }
+            assert!(t.done.is_some() && t.missed == 0 && t.smoke.as_ref().unwrap().all_safe());
+        }
+        let mut t = Town::new(1000.0, Scene::Smoke);
+        t.help();
+        assert!(t.smoke.as_ref().unwrap().all_safe());
     }
 }

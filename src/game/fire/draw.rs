@@ -58,6 +58,8 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
             draw_hydrant(*h * ts, ts);
         }
     }
+    // «Дым в доме»: дым, флажок, люди.
+    draw_smoke(town, ts, t);
     // «Горит машина»: бочка с пеной и машина.
     if let Some(b) = town.barrel {
         draw_barrel(b, ts, t);
@@ -79,6 +81,10 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
     for (i, h) in town.houses.iter().enumerate().filter(|(_, h)| h.fire > 0.0) {
         let r = if town.tower == Some(i) { tall(h.rect(ts), ts) } else { h.rect(ts) };
         draw_hp_bar(h, r, ts);
+    }
+    if let Some(s) = town.smoke.as_ref().filter(|s| s.inside > 0) {
+        let m = format!("В доме дым! Подъедь и держи выстрел — выводи людей. Внутри: {}", s.inside);
+        banner(&m, field, ts, Color::new(1.0, 0.85, 0.5, 1.0));
     }
     if let Some(f) = town.field.as_ref().filter(|f| f.burning() > 0 || f.reached > 0.0) {
         let m = if f.reached > 0.0 { "Огонь дошёл до дома! Туши скорее!" } else { "Горит трава! Туши с краю — не пускай огонь к домам" };
@@ -149,6 +155,8 @@ pub fn draw_town(town: &Town, field: Vec2, ts: f32, t: f32) {
             "Остановил огонь в поле! Молодец!".to_string()
         } else if town.scene == Scene::Kitten {
             "Котёнок дома! Молодец!".to_string()
+        } else if town.scene == Scene::Smoke {
+            "Все вышли из дыма! Молодец!".to_string()
         } else {
             format!("Потушил все {FIRES} домиков! Молодец!")
         };
@@ -340,6 +348,11 @@ pub fn draw_hint_arrow(town: &Town, from: Vec2, ts: f32, t: f32) {
     // «Спасти ребёнка»: ребёнок в машине — к маме.
     if let Some(r) = town.rescue.as_ref().filter(|r| r.kid == Kid::InCar) {
         draw_arrow(from, r.mom * ts, ts, t);
+        return;
+    }
+    // Дым: пока внутри люди — к дому.
+    if let Some(s) = town.smoke.as_ref().filter(|s| s.inside > 0) {
+        draw_arrow(from, town.houses[s.house].rect(ts).center(), ts, t);
         return;
     }
     // Котёнок ещё на дереве — к дереву.
