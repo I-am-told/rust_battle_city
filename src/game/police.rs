@@ -7,9 +7,10 @@
 //! Мини-карта в углу показывает, где машина и где воришки. Потом вопрос полицейского (читает
 //! родитель), верно — награда и домой.
 //!
-//! Сюжеты (`Crime`, по очереди): воришка (выше) или ограбили ювелирный
-//! (police/jewelry.rs: грабитель выбегает, когда подъедешь). После
-//! каждого — свой вопрос (если он у сюжета свой).
+//! Сюжеты (`Crime`, по очереди): воришка (выше), ограбили ювелирный
+//! (police/jewelry.rs: грабитель выбегает, когда подъедешь), незнакомец у
+//! детского сада (police/kindergarten.rs). После каждого — свой вопрос
+//! (если он у сюжета свой).
 //!
 //! Сама поездка — в rocket.rs.
 
@@ -23,7 +24,9 @@ use super::runner_show::Mover;
 use super::town::{self, Ground, Lot};
 
 mod jewelry;
+mod kindergarten;
 pub use jewelry::*;
+pub use kindergarten::*;
 
 /// Сюжет полицейского (по очереди, см. session.rs).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -32,10 +35,12 @@ pub enum Crime {
     Thief,
     /// Ограбили ювелирный — грабитель выбегает, когда подъедешь.
     Jewelry,
+    /// У детского сада незнакомец зовёт малыша.
+    Kindergarten,
 }
 
 impl Crime {
-    pub const ALL: [Crime; 2] = [Crime::Thief, Crime::Jewelry];
+    pub const ALL: [Crime; 3] = [Crime::Thief, Crime::Jewelry, Crime::Kindergarten];
 
     /// Свой вопрос после сюжета (номер в `QUESTIONS`) или `None` — любой.
     pub fn question(self) -> Option<usize> {
@@ -43,6 +48,8 @@ impl Crime {
             Crime::Thief => None,
             // «Кто поможет, если что-то украли?»
             Crime::Jewelry => Some(6),
+            // «Незнакомец зовёт с собой. Что делать?»
+            Crime::Kindergarten => Some(5),
         }
     }
 }
@@ -218,8 +225,9 @@ impl Chase {
     /// друга; двое — в 4 случаях из 10, тогда и времени больше. `town` —
     /// городок этого выезда (по нему уже построена карта `free`).
     pub fn new(w: i32, h: i32, car: IVec2, time: f32, town: fire::Town, free: &impl Fn(IVec2) -> bool, crime: Crime) -> Self {
-        if crime == Crime::Jewelry {
-            if let Some((shop, door)) = pick_shop(&town, car, free) {
+        if crime == Crime::Jewelry || crime == Crime::Kindergarten {
+            let lot = if crime == Crime::Jewelry { Lot::Shop } else { Lot::Home };
+            if let Some((shop, door)) = pick_shop(&town, car, free, lot) {
                 let mut ch = Self::with_thieves(w, h, car, time, 1, town, free);
                 ch.crime = crime;
                 ch.shop = Some(shop);
@@ -757,19 +765,24 @@ mod tests {
         assert!(hid_runs >= runs / 2, "прятались {hid_runs} из {runs}");
     }
 
-    /// «Ограбили ювелирный»: грабитель один, ждёт у магазина далеко от
-    /// машины и не бегает; машина далеко — не выбегает, рядом — выбегает.
+    /// «Ограбили ювелирный» и «Детский сад»: грабитель (незнакомец) один,
+    /// ждёт у здания далеко от машины и не бегает; машина далеко — не
+    /// выбегает, рядом — выбегает.
     #[test]
     fn jewelry_robber_waits_then_runs() {
         let (w, h) = (26, 26);
         let ts = 32.0;
-        for _ in 0..30 {
+        for run in 0..60 {
+            let crime = if run % 2 == 0 { Crime::Jewelry } else { Crime::Kindergarten };
             let town = fire::Town::quiet();
             let solid = town.layout.solid_tiles();
             let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && !solid.contains(&t);
             let car = ivec2(13, 13);
-            let mut ch = Chase::new(w, h, car, 25.0, town, &free, Crime::Jewelry);
-            assert_eq!(ch.crime, Crime::Jewelry);
+            let mut ch = Chase::new(w, h, car, 25.0, town, &free, crime);
+            assert_eq!(ch.crime, crime);
+            // Садик — жилой дом, ювелирный — магазин (если есть).
+            let lot = ch.town.layout.buildings[ch.shop.unwrap()].lot;
+            assert!(if crime == Crime::Kindergarten { lot == Lot::Home } else { lot.burns() });
             assert_eq!(ch.thieves.len(), 1);
             assert!(ch.thieves[0].waiting && ch.shop.is_some());
             let at = ch.thieves[0].m.to;

@@ -87,13 +87,19 @@ impl Game {
                 }
                 let tank = &trip.tank;
                 let c = tank.pos + vec2(tank.size, tank.size) / 2.0;
-                police::draw_jewelry(ch, ts, now);
+                if ch.crime == police::Crime::Kindergarten {
+                    police::draw_kindergarten(ch, ts);
+                } else {
+                    police::draw_jewelry(ch, ts, now);
+                }
                 for (k, th) in ch.thieves.iter().enumerate() {
                     if th.waiting {
                         continue;
                     }
                     if ch.hidden(k, c, ts) {
                         police::draw_bush(th.m.pos(ts), ts, now + k as f32);
+                    } else if ch.crime == police::Crime::Kindergarten {
+                        police::draw_stranger(th.m.pos(ts), ts * 2.6, now, th.caught.is_some());
                     } else {
                         police::draw_thief(th.m.pos(ts), ts * 2.6, now, th.caught.is_some());
                     }
@@ -108,14 +114,17 @@ impl Game {
                 }
                 worlds::unclip();
                 police::draw_minimap(ch, c, field, ts, now);
+                let kg = ch.crime == police::Crime::Kindergarten;
                 if ch.thieves.iter().any(|t| t.waiting) {
-                    police::hint("Ограбили ювелирный магазин! Едь туда", field, ts);
+                    police::hint(if kg { "У детского сада незнакомец зовёт малыша! Скорее туда" } else { "Ограбили ювелирный магазин! Едь туда" }, field, ts);
                 } else if ch.alarm > 0.0 && ch.caught.is_none() {
-                    police::hint("Грабитель убегает — догони!", field, ts);
+                    police::hint(if kg { "Незнакомец убегает — догони! Малыш у воспитательницы" } else { "Грабитель убегает — догони!" }, field, ts);
                 }
                 if ch.caught.is_some() {
                     let msg = if ch.crime == police::Crime::Jewelry {
                         "Поймал грабителя!"
+                    } else if kg {
+                        "Поймал! Малыш в безопасности"
                     } else if ch.thieves.len() > 1 {
                         "Поймал обоих!"
                     } else {

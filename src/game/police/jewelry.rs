@@ -10,11 +10,12 @@ pub const RELEASE: f32 = 6.0;
 
 /// Ювелирный: магазин подальше от машины (`car` — клетка). Грабитель
 /// ждёт на свободной клетке у магазина. Вернуть (номер здания, клетка).
-pub fn pick_shop(town: &fire::Town, car: IVec2, free: &impl Fn(IVec2) -> bool) -> Option<(usize, IVec2)> {
+/// (Садик — то же, только из жилых домов: `lot`.)
+pub fn pick_shop(town: &fire::Town, car: IVec2, free: &impl Fn(IVec2) -> bool, lot: Lot) -> Option<(usize, IVec2)> {
     let bs = &town.layout.buildings;
-    let mut shops: Vec<usize> = (0..bs.len()).filter(|&i| bs[i].lot == Lot::Shop).collect();
+    let mut shops: Vec<usize> = (0..bs.len()).filter(|&i| bs[i].lot == lot).collect();
     if shops.is_empty() {
-        shops = (0..bs.len()).filter(|&i| bs[i].lot == Lot::Home).collect();
+        shops = (0..bs.len()).filter(|&i| bs[i].lot.burns()).collect();
     }
     let center = |i: usize| bs[i].tile.as_vec2() + bs[i].size.as_vec2() / 2.0;
     let far: Vec<usize> = shops.iter().copied().filter(|&i| (center(i) - car.as_vec2()).length() >= 9.0).collect();
