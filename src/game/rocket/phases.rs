@@ -54,7 +54,13 @@ impl Game {
                         let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && map.get_tile(t.x, t.y) == Tile::Empty;
                         let car = ((trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0) / ts).floor().as_ivec2();
                         let crime = police::Crime::ALL[super::super::session::with(|s| s.crimes.take())];
-                        st.next = Some(Phase::Police(Box::new(Chase::new(w, h, car, self.tuning.police_time, town, &free, crime))));
+                        let ch = Chase::new(w, h, car, self.tuning.police_time, town, &free, crime);
+                        // Регулировщик: машинки не ездят (все стоят у
+                        // сломанного светофора), остальные светофоры горят.
+                        if ch.ctrl.is_some() {
+                            trip.traffic = Some(Traffic::lights_only(&ch.town.layout));
+                        }
+                        st.next = Some(Phase::Police(Box::new(ch)));
                     }
                 }
                 (_, None) => st.next = Some(Phase::Task(self.new_task(field, trip.job))),
@@ -370,6 +376,10 @@ impl Game {
         let (w, h) = (self.map.width, self.map.height);
         let map = &trip.map;
         let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && map.get_tile(t.x, t.y) == Tile::Empty;
+        // Регулировщик: полицейский вышел — машина стоит.
+        if let Some((at, _)) = ch.ctrl.as_ref().and_then(|c| c.out) {
+            trip.tank.pos = at * ts - vec2(trip.tank.size, trip.tank.size) / 2.0;
+        }
         let cc = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
         // «Найди знак»: подъехал к знаку — тот подпрыгивает; нужный — нашёл.
         // «Потерялся»: подъехал к малышу — сел в машину; к маме — дома.
@@ -385,6 +395,16 @@ impl Game {
                 }
                 ch.caught = Some(0.0);
                 self.sfx.push(Sfx::LifeUp);
+            } else if let Some(c) = &mut ch.ctrl {
+                match c.step(cc / ts, dt, fire) {
+                    police::CtrlEvent::Stopped => self.sfx.push(Sfx::HitSteel),
+                    police::CtrlEvent::Wave => self.sfx.push(Sfx::BonusPickup),
+                    police::CtrlEvent::Done => {
+                        ch.caught = Some(0.0);
+                        self.sfx.push(Sfx::LifeUp);
+                    }
+                    police::CtrlEvent::Nothing => {}
+                }
             } else if let Some(l) = &mut ch.lost {
                 match l.step(cc / ts) {
                     police::LostEvent::Picked => self.sfx.push(Sfx::BonusPickup),

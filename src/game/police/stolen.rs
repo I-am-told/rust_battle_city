@@ -70,6 +70,14 @@ impl Chase {
 /// Красная машина угонщика сверху (носом по `dir`); поймали — стоит, а
 /// рядом угонщик под сеткой.
 pub fn draw_stolen_car(c: Vec2, dir: Direction, ts: f32, t: f32, caught: bool) {
+    draw_car_top(c, dir, ts, Color::new(0.85, 0.2, 0.2, 1.0), 1.0);
+    if caught {
+        draw_thief(c + vec2(ts * 1.3, -ts * 0.2), ts * 2.2, t, true);
+    }
+}
+
+/// Машина сверху (носом по `dir`) цвета `body`, прозрачность `a`.
+pub fn draw_car_top(c: Vec2, dir: Direction, ts: f32, body: Color, a: f32) {
     let angle = match dir {
         Direction::Up => 0.0,
         Direction::Right => std::f32::consts::FRAC_PI_2,
@@ -83,16 +91,14 @@ pub fn draw_stolen_car(c: Vec2, dir: Direction, ts: f32, t: f32, caught: bool) {
         draw_triangle(p(a.0, a.1), p(b.0, a.1), p(b.0, b.1), col);
         draw_triangle(p(a.0, a.1), p(a.0, b.1), p(b.0, b.1), col);
     };
+    let al = |c: Color| Color::new(c.r, c.g, c.b, c.a * a);
     for (x, y) in [(-0.25, -0.28), (0.25, -0.28), (-0.25, 0.28), (0.25, 0.28)] {
-        quad((x - 0.05, y - 0.08), (x + 0.05, y + 0.08), Color::new(0.15, 0.15, 0.15, 1.0));
+        quad((x - 0.05, y - 0.08), (x + 0.05, y + 0.08), al(Color::new(0.15, 0.15, 0.15, 1.0)));
     }
-    quad((-0.23, -0.46), (0.23, 0.46), Color::new(0.85, 0.2, 0.2, 1.0));
-    quad((-0.19, -0.38), (0.19, -0.2), Color::new(0.5, 0.8, 1.0, 1.0));
-    quad((-0.19, 0.22), (0.19, 0.34), Color::new(0.5, 0.8, 1.0, 1.0));
-    quad((-0.17, -0.15), (0.17, 0.15), Color::new(0.7, 0.15, 0.15, 1.0));
-    if caught {
-        draw_thief(c + vec2(ts * 1.3, -ts * 0.2), ts * 2.2, t, true);
-    }
+    quad((-0.23, -0.46), (0.23, 0.46), al(body));
+    quad((-0.19, -0.38), (0.19, -0.2), al(Color::new(0.5, 0.8, 1.0, 1.0)));
+    quad((-0.19, 0.22), (0.19, 0.34), al(Color::new(0.5, 0.8, 1.0, 1.0)));
+    quad((-0.17, -0.15), (0.17, 0.15), al(Color::new(body.r * 0.82, body.g * 0.82, body.b * 0.82, 1.0)));
 }
 
 /// Хозяин машины у дороги: ждёт («Угнали мою машину!») или радуется.

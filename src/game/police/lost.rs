@@ -47,8 +47,10 @@ impl Lost {
         let roads: Vec<IVec2> = (0..w).flat_map(|x| (0..h).map(move |y| ivec2(x, y)))
             .filter(|t| free(*t) && !parks.contains(t) && at(&from_kid, *t) > 0 && at(&from_car, *t) > 0)
             .collect();
-        let good: Vec<IVec2> = roads.iter().copied().filter(|t| at(&from_kid, *t) >= 12 && at(&from_car, *t) >= 5).collect();
-        let mom = if good.is_empty() { *roads.iter().max_by_key(|t| at(&from_kid, **t))? } else { good[rand::gen_range(0, good.len())] };
+        // Подальше и по дорогам, и по прямой (а не за забором рядом).
+        let line = |t: IVec2| (t - kid).as_vec2().length();
+        let good: Vec<IVec2> = roads.iter().copied().filter(|t| at(&from_kid, *t) >= 12 && line(*t) >= 8.0 && at(&from_car, *t) >= 5).collect();
+        let mom = if good.is_empty() { *roads.iter().max_by(|a, b| line(**a).total_cmp(&line(**b)))? } else { good[rand::gen_range(0, good.len())] };
         Some(Self { kid: kid.as_vec2() + vec2(0.5, 0.5), mom: mom.as_vec2() + vec2(0.5, 0.5), picked: false, home: false })
     }
 

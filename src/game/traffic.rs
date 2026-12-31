@@ -141,6 +141,12 @@ impl Traffic {
         Self { cars, t: 0.0, layout: layout.clone() }
     }
 
+    /// Только светофоры, машинок нет (все стоят у сломанного светофора —
+    /// сюжет «Регулировщик»).
+    pub fn lights_only(layout: &Layout) -> Self {
+        Self { cars: Vec::new(), t: 0.0, layout: layout.clone() }
+    }
+
     /// Перекрёстки со светофорами, пиксели.
     fn crossings(&self, ts: f32) -> Vec<Rect> {
         let s = CELL as f32 * ts;

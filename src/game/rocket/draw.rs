@@ -118,6 +118,13 @@ impl Game {
                 if ch.lost.as_ref().is_some_and(|l| l.picked && !l.home) {
                     police::draw_kid_in_car(c, ts);
                 }
+                // Регулировщик — поверх машины полиции.
+                if let Some(rc) = &ch.ctrl {
+                    police::draw_control(rc, ts, now, ch.caught.is_some());
+                    if rc.out.is_none() {
+                        fire::draw_arrow(c, rc.mid() * ts, ts, now);
+                    }
+                }
                 // Хозяин угнанной машины — поверх машины, чтобы слова читались.
                 if let Some(o) = ch.owner {
                     police::draw_owner(o * ts, ts, ch.caught.is_some(), now);
@@ -143,6 +150,8 @@ impl Game {
                     police::find_hint(f.kind, field, ts);
                 } else if let Some(l) = &ch.lost {
                     police::lost_hint(l, field, ts);
+                } else if let (Some(rc), None) = (&ch.ctrl, ch.caught) {
+                    police::control_hint(rc, field, ts);
                 } else if ch.thieves.iter().any(|t| t.waiting) {
                     police::hint(if kg { "У детского сада незнакомец зовёт малыша! Скорее туда" } else { "Ограбили ювелирный магазин! Едь туда" }, field, ts);
                 } else if ch.alarm > 0.0 && ch.caught.is_none() && ch.crime == police::Crime::StolenCar {
@@ -153,6 +162,8 @@ impl Game {
                 if ch.caught.is_some() {
                     let msg = if ch.find.is_some() {
                         "Нашёл знак! Молодец!"
+                    } else if ch.ctrl.is_some() {
+                        "Молодец, регулировщик!"
                     } else if let Some(l) = &ch.lost {
                         if l.picked { "Малыш с мамой! Молодец!" } else { "Мама нашла малыша" }
                     } else if ch.crime == police::Crime::Jewelry {

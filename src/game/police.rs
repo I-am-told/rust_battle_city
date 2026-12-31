@@ -23,12 +23,14 @@ use super::fire::{self, Icon};
 use super::runner_show::Mover;
 use super::town::{self, Ground, Lot};
 
+mod controller;
 mod findsign;
 mod jewelry;
 mod kindergarten;
 mod lost;
 pub mod signs;
 mod stolen;
+pub use controller::*;
 pub use findsign::*;
 pub use jewelry::*;
 pub use signs::draw_road_sign;
@@ -51,10 +53,12 @@ pub enum Crime {
     Lost,
     /// Угнали машину — догнать (police/stolen.rs).
     StolenCar,
+    /// Сломался светофор — регулировщик (police/controller.rs).
+    Controller,
 }
 
 impl Crime {
-    pub const ALL: [Crime; 6] = [Crime::Thief, Crime::Jewelry, Crime::Kindergarten, Crime::FindSign, Crime::Lost, Crime::StolenCar];
+    pub const ALL: [Crime; 7] = [Crime::Thief, Crime::Jewelry, Crime::Kindergarten, Crime::FindSign, Crime::Lost, Crime::StolenCar, Crime::Controller];
 
     /// Свой вопрос после сюжета (номер в `QUESTIONS`) или `None` — любой.
     pub fn question(self) -> Option<usize> {
@@ -67,6 +71,8 @@ impl Crime {
             Crime::Kindergarten => Some(5),
             // «Потерялся в магазине. Что делать?»
             Crime::Lost => Some(4),
+            // «Какой свет светофора — «стой»?»
+            Crime::Controller => Some(0),
         }
     }
 }
@@ -220,6 +226,8 @@ pub struct Chase {
     pub lost: Option<Lost>,
     /// «Угнали машину»: где стоит хозяин (центр, обычные клетки).
     pub owner: Option<Vec2>,
+    /// «Регулировщик»: перекрёсток и машины.
+    pub ctrl: Option<Control>,
 }
 
 /// Воришка прячется, если машина дальше стольких клеток (по дорогам).
@@ -303,6 +311,20 @@ impl Chase {
                 return ch;
             }
         }
+        // «Регулировщик»: воришек нет, времени вдвое больше; сломанный
+        // светофор убирается из работающих (подходящего перекрёстка нет —
+        // обычный воришка).
+        if crime == Crime::Controller {
+            if let Some(c) = Control::place(&town.layout, car) {
+                let mut ch = Self::with_thieves(w, h, car, time * 2.0, 0, town, free);
+                ch.left = time * 2.0;
+                ch.time = time * 2.0;
+                ch.crime = crime;
+                ch.town.layout.lights.retain(|l| *l != c.at);
+                ch.ctrl = Some(c);
+                return ch;
+            }
+        }
         // «Потерялся»: воришек нет, времени вдвое больше (скверов нет —
         // обычный воришка).
         if crime == Crime::Lost {
@@ -336,9 +358,9 @@ impl Chase {
         Self::with_thieves(w, h, car, time, n, town, free)
     }
 
-    /// Сюжет без воришек («Найди знак», «Потерялся»).
+    /// Сюжет без воришек («Найди знак», «Потерялся», «Регулировщик»).
     pub fn no_thieves(&self) -> bool {
-        self.find.is_some() || self.lost.is_some()
+        self.find.is_some() || self.lost.is_some() || self.ctrl.is_some()
     }
 
     /// Грабитель внутри и машина подъехала (`car` — пиксели) — выбегает.
@@ -371,7 +393,7 @@ impl Chase {
             thieves.push(Thief { m: Mover::new(at), caught: None, waiting: false });
         }
         let left = time * (1.0 + 0.6 * (n as f32 - 1.0));
-        Self { crime: Crime::Thief, shop: None, alarm: 0.0, town, thieves, nets: Vec::new(), left, time: left, caught: None, find: None, lost: None, owner: None }
+        Self { crime: Crime::Thief, shop: None, alarm: 0.0, town, thieves, nets: Vec::new(), left, time: left, caught: None, find: None, lost: None, owner: None, ctrl: None }
     }
 
     /// Куда бежать воришке `k`: машина далеко — в парк или на площадку
