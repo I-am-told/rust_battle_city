@@ -575,18 +575,14 @@ pub fn draw_building(b: &Building, r: Rect, ts: f32) {
         Lot::Police => Color::new(0.35, 0.48, 0.72, 1.0),
     };
     let edge = Color::new(roof.r * 0.8, roof.g * 0.8, roof.b * 0.8, 1.0);
+    if b.lot == Lot::Home {
+        draw_home(roof, x, y, w, h, ts);
+        return;
+    }
     draw_rectangle(x, y, w, h, edge);
     draw_rectangle(x + ts * 0.1, y + ts * 0.1, w - ts * 0.2, h - ts * 0.2, roof);
     match b.lot {
-        Lot::Home => {
-            // Конёк вдоль длинной стороны.
-            let c = vec2(x + w / 2.0, y + h / 2.0);
-            if w >= h {
-                draw_line(x + h * 0.4, c.y, x + w - h * 0.4, c.y, ts * 0.08, edge);
-            } else {
-                draw_line(c.x, y + w * 0.4, c.x, y + h - w * 0.4, ts * 0.08, edge);
-            }
-        }
+        Lot::Home => {}
         Lot::Shop => {
             draw_rectangle(x + w * 0.2, y + h * 0.25, ts * 0.45, ts * 0.35, Color::new(0.62, 0.62, 0.62, 1.0));
         }
@@ -600,6 +596,60 @@ pub fn draw_building(b: &Building, r: Rect, ts: f32) {
         Lot::FireStation => sign("ПОЖАРНАЯ", vec2(x + w / 2.0, y + h / 2.0), w - ts * 0.4, ts, Color::new(1.0, 0.95, 0.9, 1.0)),
         Lot::Police => sign("ПОЛИЦИЯ", vec2(x + w / 2.0, y + h / 2.0), w - ts * 0.4, ts, Color::new(0.95, 0.97, 1.0, 1.0)),
     }
+}
+
+/// Жилой дом «чуть сбоку», чтобы ребёнок сразу видел домик, а не
+/// прямоугольник: снизу стена с окнами и дверью, над ней двускатная
+/// крыша — светлый и тёмный скаты, конёк, черепица, труба.
+fn draw_home(roof: Color, x: f32, y: f32, w: f32, h: f32, ts: f32) {
+    let shade = |c: Color, k: f32| Color::new(c.r * k, c.g * k, c.b * k, 1.0);
+    // Стена (фасад) снизу.
+    let fh = (h * 0.42).clamp(ts * 0.9, ts * 1.6);
+    let wy = y + h - fh;
+    let wall = Color::new(0.96, 0.9, 0.78, 1.0);
+    draw_rectangle(x, wy, w, fh, shade(wall, 0.75));
+    draw_rectangle(x + ts * 0.06, wy, w - ts * 0.12, fh - ts * 0.06, wall);
+    // Дверь посередине, окна по сторонам.
+    let dw = (fh * 0.42).min(w * 0.22);
+    let dh = fh * 0.72;
+    let dx = x + w / 2.0 - dw / 2.0;
+    draw_rectangle(dx, wy + fh - dh - ts * 0.06, dw, dh, Color::new(0.5, 0.3, 0.17, 1.0));
+    draw_circle(dx + dw * 0.78, wy + fh - dh * 0.5, dw * 0.09, Color::new(0.95, 0.8, 0.3, 1.0));
+    let win = fh * 0.42;
+    let gap = (w / 2.0 - dw / 2.0 - win) / 2.0;
+    if gap > ts * 0.08 {
+        for wx in [x + gap, x + w - gap - win] {
+            let wy2 = wy + fh * 0.22;
+            draw_rectangle(wx - ts * 0.05, wy2 - ts * 0.05, win + ts * 0.1, win + ts * 0.1, WHITE);
+            draw_rectangle(wx, wy2, win, win, Color::new(0.55, 0.78, 0.95, 1.0));
+            draw_line(wx + win / 2.0, wy2, wx + win / 2.0, wy2 + win, ts * 0.06, WHITE);
+            draw_line(wx, wy2 + win / 2.0, wx + win, wy2 + win / 2.0, ts * 0.06, WHITE);
+        }
+    }
+    // Крыша над стеной: два ската — дальний светлее, ближний темнее.
+    let rh = h - fh;
+    let over = ts * 0.12;
+    let (rx, rw) = (x - over, w + over * 2.0);
+    let mid = y + rh * 0.45;
+    draw_rectangle(rx, y, rw, mid - y, shade(roof, 1.12));
+    draw_rectangle(rx, mid, rw, y + rh - mid + over, shade(roof, 0.82));
+    // Черепица — полоски по скатам.
+    let tile = shade(roof, 0.7);
+    let n = ((rh / (ts * 0.35)) as i32).max(2);
+    for k in 1..n {
+        let ly = y + rh * k as f32 / n as f32;
+        if (ly - mid).abs() > ts * 0.1 {
+            draw_line(rx, ly, rx + rw, ly, ts * 0.04, Color::new(tile.r, tile.g, tile.b, 0.6));
+        }
+    }
+    // Конёк и край крыши.
+    draw_line(rx, mid, rx + rw, mid, ts * 0.12, shade(roof, 0.6));
+    draw_line(rx, y + rh + over, rx + rw, y + rh + over, ts * 0.08, shade(roof, 0.55));
+    // Труба на дальнем скате.
+    let (cw, ch) = (ts * 0.4, (mid - y) * 0.7);
+    let cx = x + w * 0.72;
+    draw_rectangle(cx, mid - ch - ts * 0.05, cw, ch, Color::new(0.6, 0.32, 0.25, 1.0));
+    draw_rectangle(cx - ts * 0.05, mid - ch - ts * 0.12, cw + ts * 0.1, ts * 0.12, Color::new(0.35, 0.2, 0.17, 1.0));
 }
 
 #[cfg(test)]
