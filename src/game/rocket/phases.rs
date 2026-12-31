@@ -372,12 +372,28 @@ impl Game {
         let free = |t: IVec2| t.x >= 0 && t.y >= 0 && t.x < w && t.y < h && map.get_tile(t.x, t.y) == Tile::Empty;
         let cc = trip.tank.pos + vec2(trip.tank.size, trip.tank.size) / 2.0;
         // «Найди знак»: подъехал к знаку — тот подпрыгивает; нужный — нашёл.
-        if ch.find.is_some() {
+        // «Потерялся»: подъехал к малышу — сел в машину; к маме — дома.
+        if ch.no_thieves() {
             if let Some(c) = &mut ch.caught {
                 *c += dt;
-            } else if parent_fire {
+            } else if parent_fire || (ch.lost.is_some() && ch.left <= dt) {
+                // Кнопка родителя (или время вышло, а малыш не у мамы —
+                // мама находит его сама).
+                if let Some(l) = &mut ch.lost {
+                    l.picked |= parent_fire;
+                    l.home = true;
+                }
                 ch.caught = Some(0.0);
                 self.sfx.push(Sfx::LifeUp);
+            } else if let Some(l) = &mut ch.lost {
+                match l.step(cc / ts) {
+                    police::LostEvent::Picked => self.sfx.push(Sfx::BonusPickup),
+                    police::LostEvent::Home => {
+                        ch.caught = Some(0.0);
+                        self.sfx.push(Sfx::LifeUp);
+                    }
+                    police::LostEvent::Nothing => {}
+                }
             } else {
                 match ch.find_step(cc, ts, dt) {
                     police::FindEvent::Found => {
@@ -401,8 +417,8 @@ impl Game {
         if ch.release(cc, ts) {
             self.sfx.push(Sfx::HitSteel);
         }
-        if ch.find.is_some() {
-            // Воришек нет — шаг поиска выше.
+        if ch.no_thieves() {
+            // Воришек нет — шаг сюжета выше.
         } else if ch.caught.is_none() {
             let car = (cc / ts).floor().as_ivec2();
             let speed = self.tuning.thief_speed;

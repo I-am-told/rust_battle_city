@@ -93,6 +93,9 @@ impl Game {
                     police::draw_jewelry(ch, ts, now);
                 }
                 police::draw_find(ch, ts);
+                if let Some(l) = &ch.lost {
+                    police::draw_lost(l, ts, now);
+                }
                 for (k, th) in ch.thieves.iter().enumerate() {
                     if th.waiting {
                         continue;
@@ -109,9 +112,16 @@ impl Game {
                     police::draw_net(n.0, ts);
                 }
                 police::draw_police_car(c, tank.size * 1.1, dir_angle(tank.direction), now);
+                if ch.lost.as_ref().is_some_and(|l| l.picked && !l.home) {
+                    police::draw_kid_in_car(c, ts);
+                }
                 // Ювелирный: пока грабитель внутри — стрелка к магазину.
                 if let Some(th) = ch.thieves.iter().find(|t| t.waiting) {
                     fire::draw_arrow(c, th.m.pos(ts), ts, now);
+                }
+                // «Потерялся»: стрелка к малышу, потом к маме.
+                if let Some(p) = ch.lost.as_ref().and_then(|l| l.goal(ts)) {
+                    fire::draw_arrow(c, p, ts, now);
                 }
                 // «Найди знак»: прошла половина времени — стрелка-подсказка.
                 if ch.caught.is_none() && ch.left < ch.time * 0.5 {
@@ -124,6 +134,8 @@ impl Game {
                 let kg = ch.crime == police::Crime::Kindergarten;
                 if let (Some(f), None) = (&ch.find, ch.caught) {
                     police::find_hint(f.kind, field, ts);
+                } else if let Some(l) = &ch.lost {
+                    police::lost_hint(l, field, ts);
                 } else if ch.thieves.iter().any(|t| t.waiting) {
                     police::hint(if kg { "У детского сада незнакомец зовёт малыша! Скорее туда" } else { "Ограбили ювелирный магазин! Едь туда" }, field, ts);
                 } else if ch.alarm > 0.0 && ch.caught.is_none() {
@@ -132,6 +144,8 @@ impl Game {
                 if ch.caught.is_some() {
                     let msg = if ch.find.is_some() {
                         "Нашёл знак! Молодец!"
+                    } else if let Some(l) = &ch.lost {
+                        if l.picked { "Малыш с мамой! Молодец!" } else { "Мама нашла малыша" }
                     } else if ch.crime == police::Crime::Jewelry {
                         "Поймал грабителя!"
                     } else if kg {
@@ -141,7 +155,14 @@ impl Game {
                     } else {
                         "Поймал!"
                     };
-                    police::banner(msg, field, ts, Color::new(0.5, 0.8, 1.0, 1.0));
+                    // Встреча с мамой посередине поля — надпись ниже, чтобы
+                    // её не закрывать.
+                    match &ch.lost {
+                        Some(l) if (l.mom.y * ts - field.y * 0.45).abs() < ts * 4.0 => {
+                            crate::ui_text::draw_banner(msg, field.x, field.y * 0.8, 90.0, ts * 1.5, Color::new(0.5, 0.8, 1.0, 1.0), 0.5);
+                        }
+                        _ => police::banner(msg, field, ts, Color::new(0.5, 0.8, 1.0, 1.0)),
+                    }
                 } else {
                     let k = (ch.left / ch.time.max(0.01)).clamp(0.0, 1.0);
                     draw_rectangle(ts, ts * 0.4, (field.x - 2.0 * ts) * k, ts * 0.35, Color::new(0.4, 0.6, 1.0, 0.9));
