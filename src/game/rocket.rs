@@ -574,6 +574,17 @@ impl Game {
                     let time = self.tuning.police_time;
                     let ch = match trip.disaster.map(|d| d.police()) {
                         Some(disaster::PoliceJob::Lost) => Chase::new(w, h, car, time, call.town, &free, police::Crime::Lost),
+                        Some(disaster::PoliceJob::Roof) => match police::Lost::place_roof(w, h, car, &call.town, &free) {
+                            Some(l) => {
+                                let mut ch = Chase::with_thieves(w, h, car, time * 2.0, 0, call.town, &free);
+                                ch.left = time * 2.0;
+                                ch.time = time * 2.0;
+                                ch.crime = police::Crime::Lost;
+                                ch.lost = Some(l);
+                                ch
+                            }
+                            None => Chase::new(w, h, car, time, call.town, &free, police::Crime::Lost),
+                        },
                         _ => Chase::cones_at(w, h, car, time, call.town, &free, near),
                     };
                     next = Some(Phase::Police(Box::new(ch)));

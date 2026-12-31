@@ -29,8 +29,11 @@ impl Game {
             };
             if let Some(town) = &town {
                 trip.map = self.town_map(&town.layout);
-                // Горит машина — улица перекрыта, машинок нет.
-                if town.car.is_none() {
+                // Горит машина — улица перекрыта, машинок нет. Наводнение —
+                // машинки стоят (улицы залиты), светофоры горят.
+                if town.flood.is_some() {
+                    trip.traffic = Some(Traffic::lights_only(&town.layout));
+                } else if town.car.is_none() {
                     trip.traffic = Some(Traffic::new(&town.layout));
                 }
             }
@@ -283,7 +286,16 @@ impl Game {
         if came_out {
             self.sfx.push(Sfx::BonusPickup);
         }
-        let raising = raising || calling;
+        // Наводнение: у лужи выстрел — качаем воду (струи нет).
+        let mut pumping = false;
+        if let Some(f) = town.flood.as_mut() {
+            let (p, emptied) = f.step(c / ts, fire_held && town.done.is_none(), dt);
+            pumping = p;
+            if emptied {
+                self.sfx.push(Sfx::BonusPickup);
+            }
+        }
+        let raising = raising || calling || pumping;
         // Лес: вертолёт сбрасывает воду рядом с машиной.
         if let Some(f) = town.field.as_mut() {
             if town.done.is_none() && f.heli_step(c, dt, ts) {
@@ -409,6 +421,15 @@ impl Game {
                 if let Some(l) = &mut ch.lost {
                     l.picked |= parent_fire;
                     l.home = true;
+                }
+                // Конусы встают сами, машины у светофора проезжают.
+                if let Some(c) = &mut ch.cones {
+                    for s in c.spots.iter_mut().filter(|s| s.1.is_none()) {
+                        s.1 = Some(1.0);
+                    }
+                }
+                if let Some(c) = &mut ch.ctrl {
+                    c.waiting.clear();
                 }
                 ch.caught = Some(0.0);
                 self.sfx.push(Sfx::LifeUp);

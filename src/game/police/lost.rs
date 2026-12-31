@@ -22,6 +22,10 @@ pub struct Lost {
     /// «Собачка у рельсов» (police/dog.rs): рельсы (концы, обычные
     /// клетки); тогда `kid` — собачка, `mom` — хозяйка.
     pub rails: Option<(Vec2, Vec2)>,
+    /// Наводнение в «Беде» (police/roof.rs): середина дома, на крыше
+    /// которого ждёт семья; `kid` — откуда забираем, `mom` — безопасное
+    /// место.
+    pub roof: Option<Vec2>,
 }
 
 /// Где стоять маме (хозяйке): клетка улицы (не из `avoid`) подальше от
@@ -65,7 +69,7 @@ impl Lost {
         let good: Vec<IVec2> = parks.iter().copied().filter(|t| (8..=18).contains(&at(&from_car, *t))).collect();
         let kid = if good.is_empty() { *parks.iter().max_by_key(|t| at(&from_car, **t)).unwrap() } else { good[rand::gen_range(0, good.len())] };
         let mom = far_road(w, h, &from_car, kid, &parks, free)?;
-        Some(Self { kid: kid.as_vec2() + vec2(0.5, 0.5), mom: mom.as_vec2() + vec2(0.5, 0.5), picked: false, home: false, rails: None })
+        Some(Self { kid: kid.as_vec2() + vec2(0.5, 0.5), mom: mom.as_vec2() + vec2(0.5, 0.5), picked: false, home: false, rails: None, roof: None })
     }
 
     /// Шаг: `car` — центр машины (обычные клетки).
@@ -118,6 +122,10 @@ pub fn draw_lost(l: &Lost, ts: f32, t: f32) {
         draw_dog_scene(l, ts, t);
         return;
     }
+    if l.roof.is_some() {
+        draw_roof_scene(l, ts, t);
+        return;
+    }
     let mom = l.mom * ts;
     let mom_shirt = Color::new(0.85, 0.35, 0.55, 1.0);
     if l.home {
@@ -153,6 +161,10 @@ pub fn draw_kid_in_car(l: &Lost, car: Vec2, ts: f32) {
         draw_dog(car, ts * 1.2, 0.0, false);
         return;
     }
+    if l.roof.is_some() {
+        draw_family_in_car(car, ts);
+        return;
+    }
     draw_circle(car.x, car.y - ts * 0.1, ts * 0.32, SKIN);
     draw_circle(car.x - ts * 0.1, car.y - ts * 0.14, ts * 0.04, BLACK);
     draw_circle(car.x + ts * 0.1, car.y - ts * 0.14, ts * 0.04, BLACK);
@@ -162,6 +174,10 @@ pub fn draw_kid_in_car(l: &Lost, car: Vec2, ts: f32) {
 /// Подсказка сверху.
 pub fn lost_hint(l: &Lost, field: Vec2, ts: f32) {
     if l.home {
+        return;
+    }
+    if l.roof.is_some() {
+        hint(if l.picked { "Отвези семью в безопасное место — к палатке" } else { "Вода вокруг дома! Забери семью с крыши" }, field, ts);
         return;
     }
     hint(match (l.rails.is_some(), l.picked) {

@@ -8,8 +8,8 @@
 //! т. п., врач отвозит в больницу. Бедствия идут по очереди (колода
 //! `session.disasters`).
 //!
-//! Сделаны «Большой пожар» и «Землетрясение»; наводнение и ураган —
-//! следующие шаги.
+//! Сделаны «Большой пожар», «Землетрясение» и «Наводнение»; ураган —
+//! следующий шаг.
 
 use macroquad::prelude::*;
 use super::fire::{self, Scene, Town};
@@ -25,6 +25,10 @@ pub enum Disaster {
     /// Пожарный тушит, врач везёт ушибившего ногу в больницу, полиция
     /// находит потерявшегося малыша и отвозит к маме.
     Earthquake,
+    /// Улицы залило водой. Пожарный откачивает лужи, врач везёт
+    /// замёрзшего (укрыт пледом) в больницу, полиция забирает семью с
+    /// крыши и отвозит в безопасное место.
+    Flood,
 }
 
 /// Что делает полицейский в «Беде».
@@ -34,16 +38,19 @@ pub enum PoliceJob {
     Cones,
     /// Найти малыша и отвезти к маме (как сюжет «Потерялся»).
     Lost,
+    /// Забрать семью с крыши и отвезти в безопасное место.
+    Roof,
 }
 
 impl Disaster {
-    pub const ALL: [Disaster; 2] = [Disaster::BigFire, Disaster::Earthquake];
+    pub const ALL: [Disaster; 3] = [Disaster::BigFire, Disaster::Earthquake, Disaster::Flood];
 
     /// Название (в начале выезда).
     pub fn name(self) -> &'static str {
         match self {
             Disaster::BigFire => "Большой пожар!",
             Disaster::Earthquake => "Землетрясение!",
+            Disaster::Flood => "Наводнение!",
         }
     }
 
@@ -52,6 +59,7 @@ impl Disaster {
         match self {
             Disaster::BigFire => PoliceJob::Cones,
             Disaster::Earthquake => PoliceJob::Lost,
+            Disaster::Flood => PoliceJob::Roof,
         }
     }
 
@@ -67,6 +75,14 @@ impl Disaster {
             }
             town.cracks = homes.into_iter().take(5).collect();
         }
+        if self == Disaster::Flood {
+            // Пожаров нет — лужи на улицах.
+            for h in town.houses.iter_mut() {
+                h.fire = 0.0;
+            }
+            town.pending = 0;
+            town.flood = Some(fire::Flood::place(&town.layout));
+        }
         town
     }
 
@@ -78,7 +94,7 @@ impl Disaster {
     /// Какой пожар у пожарного.
     pub fn fire_scene(self) -> Scene {
         match self {
-            Disaster::BigFire | Disaster::Earthquake => Scene::Houses,
+            Disaster::BigFire | Disaster::Earthquake | Disaster::Flood => Scene::Houses,
         }
     }
 
@@ -157,6 +173,12 @@ mod tests {
             assert_eq!(t.houses.iter().filter(|h| h.fire > 0.0).count(), 1);
             let f = Disaster::BigFire.town(60.0);
             assert!(f.cracks.is_empty());
+            assert!(f.flood.is_none());
+            // Наводнение: ни одного пожара, есть лужи.
+            let w = Disaster::Flood.town(60.0);
+            assert!(w.houses.iter().all(|h| h.fire <= 0.0));
+            assert_eq!(w.pending, 0);
+            assert!(w.flood.as_ref().is_some_and(|f| !f.dry()));
             assert_eq!(Disaster::Earthquake.police(), PoliceJob::Lost);
         }
     }

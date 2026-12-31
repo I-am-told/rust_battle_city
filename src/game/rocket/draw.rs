@@ -39,6 +39,15 @@ impl Game {
                     tr.draw(ts);
                 }
                 fire::draw_firetruck(c, tank.size * 1.1, dir_angle(tank.direction), now);
+                // Наводнение: шланг к луже; не качаем — стрелка к ближайшей.
+                if let Some(f) = &town.flood {
+                    fire::draw_hose(f, c, ts, now);
+                    if f.pumping.is_none() {
+                        if let Some(p) = f.nearest(c, ts) {
+                            fire::draw_arrow(c, p, ts, now);
+                        }
+                    }
+                }
                 fire::draw_ladder(town, c, ts, now);
                 fire::draw_rescue(town, c, ts, now);
                 if let Some(f) = &town.field {
@@ -71,6 +80,16 @@ impl Game {
                     let m = g.center() + vec2(0.0, ts * 0.35);
                     draw_rectangle(m.x - ts * 1.2, m.y - ts * 0.55, ts * 2.4, ts * 1.1, Color::new(0.95, 0.95, 1.0, 0.95));
                     doctor::draw_kid(m, ts * 2.2, call.girl, -1, std::f32::consts::FRAC_PI_2, false, Color::new(0.95, 0.5, 0.2, 1.0), Color::new(0.98, 0.8, 0.65, 1.0));
+                    // Наводнение: замёрз — укрыт клетчатым пледом.
+                    if trip.disaster == Some(disaster::Disaster::Flood) {
+                        let (x0, y0) = (m.x - ts * 0.55, m.y - ts * 0.45);
+                        for i in 0..4 {
+                            for j in 0..3 {
+                                let col = if (i + j) % 2 == 0 { Color::new(0.8, 0.25, 0.25, 1.0) } else { Color::new(0.95, 0.85, 0.6, 1.0) };
+                                draw_rectangle(x0 + i as f32 * ts * 0.3, y0 + j as f32 * ts * 0.3, ts * 0.3, ts * 0.3, col);
+                            }
+                        }
+                    }
                     let q = g.center() - vec2(0.0, ts * (0.9 + 0.15 * pulse));
                     let red = Color::new(0.95, 0.15, 0.15, 1.0);
                     draw_circle(q.x, q.y, ts * 0.55, WHITE);
@@ -192,6 +211,8 @@ impl Game {
                         "Молодец, регулировщик!"
                     } else if ch.cones.is_some() {
                         "Улица перекрыта! Молодец!"
+                    } else if let Some(l) = ch.lost.as_ref().filter(|l| l.roof.is_some()) {
+                        if l.picked { "Семья в безопасности! Молодец!" } else { "Семья в безопасности" }
                     } else if let Some(l) = &ch.lost {
                         match (l.rails.is_some(), l.picked) {
                             (false, true) => "Малыш с мамой! Молодец!",

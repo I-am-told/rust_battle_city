@@ -56,7 +56,7 @@ impl Lost {
             (a.as_vec2() + 0.5 - dog).length().total_cmp(&(b.as_vec2() + 0.5 - dog).length())
         })?;
         let owner = far_road(w, h, &from_car, by_dog, &l.hide_cells(), free)?;
-        Some(Self { kid: dog, mom: owner.as_vec2() + vec2(0.5, 0.5), picked: false, home: false, rails: Some(rails) })
+        Some(Self { kid: dog, mom: owner.as_vec2() + vec2(0.5, 0.5), picked: false, home: false, rails: Some(rails), roof: None })
     }
 }
 

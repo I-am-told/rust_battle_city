@@ -42,6 +42,7 @@ use super::town::{self, Lot};
 mod car;
 mod draw;
 mod field;
+mod flood;
 mod icons;
 mod rescue;
 mod smoke;
@@ -49,6 +50,7 @@ mod tower;
 pub use car::*;
 pub use draw::*;
 pub use field::*;
+pub use flood::*;
 pub use icons::*;
 pub use rescue::*;
 pub use smoke::*;
@@ -345,6 +347,8 @@ pub struct Town {
     pub after: bool,
     /// Домики с трещинами (землетрясение в «Беде»): номера в `houses`.
     pub cracks: Vec<usize>,
+    /// Наводнение («Беда»): лужи на улицах, их откачивают.
+    pub flood: Option<Flood>,
     /// Всё потушено: сколько прошло.
     pub done: Option<f32>,
     /// Капли выпускаются чаще, чем кадры — копим время.
@@ -441,6 +445,7 @@ impl Town {
             skipped: false,
             after: false,
             cracks: Vec::new(),
+            flood: None,
             done: None,
             spray: 0.0,
             pending,
@@ -521,6 +526,10 @@ impl Town {
             f.put_out();
         }
         self.pending = 0;
+        // Лужи откачивает подмога (без штрафа — это не пожар).
+        if let Some(f) = self.flood.as_mut() {
+            f.puddles.clear();
+        }
         self.helped = true;
         if self.done.is_none() {
             self.done = Some(0.0);
@@ -544,6 +553,9 @@ impl Town {
             f.put_out();
         }
         self.pending = 0;
+        if let Some(f) = self.flood.as_mut() {
+            f.puddles.clear();
+        }
         if self.done.is_none() {
             self.done = Some(0.0);
         }
@@ -712,7 +724,7 @@ impl Town {
                 }
             }
         }
-        if self.done.is_none() && self.pending == 0 && self.burning() == 0 && !self.car_burning() && self.rescued() && self.field.as_ref().is_none_or(|f| f.burning() == 0) && self.smoke.as_ref().is_none_or(|s| s.all_safe()) {
+        if self.done.is_none() && self.pending == 0 && self.burning() == 0 && !self.car_burning() && self.rescued() && self.field.as_ref().is_none_or(|f| f.burning() == 0) && self.smoke.as_ref().is_none_or(|s| s.all_safe()) && self.flood.as_ref().is_none_or(|f| f.dry()) {
             self.done = Some(0.0);
         } else if let Some(d) = &mut self.done {
             *d += dt;
