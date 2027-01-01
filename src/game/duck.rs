@@ -9,6 +9,13 @@
 //!
 //! Пара к экстренным машинам в городке: там пропускают ребёнка за рулём,
 //! здесь — маленького на зебре.
+//!
+//! У каждой зебры — светофор для пешеходов (красный человечек сверху,
+//! зелёный снизу; перед красным зелёный мигает). Зелёный — машины стоят
+//! у зебры, утёнок переходит. Красный — машины едут; утёнок на зебру не
+//! заходит: шагнул — отступает назад, машина бибикает, «Жди зелёный!».
+//! Уже на зебре, а загорелся красный — машины всё равно ждут, пока
+//! дойдёт.
 
 use macroquad::prelude::*;
 use crate::entities::direction::Direction;
@@ -33,6 +40,11 @@ const START_ROW: i32 = 22;
 const ZEBRA: i32 = 3;
 /// Сколько видно подсказку.
 const SAY: f32 = 1.8;
+/// Светофор у зебры: сколько горит зелёный и красный (секунды).
+const GREEN: f32 = 4.5;
+const RED: f32 = 4.0;
+/// Последние столько секунд зелёного — мигает.
+const BLINK: f32 = 1.2;
 
 /// Машина: ряд-полоса, центр по x (клетки), куда едет (+1 вправо).
 struct Car {
@@ -48,6 +60,11 @@ pub struct Duck {
     pub mom: IVec2,
     /// Зебры: левый край по x для каждой дороги.
     zebras: [i32; 2],
+    /// Светофоры у зебр: где в цикле (секунды, 0..GREEN+RED; сначала
+    /// зелёный).
+    lights: [f32; 2],
+    /// Отступает от зебры (красный): стрелки не слушаем, пока не дойдёт.
+    backing: bool,
     cars: Vec<Car>,
     pub t: f32,
     /// Сбила машина (переходил не по зебре): сколько прошло.
@@ -66,6 +83,7 @@ impl Duck {
     pub fn new() -> Self {
         let mom = ivec2(rand::gen_range(5, 21), MOM_ROW);
         let zebras = [rand::gen_range(4, 20), rand::gen_range(4, 20)];
+        let lights = [rand::gen_range(0.0, GREEN + RED), rand::gen_range(0.0, GREEN + RED)];
         let cols = [Color::new(0.72, 0.7, 0.62, 1.0), Color::new(0.5, 0.58, 0.68, 1.0), Color::new(0.66, 0.52, 0.48, 1.0), Color::new(0.56, 0.62, 0.52, 1.0)];
         let mut cars = Vec::new();
         for (k, r) in ROADS.iter().enumerate() {
@@ -80,7 +98,7 @@ impl Duck {
         let start = ivec2(rand::gen_range(4, 22), START_ROW);
         let mut me = Mover::new(start);
         me.left = mom.x < start.x;
-        Self { me, mom, zebras, cars, t: 0.0, lost: None, say: ("", 0.0), yielded: false, home_t: None, honked: false }
+        Self { me, mom, zebras, lights, backing: false, cars, t: 0.0, lost: None, say: ("", 0.0), yielded: false, home_t: None, honked: false }
     }
 
     fn free(c: IVec2) -> bool {
@@ -101,6 +119,16 @@ impl Duck {
         (self.zebras[road]..self.zebras[road] + ZEBRA).contains(&c.x)
     }
 
+    /// У зебры дороги `road` горит зелёный (пешеходам можно).
+    pub fn green(&self, road: usize) -> bool {
+        self.lights[road] < GREEN
+    }
+
+    /// Зелёный мигает (скоро красный).
+    fn blinking(&self, road: usize) -> bool {
+        self.lights[road] < GREEN && self.lights[road] > GREEN - BLINK
+    }
+
     /// Кадр: `want` — стрелки ребёнка, `skip` — родитель нажал свою кнопку (как
     /// будто дошёл). Вернуть true, когда утёнок только что пришёл к маме.
     pub fn tick(&mut self, dt: f32, want: Option<Direction>, skip: bool, ready: bool) -> bool {
@@ -118,9 +146,30 @@ impl Duck {
             self.home_t = Some(0.0);
             return true;
         }
+        for l in self.lights.iter_mut() {
+            *l = (*l + dt) % (GREEN + RED);
+        }
         if !ready {
             let mut me = self.me;
+            if self.backing && !me.moving() {
+                self.backing = false;
+            }
+            let want = if self.backing { None } else { want };
             me.step(want, SPEED, dt, true, &Self::free);
+            // Шагнул с тротуара на зебру на красный — отступает назад
+            // (разворачивается на полпути), машина бибикает.
+            if let Some(road) = Self::road_of(me.to.y) {
+                if Self::road_of(me.from.y).is_none() && me.from != me.to && self.on_zebra(road, me.to) && !self.green(road) {
+                    std::mem::swap(&mut me.from, &mut me.to);
+                    me.u = 1.0 - me.u;
+                    me.dir = me.dir.opposite();
+                    self.backing = true;
+                    if self.say.1 <= 0.0 || self.say.0 != "Жди зелёный!" {
+                        self.honked = true;
+                    }
+                    self.say = ("Жди зелёный!", SAY);
+                }
+            }
             self.me = me;
         }
         let duck = self.me.pos(1.0) - vec2(0.5, 0.5);
@@ -131,11 +180,14 @@ impl Duck {
             let (row, x, dir) = (self.cars[i].row, self.cars[i].x, self.cars[i].dir);
             let road = Self::road_of(row).unwrap_or(0);
             let r0 = ROADS[road];
-            // Утёнок на зебре или прямо у неё (на тротуаре) — стоим перед зеброй.
-            let near_zebra = self.on_zebra(road, cell) && (r0 - 1..=r0 + 2).contains(&cell.y);
+            // Пешеходам зелёный или утёнок уже на зебре — стоим перед
+            // зеброй (на красный у тротуара — едем).
+            let on_it = self.on_zebra(road, cell) && (r0..=r0 + 1).contains(&cell.y);
             let zc = self.zebras[road] as f32 + ZEBRA as f32 / 2.0;
             let to_zebra = (zc - x) * dir;
-            let mut stop = near_zebra && to_zebra > 0.0 && to_zebra < 4.0;
+            // (на зелёный встают те, кто до зебры ещё не доехал; кто уже
+            // въехал — проезжает)
+            let mut stop = (self.green(road) && to_zebra > 2.3 && to_zebra < 4.5) || (on_it && to_zebra > 0.0 && to_zebra < 4.0);
             // Утёнок на полосе прямо перед машиной.
             let ahead = (duck.x - x) * dir;
             if cell.y == row && ahead > 0.0 && ahead < 2.2 {
@@ -154,7 +206,8 @@ impl Duck {
                 let d = (o.x - x) * dir;
                 d > 0.0 && d < 3.0
             });
-            if stop && !self.cars[i].stopped && !self.yielded {
+            let near_zebra = self.on_zebra(road, cell) && (r0 - 1..=r0 + 2).contains(&cell.y);
+            if stop && near_zebra && !self.cars[i].stopped && !self.yielded {
                 self.yielded = true;
                 self.say = ("Машины пропускают утёнка!", SAY);
             }
@@ -201,6 +254,12 @@ impl Duck {
                 draw_rectangle(zx + j as f32 * ts * 0.5 + ts * 0.08, y + ts * 0.1, ts * 0.32, ts * 1.8, Color::new(0.95, 0.95, 0.93, 1.0));
             }
         }
+        // Светофоры для пешеходов — на тротуаре под каждой зеброй, справа.
+        for (k, r) in ROADS.iter().enumerate() {
+            let p = vec2((self.zebras[k] + ZEBRA) as f32 * ts + ts * 0.6, (*r as f32 + 2.0) * ts + ts * 1.5);
+            let green = self.green(k) && !(self.blinking(k) && (self.t * 6.0).fract() < 0.5);
+            draw_ped_light(p, ts, self.green(k), green);
+        }
         for car in &self.cars {
             let (w, h) = (ts * 2.0, ts * 0.85);
             let c = vec2(car.x * ts, (car.row as f32 + 0.5) * ts);
@@ -240,6 +299,31 @@ impl Duck {
             draw_text_nice(self.say.0, x, y, fs, WHITE);
         }
     }
+}
+
+/// Светофор для пешеходов на столбике (`p` — верх столбика): сверху
+/// красный человечек (стоит), снизу зелёный (идёт). `go` — зелёная фаза,
+/// `lit` — зелёный сейчас горит (мигает перед красным).
+fn draw_ped_light(p: Vec2, ts: f32, go: bool, lit: bool) {
+    draw_line(p.x, p.y, p.x, p.y + ts * 1.2, ts * 0.12, Color::new(0.35, 0.35, 0.38, 1.0));
+    let b = Rect::new(p.x - ts * 0.4, p.y - ts * 1.3, ts * 0.8, ts * 1.5);
+    draw_rectangle(b.x, b.y, b.w, b.h, Color::new(0.12, 0.12, 0.14, 1.0));
+    let dim = Color::new(0.25, 0.25, 0.28, 1.0);
+    let red = if go { dim } else { Color::new(0.95, 0.2, 0.15, 1.0) };
+    let green = if lit { Color::new(0.25, 0.9, 0.35, 1.0) } else { dim };
+    // Красный: человечек стоит.
+    let r = vec2(p.x, b.y + ts * 0.38);
+    draw_circle(r.x, r.y - ts * 0.18, ts * 0.07, red);
+    draw_line(r.x, r.y - ts * 0.1, r.x, r.y + ts * 0.08, ts * 0.09, red);
+    draw_line(r.x, r.y + ts * 0.08, r.x - ts * 0.06, r.y + ts * 0.22, ts * 0.07, red);
+    draw_line(r.x, r.y + ts * 0.08, r.x + ts * 0.06, r.y + ts * 0.22, ts * 0.07, red);
+    // Зелёный: человечек шагает.
+    let g = vec2(p.x, b.y + ts * 1.08);
+    draw_circle(g.x + ts * 0.03, g.y - ts * 0.18, ts * 0.07, green);
+    draw_line(g.x + ts * 0.02, g.y - ts * 0.1, g.x, g.y + ts * 0.06, ts * 0.09, green);
+    draw_line(g.x, g.y + ts * 0.06, g.x - ts * 0.13, g.y + ts * 0.2, ts * 0.07, green);
+    draw_line(g.x, g.y + ts * 0.06, g.x + ts * 0.12, g.y + ts * 0.2, ts * 0.07, green);
+    draw_line(g.x + ts * 0.01, g.y - ts * 0.06, g.x + ts * 0.13, g.y + ts * 0.02, ts * 0.06, green);
 }
 
 /// Утка сбоку: тело, голова, клюв; мама — белая, утёнок — жёлтый.
@@ -304,5 +388,42 @@ mod tests {
         }
         // Иногда утёнок проскакивает между машинами — но чаще его сбивают.
         assert!(bounced >= 8, "не по зебре обычно сбивают: {bounced}/20");
+    }
+
+    /// На красный утёнок на зебру не заходит (отступает, машина
+    /// бибикает, «Жди зелёный!»); загорелся зелёный — переходит.
+    #[test]
+    fn red_light_duck_waits() {
+        for _ in 0..20 {
+            let mut d = Duck::new();
+            let r = ROADS[1];
+            d.me = Mover::new(ivec2(d.zebras[1] + 1, r + 2));
+            d.lights[1] = GREEN + 0.05;
+            let dt = 1.0 / 30.0;
+            let mut t = 0.0;
+            let mut honks = 0;
+            let mut told = false;
+            while !d.green(1) {
+                d.tick(dt, Some(Direction::Up), false, false);
+                honks += std::mem::take(&mut d.honked) as i32;
+                told |= d.say.0 == "Жди зелёный!";
+                assert!(Duck::road_of(d.cell().y).is_none(), "на красный зашёл на зебру");
+                assert!(d.lost.is_none());
+                t += dt;
+                assert!(t < RED + 1.0);
+            }
+            assert!(honks >= 1, "машина бибикнула");
+            assert!(told, "«Жди зелёный!»");
+            // Зелёный — идёт через дорогу.
+            let mut crossed = false;
+            for _ in 0..90 {
+                d.tick(dt, Some(Direction::Up), false, false);
+                if d.cell().y < r {
+                    crossed = true;
+                    break;
+                }
+            }
+            assert!(crossed && d.lost.is_none(), "на зелёный перешёл");
+        }
     }
 }

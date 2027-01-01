@@ -184,7 +184,7 @@ impl Game {
                 Animal::Cat => (Animal::Cat, "Ты — кошка!", if self.runner_parent() { "Догони папу!".to_string() } else { "Догони мышку!".to_string() }),
                 Animal::Mouse => (Animal::Mouse, "Ты — мышка!", format!("Убегай от {who}!")),
                 Animal::Hedgehog => (Animal::Hedgehog, "Ты — ёжик!", "Собери жучков, прячься от совы!".to_string()),
-                Animal::Duckling => (Animal::Duckling, "Ты — утёнок!", "Догони маму, переходи по зебре!".to_string()),
+                Animal::Duckling => (Animal::Duckling, "Ты — утёнок!", "Догони маму: по зебре и на зелёный!".to_string()),
                 Animal::CheeseMouse => (Animal::CheeseMouse, "Ты — мышка-воришка!", "Собери сыр, пока кот спит!".to_string()),
                 Animal::Bee => (Animal::Bee, "Ты — пчёлка!", "Собери пыльцу, спрячься от дождя!".to_string()),
                 Animal::Fish => (Animal::Fish, "Ты — рыбка!", "Собери корм, прячься в водорослях!".to_string()),
