@@ -1,7 +1,8 @@
 //! «Утёнок догоняет маму» — зверёк с колеса «Зверята» (runner_show.rs).
 //!
-//! Утка с утятами уже перешла две дороги и ждёт у пруда, ребёнок —
-//! отставший утёнок внизу. Через каждую дорогу — зебра. Утёнок на зебре
+//! Утка с утятами уже перешла три дороги и ждёт у пруда, ребёнок —
+//! отставший утёнок внизу. Через каждую дорогу — зебра; зебры далеко друг
+//! от друга (идти зигзагом), на тротуарах кусты и лужи — обходить. Утёнок на зебре
 //! или у неё — машины останавливаются и пропускают («Машины пропускают
 //! утёнка!»). Полез через дорогу не по зебре — машина бибикает и сбивает
 //! утёнка (он кувыркается, над ним звёздочки; игра кончилась, награды
@@ -27,13 +28,17 @@ const N: i32 = 26;
 /// Утёнок ходит клеток в секунду.
 const SPEED: f32 = 3.0;
 /// Машины — клеток в секунду.
-const CAR_SPEED: f32 = 3.0;
+const CAR_SPEED: f32 = 3.5;
+/// Машин в каждой полосе.
+const CARS_PER_LANE: usize = 4;
+/// Кустов и луж на тротуарах.
+const OBSTACLES: usize = 7;
 /// Пруд — верхние ряды (туда нельзя).
 const POND: i32 = 3;
 /// Где мама (ряд).
 const MOM_ROW: i32 = 4;
 /// Дороги: верхний ряд каждой (дорога — 2 ряда).
-const ROADS: [i32; 2] = [8, 15];
+const ROADS: [i32; 3] = [7, 12, 17];
 /// Утёнок начинает в этом ряду.
 const START_ROW: i32 = 22;
 /// Ширина зебры, клетки.
@@ -59,10 +64,13 @@ pub struct Duck {
     pub me: Mover,
     pub mom: IVec2,
     /// Зебры: левый край по x для каждой дороги.
-    zebras: [i32; 2],
+    zebras: [i32; 3],
     /// Светофоры у зебр: где в цикле (секунды, 0..GREEN+RED; сначала
     /// зелёный).
-    lights: [f32; 2],
+    lights: [f32; 3],
+    /// Кусты и лужи на тротуарах: клетка (левая из двух) и куст ли (иначе
+    /// лужа). Занимают две клетки: `c` и `c + (1, 0)`.
+    blocks: Vec<(IVec2, bool)>,
     /// Отступает от зебры (красный): стрелки не слушаем, пока не дойдёт.
     backing: bool,
     cars: Vec<Car>,
@@ -81,28 +89,96 @@ pub struct Duck {
 
 impl Duck {
     pub fn new() -> Self {
+        // Кусты и лужи — так, чтобы до мамы всегда можно было дойти.
+        loop {
+            let d = Self::try_new();
+            if d.reachable() {
+                return d;
+            }
+        }
+    }
+
+    fn try_new() -> Self {
         let mom = ivec2(rand::gen_range(5, 21), MOM_ROW);
-        let zebras = [rand::gen_range(4, 20), rand::gen_range(4, 20)];
-        let lights = [rand::gen_range(0.0, GREEN + RED), rand::gen_range(0.0, GREEN + RED)];
+        let start = ivec2(rand::gen_range(4, 22), START_ROW);
+        // Зебры — снизу вверх, каждая подальше от предыдущей (от старта).
+        let mut zebras = [0; 3];
+        let mut prev = start.x;
+        for k in (0..ROADS.len()).rev() {
+            let far: Vec<i32> = (2..N - ZEBRA - 2).filter(|z| (*z + 1 - prev).abs() >= 7).collect();
+            let z = if far.is_empty() { rand::gen_range(2, N - ZEBRA - 2) } else { far[rand::gen_range(0, far.len())] };
+            zebras[k] = z;
+            prev = z + 1;
+        }
+        let lights = [0; 3].map(|_| rand::gen_range(0.0, GREEN + RED));
+        // Кусты и лужи на тротуарах: не у зебр, не у старта и не у мамы.
+        let mut blocks: Vec<(IVec2, bool)> = Vec::new();
+        for _ in 0..200 {
+            if blocks.len() == OBSTACLES {
+                break;
+            }
+            let c = ivec2(rand::gen_range(0, N - 1), rand::gen_range(MOM_ROW + 2, START_ROW));
+            let cells = [c, c + ivec2(1, 0)];
+            let bad = cells.iter().any(|p| {
+                Self::road_of(p.y).is_some()
+                    || ROADS.iter().enumerate().any(|(k, r)| (p.y == r - 1 || p.y == r + 2) && (zebras[k] - 1..=zebras[k] + ZEBRA).contains(&p.x))
+                    || (*p - start).abs().max_element() <= 1
+                    || (*p - mom).abs().max_element() <= 2
+            }) || blocks.iter().any(|(b, _)| (*b - c).abs().max_element() <= 2);
+            if !bad {
+                blocks.push((c, rand::gen_range(0, 2) == 0));
+            }
+        }
         let cols = [Color::new(0.72, 0.7, 0.62, 1.0), Color::new(0.5, 0.58, 0.68, 1.0), Color::new(0.66, 0.52, 0.48, 1.0), Color::new(0.56, 0.62, 0.52, 1.0)];
         let mut cars = Vec::new();
         for (k, r) in ROADS.iter().enumerate() {
             // Верхняя полоса — влево, нижняя — вправо (едем по правой).
             for (row, dir) in [(*r, -1.0f32), (*r + 1, 1.0)] {
-                let off = rand::gen_range(0.0, 9.0);
-                for j in 0..3 {
-                    cars.push(Car { row, x: off + j as f32 * 9.0, dir, color: cols[(k * 2 + j) % cols.len()], stopped: false });
+                let gap = (N as f32 + 4.0) / CARS_PER_LANE as f32;
+                let off = rand::gen_range(0.0, gap);
+                for j in 0..CARS_PER_LANE {
+                    cars.push(Car { row, x: off + j as f32 * gap, dir, color: cols[(k * 2 + j) % cols.len()], stopped: false });
                 }
             }
         }
-        let start = ivec2(rand::gen_range(4, 22), START_ROW);
         let mut me = Mover::new(start);
         me.left = mom.x < start.x;
-        Self { me, mom, zebras, lights, backing: false, cars, t: 0.0, lost: None, say: ("", 0.0), yielded: false, home_t: None, honked: false }
+        Self { me, mom, zebras, lights, blocks, backing: false, cars, t: 0.0, lost: None, say: ("", 0.0), yielded: false, home_t: None, honked: false }
     }
 
-    fn free(c: IVec2) -> bool {
-        c.x >= 0 && c.x < N && c.y >= POND && c.y < N
+    /// Можно встать: в поле, не в пруду, не в кусте и не в луже.
+    fn free(&self, c: IVec2) -> bool {
+        c.x >= 0 && c.x < N && c.y >= POND && c.y < N && !self.blocks.iter().any(|(b, _)| c.y == b.y && (c.x == b.x || c.x == b.x + 1))
+    }
+
+    /// Можно идти, не нарушая: свободно, а дорога — только по зебре.
+    fn walkable(&self, c: IVec2) -> bool {
+        self.free(c) && Self::road_of(c.y).is_none_or(|k| self.on_zebra(k, c))
+    }
+
+    /// Расстояние (шагов) до мамы по правилам для каждой клетки; -1 —
+    /// не дойти.
+    fn dist_to_mom(&self) -> Vec<i32> {
+        let mut d = vec![-1; (N * N) as usize];
+        let mut q = std::collections::VecDeque::new();
+        d[(self.mom.x + self.mom.y * N) as usize] = 0;
+        q.push_back(self.mom);
+        while let Some(c) = q.pop_front() {
+            for dir in Direction::all() {
+                let n = c + dir.vector();
+                if self.walkable(n) && d[(n.x + n.y * N) as usize] < 0 {
+                    d[(n.x + n.y * N) as usize] = d[(c.x + c.y * N) as usize] + 1;
+                    q.push_back(n);
+                }
+            }
+        }
+        d
+    }
+
+    /// От старта до мамы можно дойти по зебрам.
+    fn reachable(&self) -> bool {
+        let s = self.me.from;
+        self.dist_to_mom()[(s.x + s.y * N) as usize] > 0
     }
 
     /// Какая дорога в ряду `row` (номер), если ряд — дорога.
@@ -155,7 +231,7 @@ impl Duck {
                 self.backing = false;
             }
             let want = if self.backing { None } else { want };
-            me.step(want, SPEED, dt, true, &Self::free);
+            me.step(want, SPEED, dt, true, &|c| self.free(c));
             // Шагнул с тротуара на зебру на красный — отступает назад
             // (разворачивается на полпути), машина бибикает.
             if let Some(road) = Self::road_of(me.to.y) {
@@ -254,6 +330,21 @@ impl Duck {
                 draw_rectangle(zx + j as f32 * ts * 0.5 + ts * 0.08, y + ts * 0.1, ts * 0.32, ts * 1.8, Color::new(0.95, 0.95, 0.93, 1.0));
             }
         }
+        // Кусты и лужи на тротуарах (по две клетки).
+        for (b, bush) in &self.blocks {
+            let c = vec2(b.x as f32 + 1.0, b.y as f32 + 0.5) * ts;
+            if *bush {
+                for (dx, dy, r) in [(-0.55f32, 0.1f32, 0.5f32), (0.0, -0.15, 0.6), (0.55, 0.1, 0.5)] {
+                    draw_circle(c.x + dx * ts, c.y + dy * ts, r * ts, Color::new(0.25, 0.5, 0.25, 1.0));
+                }
+                for (dx, dy) in [(-0.3f32, -0.2f32), (0.35, -0.3), (0.05, 0.15)] {
+                    draw_circle(c.x + dx * ts, c.y + dy * ts, ts * 0.12, Color::new(0.38, 0.65, 0.35, 1.0));
+                }
+            } else {
+                draw_ellipse(c.x, c.y, ts * 0.95, ts * 0.45, 0.0, Color::new(0.4, 0.6, 0.85, 0.9));
+                draw_line(c.x - ts * 0.4, c.y - ts * 0.08, c.x + ts * 0.1, c.y - ts * 0.08, ts * 0.06, Color::new(0.85, 0.95, 1.0, 0.7));
+            }
+        }
         // Светофоры для пешеходов — на тротуаре под каждой зеброй, справа.
         for (k, r) in ROADS.iter().enumerate() {
             let p = vec2((self.zebras[k] + ZEBRA) as f32 * ts + ts * 0.6, (*r as f32 + 2.0) * ts + ts * 1.5);
@@ -346,28 +437,25 @@ pub fn draw_duck(c: Vec2, s: f32, mom: bool, t: f32, left: bool) {
 mod tests {
     use super::*;
 
-    /// Утёнок, который идёт к зебре и по ней — доходит до мамы и ни разу не
-    /// отпрыгивает; машины перед ним останавливаются. Утёнок, который идёт
-    /// прямо через дорогу не по зебре, — отпрыгивает.
+    /// Утёнок, который идёт по зебрам (в обход кустов и луж), — доходит до
+    /// мамы, и его ни разу не сбивают. Утёнок, который идёт прямо через
+    /// дорогу не по зебре, — обычно сбивают.
     #[test]
     fn zebra_is_safe_and_cars_yield() {
         for _ in 0..40 {
             let mut d = Duck::new();
             let dt = 1.0 / 30.0;
             let mut t = 0.0;
-            while d.home_t.is_none() && t < 90.0 {
+            while d.home_t.is_none() && t < 120.0 {
+                // Идём по кратчайшему пути по правилам (по зебрам, в обход
+                // кустов и луж); на красный утёнок сам отступит и подождёт.
+                let dist = d.dist_to_mom();
                 let c = d.cell();
-                // Цель: ближайшая зебра впереди (по x — середина зебры), иначе мама.
-                let road = ROADS.iter().rposition(|r| c.y > *r - 2);
-                let goal_x = match road {
-                    Some(k) if c.y >= ROADS[k] - 1 => d.zebras[k] + 1,
-                    _ => d.mom.x,
-                };
-                let want = if c.x != goal_x && Duck::road_of(c.y).is_none() {
-                    Some(if goal_x > c.x { Direction::Right } else { Direction::Left })
-                } else {
-                    Some(Direction::Up)
-                };
+                let here = dist[(c.x + c.y * N) as usize];
+                let want = Direction::all().into_iter().find(|dir| {
+                    let n = c + dir.vector();
+                    d.walkable(n) && dist[(n.x + n.y * N) as usize] >= 0 && dist[(n.x + n.y * N) as usize] < here
+                });
                 d.tick(dt, want, false, false);
                 t += dt;
             }
@@ -377,7 +465,8 @@ mod tests {
         for _ in 0..20 {
             let mut d = Duck::new();
             let mut t = 0.0;
-            // Подальше от зебр — прямо вверх.
+            // Подальше от зебр — прямо вверх (кусты и лужи убираем).
+            d.blocks.clear();
             let x = (0..N).find(|x| d.zebras.iter().all(|z| (*x - *z).abs() > 4)).unwrap();
             d.me = Mover::new(ivec2(x, START_ROW));
             while t < 20.0 && d.lost.is_none() && d.home_t.is_none() {
@@ -390,6 +479,27 @@ mod tests {
         assert!(bounced >= 8, "не по зебре обычно сбивают: {bounced}/20");
     }
 
+    /// Три дороги, зебры далеко друг от друга (зигзаг), кусты и лужи не на
+    /// дорогах, не у зебр и не мешают дойти до мамы.
+    #[test]
+    fn harder_duck_layout() {
+        for _ in 0..100 {
+            let d = Duck::new();
+            assert_eq!(d.zebras.len(), 3);
+            assert!(d.reachable());
+            assert!(!d.blocks.is_empty());
+            for (b, _) in &d.blocks {
+                for c in [*b, *b + ivec2(1, 0)] {
+                    assert!(Duck::road_of(c.y).is_none(), "куст на дороге");
+                    assert!(c.x >= 0 && c.x < N);
+                }
+            }
+            let starts = d.me.from.x;
+            let far = (d.zebras[2] + 1 - starts).abs() >= 7 || (d.zebras[1] - d.zebras[2]).abs() >= 7;
+            assert!(far, "зебры не рядом со стартом");
+        }
+    }
+
     /// На красный утёнок на зебру не заходит (отступает, машина
     /// бибикает, «Жди зелёный!»); загорелся зелёный — переходит.
     #[test]
@@ -397,6 +507,7 @@ mod tests {
         for _ in 0..20 {
             let mut d = Duck::new();
             let r = ROADS[1];
+            d.blocks.clear();
             d.me = Mover::new(ivec2(d.zebras[1] + 1, r + 2));
             d.lights[1] = GREEN + 0.05;
             let dt = 1.0 / 30.0;
