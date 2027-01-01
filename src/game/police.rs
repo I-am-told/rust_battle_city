@@ -141,6 +141,17 @@ pub enum Pic {
 /// Цвета огней: красный, зелёный, синий, фиолетовый, жёлтый.
 const LIGHTS: [(f32, f32, f32, &str); 5] = [(0.95, 0.15, 0.1, "красный"), (0.2, 0.85, 0.3, "зелёный"), (0.25, 0.45, 1.0, "синий"), (0.7, 0.35, 0.9, "фиолетовый"), (1.0, 0.8, 0.1, "жёлтый")];
 
+/// Какой огонь светофора горит для цвета `LIGHTS[i]`: 0 — верхний
+/// (красный), 1 — средний (жёлтый), 2 — нижний (зелёный). Цветов, которых
+/// у светофора нет (синий, фиолетовый — неправильные ответы), — средний.
+pub fn lamp_of(i: u8) -> usize {
+    match i {
+        0 => 0,
+        1 => 2,
+        _ => 1,
+    }
+}
+
 impl Pic {
     pub fn word(self) -> &'static str {
         match self {
@@ -678,13 +689,18 @@ pub fn draw_pic(pic: Pic, c: Vec2, s: f32, t: f32) {
     let skin = Color::new(0.98, 0.8, 0.65, 1.0);
     match pic {
         Pic::Light(i) => {
-            // Светофор: горит один огонь нужного цвета.
+            // Светофор: три огня, горит один — на своём месте (красный
+            // сверху, жёлтый посередине, зелёный снизу).
             draw_rectangle(c.x - s * 0.1, c.y - s * 0.28, s * 0.2, s * 0.5, Color::new(0.15, 0.15, 0.18, 1.0));
             let (r, g, b, _) = LIGHTS[i as usize];
-            draw_circle(c.x, c.y - s * 0.03, s * 0.08, Color::new(r, g, b, 1.0));
-            draw_circle(c.x, c.y - s * 0.03, s * 0.13, Color::new(r, g, b, 0.25));
-            for y in [-0.18f32, 0.12] {
-                draw_circle(c.x, c.y + y * s, s * 0.06, Color::new(0.3, 0.3, 0.32, 1.0));
+            let lit = lamp_of(i);
+            for (k, y) in [-0.18f32, -0.03, 0.12].into_iter().enumerate() {
+                if k == lit {
+                    draw_circle(c.x, c.y + y * s, s * 0.065, Color::new(r, g, b, 1.0));
+                    draw_circle(c.x, c.y + y * s, s * 0.1, Color::new(r, g, b, 0.25));
+                } else {
+                    draw_circle(c.x, c.y + y * s, s * 0.06, Color::new(0.3, 0.3, 0.32, 1.0));
+                }
             }
         }
         Pic::Zebra => {
@@ -926,6 +942,18 @@ mod tests {
     /// «Ограбили ювелирный» и «Детский сад»: грабитель (незнакомец) один,
     /// ждёт у здания далеко от машины и не бегает; машина далеко — не
     /// выбегает, рядом — выбегает.
+    /// Огни светофора на своих местах: красный сверху, жёлтый посередине,
+    /// зелёный снизу (как у светофоров в городке).
+    #[test]
+    fn traffic_light_lamps_in_place() {
+        assert_eq!(LIGHTS[0].3, "красный");
+        assert_eq!(lamp_of(0), 0);
+        assert_eq!(LIGHTS[4].3, "жёлтый");
+        assert_eq!(lamp_of(4), 1);
+        assert_eq!(LIGHTS[1].3, "зелёный");
+        assert_eq!(lamp_of(1), 2);
+    }
+
     #[test]
     fn jewelry_robber_waits_then_runs() {
         let (w, h) = (26, 26);
