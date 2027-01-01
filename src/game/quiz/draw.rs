@@ -345,6 +345,17 @@ pub fn draw_question(q: &Question, solved: bool, hint: bool, field: Vec2, ts: f3
                 text_fit("?", right, ts * 4.0, 120.0, YELLOW);
             }
         }
+        Question::Ambulance112 => {
+            // Слева скорая; справа «?» (после ответа — 112).
+            title("Какой номер у скорой?", field, ts);
+            doctor::draw_ambulance(vec2(field.x / 2.0 - ts * 3.5, ts * 5.4), ts * 6.5, 0.0, t);
+            let right = vec2(field.x / 2.0 + ts * 4.5, ts * 4.8);
+            if solved {
+                text_fit("112", right, ts * 10.0, 72.0, GREEN);
+            } else {
+                text_fit("?", right, ts * 4.0, 120.0, YELLOW);
+            }
+        }
         Question::Police(i) => {
             let (text, pics) = police::QUESTIONS[i];
             title(text, field, ts);

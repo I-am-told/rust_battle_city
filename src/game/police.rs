@@ -80,7 +80,9 @@ impl Crime {
     pub fn question(self) -> Option<usize> {
         match self {
             // «Найди знак» — вопрос про найденный знак (`Chase::question`).
-            Crime::Thief | Crime::FindSign => None,
+            // «Какой номер у полиции?» (112)
+            Crime::Thief => Some(NUMBER_QUESTION),
+            Crime::FindSign => None,
             // «Кто поможет, если что-то украли?»
             Crime::Jewelry | Crime::StolenCar | Crime::ShopThief => Some(6),
             // «Незнакомец зовёт с собой. Что делать?»
@@ -193,7 +195,10 @@ impl Pic {
 }
 
 /// Вопросы полицейского: текст и ответы (первый — верный).
-pub const QUESTIONS: [(&str, [Pic; 4]); 26] = [
+/// «Какой номер у полиции?» — номер в `QUESTIONS`.
+pub const NUMBER_QUESTION: usize = 26;
+
+pub const QUESTIONS: [(&str, [Pic; 4]); 27] = [
     ("Какой свет светофора — «стой»?", [Pic::Light(0), Pic::Light(1), Pic::Light(2), Pic::Light(3)]),
     ("Какой свет светофора — «иди»?", [Pic::Light(1), Pic::Light(0), Pic::Light(2), Pic::Light(3)]),
     ("Где переходить дорогу?", [Pic::Zebra, Pic::Cars, Pic::Running, Pic::Fire(Icon::Ball)]),
@@ -221,6 +226,8 @@ pub const QUESTIONS: [(&str, [Pic; 4]); 26] = [
     ("Где знак «Уступи дорогу»?", [Pic::SignYield, Pic::SignHospital, Pic::SignBike, Pic::SignNoEntry]),
     ("Где знак «Движение запрещено»?", [Pic::SignNoTraffic, Pic::SignMain, Pic::SignCrossing, Pic::SignRail]),
     ("Где знак «Железнодорожный переезд»?", [Pic::SignRail, Pic::SignBus, Pic::SignWalk, Pic::SignStop]),
+    // Номер один для всех служб.
+    ("Какой номер у полиции?", [Pic::Fire(Icon::N112), Pic::Fire(Icon::N5), Pic::Fire(Icon::N33), Pic::Fire(Icon::N777)]),
 ];
 
 // ---------- Погоня ----------

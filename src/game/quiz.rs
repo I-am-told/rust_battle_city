@@ -151,6 +151,9 @@ pub enum Question {
     Fire(usize),
     /// Полицейский (бонус «Полиция»): номер из `police::QUESTIONS`.
     Police(usize),
+    /// Врач: «Какой номер у скорой?» (112) — раз за круг вопросов, после
+    /// «Что делать?».
+    Ambulance112,
     /// Геометрия и измерения: номер из `geometry::TASKS`.
     Geo(usize),
     /// «Проведи танком»: номер из `geometry::DRAWINGS` (ответов нет —
@@ -202,6 +205,7 @@ pub fn key(q: &Question) -> String {
         Question::Doctor { case, .. } => format!("doc{case}"),
         Question::Fire(i) => format!("fire{i}"),
         Question::Police(i) => format!("pol{i}"),
+        Question::Ambulance112 => "amb112".to_string(),
         Question::Geo(i) => format!("g{i}"),
         Question::Draw(i) => format!("p{i}"),
         Question::Letter { vowel: true, right } => format!("lv{right}"),
@@ -334,6 +338,13 @@ pub fn police_quiz(seen: &[String], forced: Option<usize>) -> (Question, Vec<(Vi
     let mut answers: Vec<(View, bool)> = police::QUESTIONS[i].1.iter().enumerate().map(|(k, p)| (View::Police(*p), k == 0)).collect();
     shuffle(&mut answers);
     (Question::Police(i), answers)
+}
+
+/// Врач: «Какой номер у скорой?» — номера, правильный 112.
+pub fn ambulance_quiz() -> (Question, Vec<(View, bool)>) {
+    let mut answers: Vec<(View, bool)> = [Icon::N112, Icon::N5, Icon::N33, Icon::N777].iter().enumerate().map(|(k, ic)| (View::Fire(*ic), k == 0)).collect();
+    shuffle(&mut answers);
+    (Question::Ambulance112, answers)
 }
 
 /// Врач: вопрос шага `step` для случая `case`.
@@ -493,6 +504,20 @@ fn english() -> (Question, Vec<(View, bool)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Номер 112: у скорой и у полиции один правильный ответ — 112; у
+    /// воришки вопрос полицейского — как раз этот.
+    #[test]
+    fn number_112_everywhere() {
+        let (q, a) = ambulance_quiz();
+        assert!(matches!(q, Question::Ambulance112));
+        assert_eq!(a.iter().filter(|(_, ok)| *ok).count(), 1);
+        assert!(a.iter().any(|(v, ok)| *ok && matches!(v, View::Fire(Icon::N112))));
+        let (text, pics) = police::QUESTIONS[police::NUMBER_QUESTION];
+        assert!(text.contains("номер"));
+        assert_eq!(pics[0], police::Pic::Fire(Icon::N112));
+        assert_eq!(police::Crime::Thief.question(), Some(police::NUMBER_QUESTION));
+    }
     use crate::game::quiz_learn::{ANIMALS, FOODS};
     use crate::game::quiz_more::season_of;
 

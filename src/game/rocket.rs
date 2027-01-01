@@ -642,6 +642,13 @@ impl Game {
                     next = Some(Phase::Task(task));
                     place_tank_center(&mut trip.tank, field);
                 }
+            } else if matches!(trip.phase, Phase::Task(Task { question: Question::Doctor { .. }, .. }))
+                && super::session::with(|s| !s.quiz_seen.iter().any(|k| k == "amb112"))
+            {
+                // Раз за круг вопросов — ещё «Какой номер у скорой?» (112).
+                super::session::with(|s| s.quiz_seen.push(quiz::key(&Question::Ambulance112)));
+                let (question, options) = quiz::ambulance_quiz();
+                next = Some(Phase::Task(self.task_from(question, options, field)));
             } else {
                 self.doctor_reward();
                 next = Some(Phase::Land);
