@@ -59,6 +59,9 @@ pub enum GameState {
     Defeat,
 }
 
+/// Сколько секунд держать Ctrl + кнопку родителя.
+pub const PARENT_HOLD: f32 = 2.0;
+
 pub struct Game {
     pub tile_size: f32,
     pub tank_size: f32,
@@ -88,8 +91,16 @@ pub struct Game {
     pub clouds: Vec<Cloud>,
     /// Копилка: примеры «5 + 1 = 6», показываются по очереди.
     pub wallet_fx: Vec<super::wallet::Change>,
-    /// Кнопка родителя (system_keys.parent, по умолчанию «1»).
+    /// Кнопка родителя (system_keys.parent, по умолчанию «1»): срабатывает,
+    /// только если зажать Ctrl и держать её `PARENT_HOLD` секунд, — чтобы
+    /// малыш не повторил, подсмотрев.
     pub parent_keys: Vec<KeyCode>,
+    /// Сколько уже держат Ctrl + кнопку родителя.
+    pub parent_hold: f32,
+    /// Сработала в этом кадре.
+    parent_now: bool,
+    /// Уже сработала за это нажатие (ждём, пока отпустят).
+    parent_latch: bool,
     /// Какой бонус появился последним (чтобы не повторять подряд).
     pub last_bonus: Option<BonusKind>,
     /// И тот, что был перед ним.
@@ -155,7 +166,31 @@ pub struct Game {
 impl Game {
     /// Родитель нажал свою кнопку (работает и в игре на одного).
     pub fn parent_pressed(&self) -> bool {
-        crate::input::any_pressed(&self.parent_keys)
+        self.parent_now
+    }
+
+    /// Кнопка родителя: Ctrl + «1», держать `PARENT_HOLD` секунд; срабатывает
+    /// один раз за нажатие (в начале каждого кадра, до всего остального).
+    fn parent_step(&mut self, dt: f32) {
+        let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+        let held = ctrl && crate::input::any_down(&self.parent_keys);
+        self.parent_now = false;
+        if !held {
+            self.parent_hold = 0.0;
+            self.parent_latch = false;
+            return;
+        }
+        self.parent_hold += dt;
+        if self.parent_hold >= PARENT_HOLD && !self.parent_latch {
+            self.parent_latch = true;
+            self.parent_now = true;
+        }
+    }
+
+    /// Сколько осталось держать кнопку родителя: 0..1 (колечко в углу), или
+    /// `None`, если не держат (или уже сработала).
+    pub fn parent_progress(&self) -> Option<f32> {
+        (self.parent_hold > 0.0 && !self.parent_latch).then(|| (self.parent_hold / PARENT_HOLD).min(1.0))
     }
 
     /// Новая игра с уровня `level` (пункт STAGE в меню); жизни, ранги
@@ -290,6 +325,9 @@ impl Game {
             clouds: Vec::new(),
             wallet_fx: Vec::new(),
             parent_keys: crate::input::SystemBindings::from(&cfg.system_keys).parent,
+            parent_hold: 0.0,
+            parent_now: false,
+            parent_latch: false,
             last_bonus: None,
             prev_bonus: None,
             heli: None,
@@ -328,6 +366,7 @@ impl Game {
         if self.paused {
             return;
         }
+        self.parent_step(dt);
         // Примеры копилки идут и во время поездки, и после неё.
         self.wallet_step(dt);
         // Ребёнок в ракете — вся игра стоит.

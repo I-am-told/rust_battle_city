@@ -241,6 +241,9 @@ async fn main() {
                     save_hiscore(&hiscore_file, hiscore);
                 }
                 game.draw();
+                if let Some(p) = game.parent_progress() {
+                    draw_parent_ring(p);
+                }
                 game.blackbox.draw_note();
                 draw_quit_hint(game.paused, &sys, quit_held);
             }
@@ -276,6 +279,21 @@ fn log_slow_frame(secs: f32, screen: &Screen) {
     let path = config_dir().join("slow_frames.txt");
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(f, "{now} frame {secs:.2}s {what}");
+    }
+}
+
+/// Кнопка родителя (Ctrl + «1») держится: маленькое колечко в правом
+/// нижнем углу заполняется; полное — сработала. Неприметно для малыша.
+fn draw_parent_ring(progress: f32) {
+    let c = vec2(screen_width() - 28.0, screen_height() - 28.0);
+    let r = 14.0;
+    draw_circle_lines(c.x, c.y, r, 3.0, Color::new(1.0, 1.0, 1.0, 0.25));
+    let n = 32;
+    let end = (n as f32 * progress) as i32;
+    for k in 0..end {
+        let a0 = -std::f32::consts::FRAC_PI_2 + k as f32 / n as f32 * std::f32::consts::TAU;
+        let a1 = -std::f32::consts::FRAC_PI_2 + (k + 1) as f32 / n as f32 * std::f32::consts::TAU;
+        draw_line(c.x + a0.cos() * r, c.y + a0.sin() * r, c.x + a1.cos() * r, c.y + a1.sin() * r, 3.0, Color::new(0.5, 0.9, 0.6, 0.9));
     }
 }
 
