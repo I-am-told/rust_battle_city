@@ -449,12 +449,34 @@ fn draw_patient_body(case: usize, c: Vec2, s: f32, healed: bool, t: f32) {
             draw_circle(d.x, d.y, s * 0.015, Color::new(0.5, 0.8, 1.0, 1.0));
         }
         7 => {
-            let r = at(0.2, 0.0);
-            draw_circle(r.x, r.y, s * 0.025, Color::new(1.0, 0.4, 0.4, 1.0));
-            let b = at(0.34 + (t * 3.0).sin() * 0.03, -0.08);
-            draw_ellipse(b.x, b.y, s * 0.04, s * 0.028, 0.0, Color::new(1.0, 0.85, 0.1, 1.0));
-            draw_line(b.x - s * 0.01, b.y - s * 0.028, b.x - s * 0.01, b.y + s * 0.028, s * 0.012, BLACK);
-            draw_circle(b.x, b.y - s * 0.04, s * 0.02, Color::new(0.9, 0.95, 1.0, 0.8));
+            // Пчела ужалила в руку — видно сразу: рука у укуса красная и
+            // припухшая (пульсирует), пчела сидит прямо на руке, вокруг
+            // чёрточки «ой», другой ладошкой девочка держится за руку.
+            let r = at(0.22, 0.03);
+            let k = 1.0 + 0.08 * (t * 4.0).sin();
+            draw_circle(r.x, r.y, s * 0.075 * k, Color::new(1.0, 0.45, 0.4, 0.55));
+            draw_circle(r.x, r.y, s * 0.05 * k, Color::new(1.0, 0.35, 0.3, 0.9));
+            draw_circle(r.x, r.y, s * 0.015, Color::new(0.6, 0.05, 0.05, 1.0));
+            for j in 0..3 {
+                let a = -1.2 + j as f32 * 0.6;
+                let (p, q) = (r + vec2(a.cos(), a.sin()) * s * 0.09, r + vec2(a.cos(), a.sin()) * s * 0.13);
+                draw_line(p.x, p.y, q.x, q.y, s * 0.012, Color::new(0.9, 0.15, 0.1, 1.0));
+            }
+            // Ладошка держит руку чуть выше укуса.
+            let h = at(0.16, -0.04);
+            draw_circle(h.x, h.y, s * 0.035, SKIN);
+            // Пчела на руке: крылышки машут, жало к руке.
+            let b = at(0.27, 0.0);
+            let flap = (t * 20.0).sin().abs();
+            for w in [-1.0f32, 1.0] {
+                draw_ellipse(b.x + w * s * 0.02, b.y - s * 0.045, s * 0.025, s * 0.035 * (0.6 + 0.4 * flap), w * 20.0, Color::new(0.9, 0.95, 1.0, 0.85));
+            }
+            draw_ellipse(b.x, b.y, s * 0.05, s * 0.034, 0.0, Color::new(1.0, 0.85, 0.1, 1.0));
+            for x in [-0.015f32, 0.015] {
+                draw_line(b.x + x * s, b.y - s * 0.032, b.x + x * s, b.y + s * 0.032, s * 0.013, BLACK);
+            }
+            draw_circle(b.x + s * 0.05, b.y, s * 0.018, BLACK);
+            draw_triangle(b + vec2(-s * 0.048, -s * 0.008), b + vec2(-s * 0.048, s * 0.008), b + vec2(-s * 0.07, 0.0), BLACK);
         }
         8 => {
             // Ладошки на животе, рядом ягоды.
