@@ -91,8 +91,8 @@ impl Crime {
             Crime::Lost => Some(4),
             // «Какой свет светофора — «стой»?»
             Crime::Controller => Some(0),
-            // «Где переходить дорогу?»
-            Crime::Speeder => Some(2),
+            // «Что может случиться, если ехать слишком быстро?» (авария)
+            Crime::Speeder => Some(SPEED_QUESTION),
             // «Где можно играть в мяч?» (у рельсов — нельзя)
             Crime::Dog => Some(11),
         }
@@ -137,6 +137,12 @@ pub enum Pic {
     Reflector,
     HoldHand,
     Badge,
+    /// Две машинки стукнулись бамперами, между ними звёздочка «бум»
+    /// (людей нет — никто не пострадал).
+    Crash,
+    Rainbow,
+    IceCream,
+    Balloon,
     Fire(Icon),
 }
 
@@ -189,6 +195,10 @@ impl Pic {
             Pic::Reflector => "светоотражатель",
             Pic::HoldHand => "за руку со взрослым",
             Pic::Badge => "значок",
+            Pic::Crash => "авария",
+            Pic::Rainbow => "радуга",
+            Pic::IceCream => "мороженое",
+            Pic::Balloon => "шарик",
             Pic::Fire(i) => i.word(),
         }
     }
@@ -197,8 +207,10 @@ impl Pic {
 /// Вопросы полицейского: текст и ответы (первый — верный).
 /// «Какой номер у полиции?» — номер в `QUESTIONS`.
 pub const NUMBER_QUESTION: usize = 26;
+/// «Что может случиться, если ехать слишком быстро?» — номер в `QUESTIONS`.
+pub const SPEED_QUESTION: usize = 27;
 
-pub const QUESTIONS: [(&str, [Pic; 4]); 27] = [
+pub const QUESTIONS: [(&str, [Pic; 4]); 28] = [
     ("Какой свет светофора — «стой»?", [Pic::Light(0), Pic::Light(1), Pic::Light(2), Pic::Light(3)]),
     ("Какой свет светофора — «иди»?", [Pic::Light(1), Pic::Light(0), Pic::Light(2), Pic::Light(3)]),
     ("Где переходить дорогу?", [Pic::Zebra, Pic::Cars, Pic::Running, Pic::Fire(Icon::Ball)]),
@@ -228,6 +240,8 @@ pub const QUESTIONS: [(&str, [Pic; 4]); 27] = [
     ("Где знак «Железнодорожный переезд»?", [Pic::SignRail, Pic::SignBus, Pic::SignWalk, Pic::SignStop]),
     // Номер один для всех служб.
     ("Какой номер у полиции?", [Pic::Fire(Icon::N112), Pic::Fire(Icon::N5), Pic::Fire(Icon::N33), Pic::Fire(Icon::N777)]),
+    // После «Нарушителя скорости»: к чему приводит быстрая езда.
+    ("Что может случиться, если ехать слишком быстро?", [Pic::Crash, Pic::Rainbow, Pic::IceCream, Pic::Balloon]),
 ];
 
 // ---------- Погоня ----------
@@ -823,6 +837,59 @@ pub fn draw_pic(pic: Pic, c: Vec2, s: f32, t: f32) {
             draw_kid(c + vec2(s * 0.17, s * 0.09), s * 0.38, false, 1, 0.0, false, Color::new(0.35, 0.55, 0.95, 1.0), skin);
         }
         Pic::Badge => draw_badge(c, s * 0.7),
+        Pic::Crash => {
+            // Две машинки навстречу, бамперы сошлись; жёлтая звёздочка.
+            for (k, col) in [(-1.0f32, Color::new(0.85, 0.25, 0.2, 1.0)), (1.0, Color::new(0.3, 0.5, 0.85, 1.0))] {
+                let m = c + vec2(k * s * 0.19, s * 0.05);
+                draw_rectangle(m.x - s * 0.16, m.y - s * 0.07, s * 0.32, s * 0.14, col);
+                draw_rectangle(m.x - s * 0.08 - k * s * 0.02, m.y - s * 0.14, s * 0.14, s * 0.08, col);
+                draw_rectangle(m.x - s * 0.06 - k * s * 0.02, m.y - s * 0.125, s * 0.1, s * 0.055, Color::new(0.7, 0.85, 1.0, 1.0));
+                for w in [-0.09f32, 0.09] {
+                    draw_circle(m.x + w * s, m.y + s * 0.08, s * 0.045, Color::new(0.15, 0.15, 0.15, 1.0));
+                }
+            }
+            let b = c + vec2(0.0, -s * 0.12);
+            // Звёздочка «бум»: 8 лучей.
+            let pt = |i: i32| {
+                let a = i as f32 * std::f32::consts::TAU / 16.0 - std::f32::consts::FRAC_PI_2;
+                let r = if i % 2 == 0 { s * 0.17 } else { s * 0.08 };
+                b + vec2(a.cos(), a.sin()) * r
+            };
+            for i in 0..16 {
+                draw_triangle(b, pt(i), pt(i + 1), Color::new(1.0, 0.85, 0.15, 1.0));
+            }
+        }
+        Pic::Rainbow => {
+            // Дуги полукругом (отрезками), от красной снаружи до фиолетовой.
+            let cols = [RED, ORANGE, YELLOW, GREEN, SKYBLUE, BLUE, VIOLET];
+            let base = c + vec2(0.0, s * 0.15);
+            for (i, col) in cols.iter().enumerate() {
+                let r = s * (0.33 - i as f32 * 0.03);
+                let n = 24;
+                for k in 0..n {
+                    let a0 = std::f32::consts::PI * (1.0 + k as f32 / n as f32);
+                    let a1 = std::f32::consts::PI * (1.0 + (k + 1) as f32 / n as f32);
+                    draw_line(base.x + a0.cos() * r, base.y + a0.sin() * r, base.x + a1.cos() * r, base.y + a1.sin() * r, s * 0.032, *col);
+                }
+            }
+            // Облачка у концов.
+            for x in [-0.3f32, 0.3] {
+                draw_circle(base.x + x * s, base.y, s * 0.07, WHITE);
+                draw_circle(base.x + x * s + s * 0.06, base.y + s * 0.02, s * 0.05, WHITE);
+            }
+        }
+        Pic::IceCream => {
+            draw_triangle(c + vec2(-s * 0.11, -s * 0.02), c + vec2(s * 0.11, -s * 0.02), c + vec2(0.0, s * 0.32), Color::new(0.85, 0.65, 0.35, 1.0));
+            draw_circle(c.x, c.y - s * 0.1, s * 0.13, Color::new(1.0, 0.75, 0.85, 1.0));
+            draw_circle(c.x - s * 0.04, c.y - s * 0.14, s * 0.03, WHITE);
+            draw_circle(c.x + s * 0.02, c.y - s * 0.25, s * 0.035, RED);
+        }
+        Pic::Balloon => {
+            draw_ellipse(c.x, c.y - s * 0.1, s * 0.15, s * 0.19, 0.0, Color::new(0.9, 0.25, 0.35, 1.0));
+            draw_circle(c.x - s * 0.05, c.y - s * 0.17, s * 0.035, Color::new(1.0, 0.7, 0.75, 1.0));
+            draw_triangle(c + vec2(-s * 0.03, s * 0.1), c + vec2(s * 0.03, s * 0.1), c + vec2(0.0, s * 0.07), Color::new(0.75, 0.15, 0.25, 1.0));
+            draw_line(c.x, c.y + s * 0.1, c.x + s * 0.04, c.y + s * 0.35, s * 0.015, Color::new(0.4, 0.4, 0.4, 1.0));
+        }
         Pic::Fire(_) => {}
     }
 }
