@@ -106,17 +106,20 @@ pub struct Session {
     pub fire_scenes: Deck,
     pub crimes: Deck,
     pub disasters: Deck,
+    /// «Спасатели»: кто выпадет на колесе (пожарный, врач, полиция, «Беда»).
+    pub jobs: Deck,
 }
 
 static SESSION: Mutex<Session> = Mutex::new(Session {
     quiz_seen: Vec::new(),
-    trips: Deck::new(5),
+    trips: Deck::new(3),
     places: Deck::new(4),
     planets: Deck::new(super::rocket::PLANET_KINDS),
     animals: Deck::new(super::runner_show::ANIMALS),
     fire_scenes: Deck::new(super::fire::SCENES),
     crimes: Deck::new(super::police::CRIMES),
     disasters: Deck::new(super::disaster::DISASTERS),
+    jobs: Deck::new(4),
 });
 
 /// Куда сохранять (задаёт `load` при запуске игры; в тестах — никуда) и
@@ -173,6 +176,7 @@ macro_rules! decks {
             ("fire", &$s.fire_scenes),
             ("crimes", &$s.crimes),
             ("disasters", &$s.disasters),
+            ("jobs", &$s.jobs),
         ]
     };
 }
@@ -209,6 +213,7 @@ fn restore(s: &mut Session, text: &str) {
             "fire" => &mut s.fire_scenes,
             "crimes" => &mut s.crimes,
             "disasters" => &mut s.disasters,
+            "jobs" => &mut s.jobs,
             _ => continue,
         };
         deck.restore(rest);
@@ -229,6 +234,7 @@ mod tests {
             fire_scenes: Deck::new(9),
             crimes: Deck::new(3),
             disasters: Deck::new(4),
+            jobs: Deck::new(4),
         }
     }
 

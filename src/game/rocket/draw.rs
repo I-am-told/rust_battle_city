@@ -399,7 +399,7 @@ impl Game {
                 draw_rectangle(ts, ts * 0.4, (field.x - 2.0 * ts) * k, ts * 0.35, col);
                 true
             }
-            Phase::Launch | Phase::Land => false,
+            Phase::Launch | Phase::Land | Phase::Wheel(_) => false,
         };
         if matches!(trip.phase, Phase::Fire(_) | Phase::Police(_) | Phase::Call(_)) {
             draw_belt(trip, field, ts, get_time() as f32);
@@ -436,7 +436,12 @@ impl Game {
     pub(crate) fn draw_trip_overlay(&self) {
         let Some(trip) = &self.trip else { return };
         let field = vec2(self.map.width as f32, self.map.height as f32) * self.tile_size;
-        let (dark, path, u) = match trip.phase {
+        let (dark, path, u) = match &trip.phase {
+            // «Спасатели»: колесо поверх карты.
+            Phase::Wheel(w) => {
+                wheel::draw_wheel(w, field, self.tile_size);
+                return;
+            }
             Phase::Launch => {
                 let u = (trip.t / LAUNCH).clamp(0.0, 1.0);
                 // Сначала карта темнеет, ракета разгоняется.

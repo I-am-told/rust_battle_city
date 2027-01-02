@@ -31,18 +31,11 @@ pub enum BonusKind {
     /// «Вертолёт» (лёгкий режим, когда врагов на поле много): пролетает
     /// снизу вверх и самонаводящимися ракетами разом сбивает всех врагов.
     Heli,
-    /// «Скорая» (лёгкий режим, только ребёнку): профессия «Врач» — едет к
-    /// больному и отвечает на два вопроса (см. game/doctor.rs).
-    Doctor,
-    /// «Пожарная» (лёгкий режим, только ребёнку): профессия «Пожарный» —
-    /// тушит городок и отвечает на вопрос (см. game/fire.rs).
-    Fire,
-    /// «Полиция» (лёгкий режим, только ребёнку): профессия «Полицейский» —
-    /// ловит воришку и отвечает на вопрос (см. game/police.rs).
-    Police,
-    /// «Беда» (лёгкий режим, только ребёнку): стихийное бедствие — все три
-    /// профессии по очереди в одном городке (см. game/disaster.rs).
-    Disaster,
+    /// «Спасатели» (лёгкий режим, только ребёнку): колесо выбирает
+    /// профессию — пожарный (game/fire.rs), врач (game/doctor.rs),
+    /// полицейский (game/police.rs) или «Беда» — все трое по очереди
+    /// (game/disaster.rs); см. game/rocket/wheel.rs.
+    Rescue,
 }
 
 impl BonusKind {
@@ -71,10 +64,7 @@ impl BonusKind {
             BonusKind::Run     => SKYBLUE,
             BonusKind::Rocket  => VIOLET,
             BonusKind::Heli    => RED,
-            BonusKind::Doctor  => WHITE,
-            BonusKind::Fire    => ORANGE,
-            BonusKind::Police  => BLUE,
-            BonusKind::Disaster => RED,
+            BonusKind::Rescue  => GOLD,
         }
     }
 }
@@ -213,17 +203,21 @@ pub fn draw_bonus_icon(kind: BonusKind, x: f32, y: f32, s: f32) {
             draw_rectangle(x, y, s, s, PINK);
             draw_mama_word(x + s * 0.05, y + s * 0.3, s * 0.9, s * 0.4, WHITE);
         }
-        BonusKind::Police => {
-            crate::game::police::draw_badge(p(0.5, 0.5), s * 0.95);
-        }
-        BonusKind::Disaster => {
-            crate::game::disaster::draw_icon(p(0.5, 0.5), s, get_time() as f32);
-        }
-        BonusKind::Fire => {
-            crate::game::fire::draw_fire_icon(p(0.5, 0.45), s * 0.9, get_time() as f32);
-        }
-        BonusKind::Doctor => {
-            crate::game::doctor::draw_red_cross(p(0.5, 0.5), s * 0.95);
+        BonusKind::Rescue => {
+            // «Спасатели»: три значка профессий по кругу, медленно крутятся.
+            let t = get_time() as f32;
+            let c = p(0.5, 0.5);
+            draw_circle(c.x, c.y, s * 0.5, Color::new(0.98, 0.9, 0.6, 1.0));
+            for k in 0..3 {
+                let a = t * 0.6 + k as f32 * std::f32::consts::TAU / 3.0;
+                let q = c + vec2(a.cos(), a.sin()) * s * 0.24;
+                let m = s * 0.4;
+                match k {
+                    0 => crate::game::fire::draw_fire_icon(q, m, t),
+                    1 => crate::game::doctor::draw_red_cross(q, m),
+                    _ => crate::game::police::draw_badge(q, m),
+                }
+            }
         }
         BonusKind::Heli => {
             crate::game::heli::draw_helicopter(p(0.5, 0.5), s * 0.9, get_time() as f32);

@@ -343,8 +343,15 @@ impl Game {
                             self.rocket_owed = false;
                         }
                         // Поездки — по кругу (колода в session.rs).
+                        // Ракет в колоде две: берём ту, что по очереди.
                         if let Some(i) = trip_index(bonus.kind) {
-                            super::super::session::with(|s| s.trips.used(i));
+                            super::super::session::with(|s| {
+                                if TRIPS[s.trips.peek()] == bonus.kind {
+                                    s.trips.take();
+                                } else {
+                                    s.trips.used(i);
+                                }
+                            });
                         }
                     }
                     // Жизней и так много — вместо жизни щит.
@@ -386,8 +393,8 @@ impl Game {
         let mut picked: Vec<(usize, BonusKind, Vec2)> = Vec::new();
         for b in self.bonuses.iter_mut() {
             for (pi, p) in self.players.iter().enumerate() {
-                // Ракету и профессии («Скорая», «Пожарная», «Полиция», «Беда») берёт только ребёнок.
-                if matches!(b.kind, BonusKind::Rocket | BonusKind::Doctor | BonusKind::Fire | BonusKind::Police | BonusKind::Disaster) && pi != self.child {
+                // Ракету и «Спасателей» берёт только ребёнок.
+                if matches!(b.kind, BonusKind::Rocket | BonusKind::Rescue) && pi != self.child {
                     continue;
                 }
                 if p.tank.alive && b.try_pickup(p.tank.pos, p.tank.size) {

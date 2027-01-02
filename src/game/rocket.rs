@@ -58,6 +58,7 @@ use super::state::{player_color, Game};
 mod draw;
 mod phases;
 mod planet;
+mod wheel;
 use planet::*;
 pub use draw::draw_rocket;
 
@@ -176,6 +177,8 @@ impl Call {
 }
 
 enum Phase {
+    /// «Спасатели»: колесо выбирает профессию (rocket/wheel.rs).
+    Wheel(Box<wheel::JobWheel>),
     Launch,
     Task(Task),
     Planet(Box<Planet>),
@@ -357,6 +360,7 @@ impl Game {
     pub fn trip_phase(&self) -> &'static str {
         match self.trip.as_ref().map(|t| &t.phase) {
             None => "none",
+            Some(Phase::Wheel(_)) => "wheel",
             Some(Phase::Launch) => "launch",
             Some(Phase::Task(_)) => "task",
             Some(Phase::Planet(_)) => "planet",
@@ -377,24 +381,18 @@ impl Game {
         self.start_trip_as(pi, Job::Rocket);
     }
 
-    /// Ребёнок взял «Скорую»: выезд к больному.
-    pub(crate) fn start_doctor(&mut self, pi: usize) {
-        self.start_trip_as(pi, Job::Doctor);
-    }
-
-    /// Ребёнок взял «Пожарную»: выезд на пожар.
-    pub(crate) fn start_fire(&mut self, pi: usize) {
+    /// Ребёнок взял «Спасателей»: сначала колесо выбирает профессию
+    /// (пожарный, врач, полиция или «Беда» — все три по очереди).
+    pub(crate) fn start_rescue(&mut self, pi: usize) {
+        if self.trip.is_some() {
+            return;
+        }
         self.start_trip_as(pi, Job::Fire);
-    }
-
-    /// Ребёнок взял «Полицию»: погоня за воришкой.
-    pub(crate) fn start_police(&mut self, pi: usize) {
-        self.start_trip_as(pi, Job::Police);
-    }
-
-    /// Ребёнок взял «Беду»: все три профессии по очереди.
-    pub(crate) fn start_disaster(&mut self, pi: usize) {
-        self.start_trip_as(pi, Job::Disaster);
+        if let Some(trip) = self.trip.as_mut() {
+            trip.phase = Phase::Wheel(Box::new(wheel::JobWheel::new()));
+            // Сирена — когда колесо выберет (гул сейчас не нужен).
+            self.sfx.pop();
+        }
     }
 
     fn start_trip_as(&mut self, pi: usize, job: Job) {
@@ -521,6 +519,23 @@ impl Game {
                     trip.belt_msg = Some((false, 0.0));
                     self.sfx.push(Sfx::Caught);
                     self.wallet_fx.push(wallet::fine());
+                }
+            }
+            Phase::Wheel(w) => {
+                let want = wheel::next_job(self.tuning.math_max);
+                let (stopped, go) = w.tick(dt, fire, want);
+                if stopped.is_some() {
+                    super::session::with(|s| s.jobs.take());
+                    self.sfx.push(Sfx::LifeUp);
+                }
+                if let Some(j) = go {
+                    trip.job = j;
+                    self.sfx.push(match j {
+                        Job::Doctor => Sfx::SirenAmbulance,
+                        Job::Police => Sfx::SirenPolice,
+                        _ => Sfx::SirenFire,
+                    });
+                    st.next = Some(Phase::Launch);
                 }
             }
             Phase::Launch => {

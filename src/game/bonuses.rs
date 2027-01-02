@@ -76,10 +76,7 @@ impl Game {
             }
             BonusKind::Rocket => self.start_trip(pi),
             BonusKind::Heli => self.start_heli(pi),
-            BonusKind::Doctor => self.start_doctor(pi),
-            BonusKind::Fire => self.start_fire(pi),
-            BonusKind::Police => self.start_police(pi),
-            BonusKind::Disaster => self.start_disaster(pi),
+            BonusKind::Rescue => self.start_rescue(pi),
             BonusKind::Run => {
                 if self.show.is_none() {
                     self.start_run_show();
