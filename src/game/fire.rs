@@ -1159,4 +1159,30 @@ mod tests {
             }
         }
     }
+
+    /// Трава горит только там, куда достаёт струя: каждая клетка травы не
+    /// дальше `REACH` от клетки, куда может заехать машина.
+    #[test]
+    fn grass_only_where_truck_reaches() {
+        for _ in 0..60 {
+            for sc in [Scene::Grass, Scene::Forest] {
+                let t = Town::new(1000.0, sc);
+                let solid: std::collections::HashSet<IVec2> = t.layout.solid_tiles().into_iter().collect();
+                let f = t.field.as_ref().unwrap();
+                for y in 0..FIELD_N {
+                    for x in 0..FIELD_N {
+                        let c = ivec2(x, y);
+                        if !f.grass(c) {
+                            continue;
+                        }
+                        let ok = (-REACH..=REACH).any(|dy| (-REACH..=REACH).any(|dx| {
+                            let n = c + ivec2(dx, dy);
+                            n.x >= 0 && n.y >= 0 && n.x < FIELD_N && n.y < FIELD_N && !solid.contains(&n)
+                        }));
+                        assert!(ok, "{sc:?}: трава {c} далеко от дороги");
+                    }
+                }
+            }
+        }
+    }
 }

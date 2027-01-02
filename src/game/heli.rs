@@ -198,6 +198,12 @@ fn draw_missile(m: &Missile, ts: f32) {
 /// Вертолёт сверху (носом вверх): тень, хвост с винтиком, корпус, кабина,
 /// полозья, ракеты по бокам и большой крутящийся винт.
 pub fn draw_helicopter(c: Vec2, s: f32, t: f32) {
+    draw_helicopter_ex(c, s, t, true);
+}
+
+/// Вертолёт; `rockets` — с ракетами по бокам (боевой), иначе пожарный —
+/// без ракет.
+pub fn draw_helicopter_ex(c: Vec2, s: f32, t: f32, rockets: bool) {
     let red = Color::new(0.9, 0.2, 0.2, 1.0);
     let dark = Color::new(0.6, 0.1, 0.1, 1.0);
     let grey = Color::new(0.25, 0.25, 0.28, 1.0);
@@ -215,7 +221,7 @@ pub fn draw_helicopter(c: Vec2, s: f32, t: f32) {
     let tp = c + vec2(s * 0.06, s * 0.55);
     draw_line(tp.x - tr.x, tp.y - tr.y, tp.x + tr.x, tp.y + tr.y, s * 0.025, grey);
     // Ракеты по бокам.
-    for k in [-1.0f32, 1.0] {
+    for k in [-1.0f32, 1.0].into_iter().filter(|_| rockets) {
         draw_line(c.x + k * s * 0.27, c.y - s * 0.1, c.x + k * s * 0.27, c.y + s * 0.08, s * 0.05, WHITE);
         draw_circle(c.x + k * s * 0.27, c.y - s * 0.11, s * 0.025, RED);
     }

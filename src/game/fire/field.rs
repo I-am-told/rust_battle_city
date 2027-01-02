@@ -18,6 +18,10 @@ pub const SPREAD: f32 = 3.5;
 pub const MAX_TILES: usize = 10;
 /// Сколько огня гасит одна капля.
 const DROP_PUT: f32 = 0.12;
+/// Трава горит только там, куда достаёт струя: не дальше стольких клеток
+/// от места, куда может заехать машина (дорога, сквер). Дальше — глухие
+/// дворы с деревьями, туда не заехать и не дотянуться.
+pub const REACH: i32 = 4;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Grass {
@@ -50,6 +54,29 @@ fn idx(c: IVec2) -> usize {
     (c.y * FIELD_N + c.x) as usize
 }
 
+/// Для каждой клетки: есть ли рядом (не дальше `REACH`) клетка, куда может
+/// заехать машина.
+fn reachable(l: &town::Layout) -> Vec<bool> {
+    let solid: std::collections::HashSet<IVec2> = l.solid_tiles().into_iter().collect();
+    let mut near = vec![false; (FIELD_N * FIELD_N) as usize];
+    for y in 0..FIELD_N {
+        for x in 0..FIELD_N {
+            if solid.contains(&ivec2(x, y)) {
+                continue;
+            }
+            for dy in -REACH..=REACH {
+                for dx in -REACH..=REACH {
+                    let c = ivec2(x + dx, y + dy);
+                    if c.x >= 0 && c.y >= 0 && c.x < FIELD_N && c.y < FIELD_N {
+                        near[idx(c)] = true;
+                    }
+                }
+            }
+        }
+    }
+    near
+}
+
 impl Field {
     /// Трава — во дворах и скверах, кроме зданий. Загорается кучка клеток
     /// в сквере подальше от начала.
@@ -78,13 +105,14 @@ impl Field {
 
     fn make_on(l: &town::Layout, houses: &[House], forest: bool) -> Self {
         let mut tiles = vec![Grass::None; (FIELD_N * FIELD_N) as usize];
+        let near = reachable(l);
         for y in 0..FIELD_N {
             for x in 0..FIELD_N {
                 let c = ivec2(x, y);
                 let g = l.at(c / town::CELL);
                 let built = houses.iter().any(|h| h.rect(1.0).contains(c.as_vec2() + 0.5));
                 let grass = if forest { g == Some(town::Ground::Park) } else { matches!(g, Some(town::Ground::Park) | Some(town::Ground::Yard)) };
-                if grass && !built {
+                if grass && !built && near[idx(c)] {
                     tiles[idx(c)] = Grass::Dry;
                 }
             }
@@ -120,6 +148,12 @@ impl Field {
             }
         }
         f
+    }
+
+    /// Клетка — трава, до которой может дотянуться струя (горит или нет).
+    #[cfg(test)]
+    pub fn grass(&self, c: IVec2) -> bool {
+        self.at(c) != Grass::None
     }
 
     fn at(&self, c: IVec2) -> Grass {
@@ -284,7 +318,15 @@ pub fn draw_field_heli(f: &Field, field: Vec2, ts: f32, t: f32) {
         draw_circle(target.x, target.y, ts * HELI_SPLASH * (0.5 + k), Color::new(0.45, 0.75, 1.0, 0.6 * (1.0 - k)));
         draw_rectangle(hover.x - ts * 0.4, hover.y, ts * 0.8, target.y - hover.y, Color::new(0.45, 0.75, 1.0, 0.7 * (1.0 - k)));
     }
-    crate::game::heli::draw_helicopter(p, ts * 3.0, t);
+    // Пожарный вертолёт — без ракет; под ним на тросе ведро с водой
+    // (пока не вылил).
+    if h.u < 1.0 {
+        let b = p + vec2(0.0, ts * 1.6);
+        draw_line(p.x, p.y, b.x, b.y, ts * 0.06, Color::new(0.3, 0.3, 0.32, 1.0));
+        draw_rectangle(b.x - ts * 0.35, b.y - ts * 0.1, ts * 0.7, ts * 0.55, Color::new(0.85, 0.3, 0.2, 1.0));
+        draw_rectangle(b.x - ts * 0.3, b.y - ts * 0.1, ts * 0.6, ts * 0.15, Color::new(0.45, 0.75, 1.0, 1.0));
+    }
+    crate::game::heli::draw_helicopter_ex(p, ts * 3.0, t, false);
 }
 
 /// Поле: выгоревшая трава — чёрная, потушенная — тёмно-зелёная, горящая —

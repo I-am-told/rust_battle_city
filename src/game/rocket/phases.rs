@@ -299,7 +299,7 @@ impl Game {
         // Лес: вертолёт сбрасывает воду рядом с машиной.
         if let Some(f) = town.field.as_mut() {
             if town.done.is_none() && f.heli_step(c, dt, ts) {
-                self.sfx.push(Sfx::Extinguish);
+                self.sfx.push(Sfx::Splash);
             }
         }
         // Спасти ребёнка: по лестнице — в машину, из машины — к маме.
